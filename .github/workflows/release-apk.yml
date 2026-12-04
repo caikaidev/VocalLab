@@ -66,11 +66,25 @@ jobs:
           }
           trap cleanup EXIT
 
-          # 1. Fetch the 1Password item ("release-signing" by default)
+          # 1. Fetch the 1Password item ("release-signing" by default), auto-discovering vault for Service Accounts
           if [ -n "${OP_VAULT:-}" ]; then
             op item get "$OP_ITEM_NAME" --vault "$OP_VAULT" --format json > "$ITEM_JSON"
           else
-            op item get "$OP_ITEM_NAME" --format json > "$ITEM_JSON"
+            FOUND_ITEM=0
+            VAULT_IDS="$(op vault list --format json | python3 -c 'import json, sys; print("\n".join(v["id"] for v in json.load(sys.stdin)))')"
+            while IFS= read -r VID; do
+              [ -z "$VID" ] && continue
+              if op item get "$OP_ITEM_NAME" --vault "$VID" --format json > "$ITEM_JSON" 2>/dev/null; then
+                FOUND_ITEM=1
+                break
+              fi
+            done <<< "$VAULT_IDS"
+
+            if [ "$FOUND_ITEM" -ne 1 ]; then
+              VAULT_NAMES="$(op vault list --format json | python3 -c 'import json, sys; print(", ".join(v.get("name", v["id"]) for v in json.load(sys.stdin)))')"
+              echo "::error::在 Service Account 可访问的保险库（${VAULT_NAMES:-无}）中未找到条目 '${OP_ITEM_NAME}'。请确认 Service Account 已授权访问对应保险库。"
+              exit 1
+            fi
           fi
 
           # 2. Extract keystore attachment/base64, passwords, and optional alias from fields & notesPlain
