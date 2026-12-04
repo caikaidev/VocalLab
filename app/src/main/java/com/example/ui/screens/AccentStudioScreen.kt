@@ -23,34 +23,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,12 +62,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.PhraseLevel
+import com.example.data.model.PracticePhrase
 import com.example.data.model.PronunciationReport
 import com.example.data.model.UserSettings
 import com.example.data.model.WordFeedback
@@ -80,7 +82,7 @@ import com.example.ui.components.formatCompactTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AccentStudioScreen(
     viewModel: VocaLabViewModel,
@@ -107,6 +109,7 @@ fun AccentStudioScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var showPhraseSheet by remember { mutableStateOf(false) }
     var showCustomDialog by remember { mutableStateOf(false) }
     var customInputDraft by remember { mutableStateOf(customSentence) }
     var selectedWordTip by remember(report) { mutableStateOf<WordFeedback?>(null) }
@@ -120,22 +123,42 @@ fun AccentStudioScreen(
         }
     }
 
-    val phrasesForLevel = remember(selectedLevel) {
-        CurriculumCatalog.phrases.filter { it.level == selectedLevel }
+    val allPhrases = CurriculumCatalog.phrases
+    val currentIndex = remember(selectedPhrase) {
+        allPhrases.indexOfFirst { it.id == selectedPhrase.id }.coerceAtLeast(0)
     }
     val targetSentence = customSentence.ifBlank { selectedPhrase.englishText }
-    val targetTitle = if (customSentence.isNotBlank()) "自定义句跟读" else selectedPhrase.titleZh
+    val targetTitle = if (customSentence.isNotBlank()) "自定义句" else selectedPhrase.titleZh
     val demoAudioKey = "accent_demo_${targetSentence.hashCode()}"
+
+    if (showPhraseSheet) {
+        PhraseLibraryBottomSheet(
+            selectedLevel = selectedLevel,
+            selectedPhrase = selectedPhrase,
+            isCustomActive = customSentence.isNotBlank(),
+            onSelectLevel = { viewModel.selectLevel(it) },
+            onSelectPhrase = { phrase ->
+                viewModel.selectPhrase(phrase)
+                showPhraseSheet = false
+            },
+            onOpenCustom = {
+                showPhraseSheet = false
+                customInputDraft = customSentence
+                showCustomDialog = true
+            },
+            onDismiss = { showPhraseSheet = false }
+        )
+    }
 
     if (showCustomDialog) {
         AlertDialog(
             onDismissRequest = { showCustomDialog = false },
-            title = { Text("自定义跟读英文句子") },
+            title = { Text("自定义跟读句子") },
             text = {
                 OutlinedTextField(
                     value = customInputDraft,
                     onValueChange = { customInputDraft = it.take(320) },
-                    label = { Text("输入你想练习的英文句子") },
+                    label = { Text("英文句子") },
                     placeholder = { Text("例如：I'd love to schedule a quick sync tomorrow.") },
                     minLines = 3,
                     maxLines = 5,
@@ -169,146 +192,168 @@ fun AccentStudioScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Target Accent & Custom Sentence Controls
+        // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.testTag("accent_toggle_row")
-                ) {
-                    AccentType.entries.forEachIndexed { idx, accent ->
-                        SegmentedButton(
-                            selected = settings.accentEnum == accent,
-                            onClick = { viewModel.switchAccent(accent) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = idx,
-                                count = AccentType.entries.size
-                            ),
-                            modifier = Modifier.testTag("accent_option_${accent.code.lowercase()}")
-                        ) {
-                            Text(accent.shortLabel, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
+                MinimalAccentSwitcher(
+                    selected = settings.accentEnum,
+                    onSelect = { viewModel.switchAccent(it) }
+                )
 
-                FilledTonalButton(
-                    onClick = {
-                        customInputDraft = customSentence
-                        showCustomDialog = true
-                    },
-                    modifier = Modifier.testTag("open_custom_sentence_button")
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showPhraseSheet = true }
+                        .testTag("open_phrase_picker_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = "自定义练习句",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("自定义句")
-                }
-            }
-        }
-
-        // 2. Level Filter Chips + Curated Phrase Carousel
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PhraseLevel.entries.forEach { level ->
-                        FilterChip(
-                            selected = selectedLevel == level && customSentence.isBlank(),
-                            onClick = { viewModel.selectLevel(level) },
-                            label = { Text(level.labelZh) },
-                            modifier = Modifier.testTag("level_chip_${level.name.lowercase()}")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = targetTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "选择练习句库",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(phrasesForLevel, key = { it.id }) { phrase ->
-                        val isSelected = customSentence.isBlank() && selectedPhrase.id == phrase.id
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { viewModel.selectPhrase(phrase) }
-                                .testTag("phrase_card_${phrase.id}")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = phrase.titleZh,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                                Text(
-                                    text = phrase.englishText.take(28) + "…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                Surface(
+                    color = if (customSentence.isNotBlank()) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (customSentence.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
                         }
+                    ),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            customInputDraft = customSentence
+                            showCustomDialog = true
+                        }
+                        .testTag("open_custom_sentence_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "自定义练习句",
+                            tint = if (customSentence.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
             }
         }
 
-        // 3. Hero Practice Card (Phrase + IPA + Gemini TTS Playback)
+        // 2. Hero Minimalist Practice Card (with 1-tap prev/next cycling & inline TTS)
         item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Quiet metadata header + 1-tap phrase cycling
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = "$targetTitle · ${settings.accentEnum.shortLabel}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
+                        Text(
+                            text = if (customSentence.isNotBlank()) {
+                                "自定义句 · ${settings.accentEnum.code}"
+                            } else {
+                                "${selectedPhrase.level.labelZh} · ${currentIndex + 1}/${allPhrases.size}"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
                         if (customSentence.isNotBlank()) {
-                            TextButton(onClick = { viewModel.clearCustomSentence() }) {
-                                Text("返回精选句")
+                            TextButton(
+                                onClick = { viewModel.clearCustomSentence() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("返回句库", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val prev = (currentIndex - 1 + allPhrases.size) % allPhrases.size
+                                        viewModel.selectPhrase(allPhrases[prev])
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("prev_phrase_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "上一句",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val next = (currentIndex + 1) % allPhrases.size
+                                        viewModel.selectPhrase(allPhrases[next])
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("next_phrase_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "下一句",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -327,86 +372,155 @@ fun AccentStudioScreen(
                             ),
                             color = MaterialTheme.colorScheme.primary
                         )
+
                         Text(
                             text = selectedPhrase.chineseMeaning,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
+
+                        // Minimalist inline accent hint with a thin accent bar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .width(2.dp)
+                                    .height(14.dp)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                            )
                             Text(
-                                text = "发音要点：${selectedPhrase.focusHintZh}",
+                                text = selectedPhrase.focusHintZh,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
+                                color = MaterialTheme.colorScheme.outline
                             )
                         }
                     }
 
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    // Slim inline playback controls
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val isPlaying = playingKey == demoAudioKey
                         val isLoadingTts = ttsLoadingKey == demoAudioKey
 
-                        FilledTonalButton(
-                            onClick = {
-                                viewModel.playSpeech(
-                                    audioKey = demoAudioKey,
-                                    text = targetSentence,
-                                    label = targetTitle
-                                )
+                        Surface(
+                            color = if (isPlaying) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            enabled = !isLoadingTts,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isPlaying) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isLoadingTts) {
+                                    viewModel.playSpeech(
+                                        audioKey = demoAudioKey,
+                                        text = targetSentence,
+                                        label = targetTitle
+                                    )
+                                }
                                 .testTag("play_demo_tts_button")
                         ) {
-                            if (isLoadingTts) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("合成示范中…")
-                            } else {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                    contentDescription = if (isPlaying) "停止朗读" else "播放示范朗读",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(if (isPlaying) "停止示范" else "听标准示范")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isLoadingTts) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "合成中…",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) {
+                                            Icons.Rounded.Stop
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.VolumeUp
+                                        },
+                                        contentDescription = if (isPlaying) "停止朗读" else "听标准示范",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (isPlaying) "停止示范" else "听标准示范",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 
-                        FilterChip(
-                            selected = slowMode,
-                            onClick = { viewModel.toggleSlowSpeech() },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.SlowMotionVideo,
-                                    contentDescription = "慢速切换",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        Surface(
+                            color = if (slowMode) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
                             },
-                            label = { Text(if (slowMode) "0.8x 慢速" else "1.0x 原速") },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (slowMode) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
                             modifier = Modifier
-                                .height(48.dp)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { viewModel.toggleSlowSpeech() }
                                 .testTag("slow_speed_chip")
-                        )
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = if (slowMode) "0.8x 慢速" else "1.0x 原速",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = if (slowMode) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 4. Permission Card (if needed) or Recording Studio Deck
+        // 3. Mic Permission Notice (only if denied)
         if (!hasMicPermission) {
             item {
                 MicPermissionCard(
@@ -417,84 +531,82 @@ fun AccentStudioScreen(
             }
         }
 
+        // 4. Clean Above-the-Fold Recording Action Zone
         item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    LiveWaveformBars(
-                        amplitude = amplitude,
-                        isRecording = isRecording
-                    )
+                LiveWaveformBars(
+                    amplitude = amplitude,
+                    isRecording = isRecording
+                )
 
-                    Text(
-                        text = when {
-                            isAnalyzing -> "Gemini 正在逐词分析你的发音与语调…"
-                            isRecording -> "正在录音 · ${"%.1f".format(recordingSec)}s / 30.0s（点击停止并打分）"
-                            else -> "点击下方麦克风朗读上方句子，获取多模态口音打分"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isRecording) {
-                            MaterialTheme.colorScheme.secondary
+                Button(
+                    onClick = {
+                        if (!hasMicPermission) {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            viewModel.toggleAccentRecording()
                         }
-                    )
-
+                    },
+                    enabled = !isAnalyzing,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isRecording) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (isRecording) {
+                            MaterialTheme.colorScheme.onTertiary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        }
+                    ),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .size(64.dp)
+                        .testTag("accent_record_button")
+                ) {
                     if (isAnalyzing) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(50))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.5.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isRecording) "停止录音并评分" else "开始录音跟读",
+                            modifier = Modifier.size(28.dp)
                         )
                     }
+                }
 
-                    Button(
-                        onClick = {
-                            if (!hasMicPermission) {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                viewModel.toggleAccentRecording()
-                            }
-                        },
-                        enabled = !isAnalyzing,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isRecording) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        ),
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .size(68.dp)
-                            .testTag("accent_record_button")
-                    ) {
-                        if (isAnalyzing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(26.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.5.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = if (isRecording) "停止录音并评分" else "开始录音跟读",
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                Text(
+                    text = when {
+                        isAnalyzing -> "正在逐词分析发音与语调…"
+                        isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 再次点击结束评分"
+                        else -> "轻触麦克风开始跟读"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isRecording) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     }
+                )
+
+                if (isAnalyzing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth(0.6f)
+                            .clip(RoundedCornerShape(50))
+                    )
                 }
             }
         }
@@ -509,15 +621,15 @@ fun AccentStudioScreen(
                 ) {
                     Text(
                         text = errorMsg.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
         }
 
-        // 6. Detailed Pronunciation Score Report
+        // 6. Detailed Minimalist Pronunciation Report
         if (report != null) {
             item {
                 PronunciationReportCard(
@@ -536,7 +648,221 @@ fun AccentStudioScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun MinimalAccentSwitcher(
+    selected: AccentType,
+    onSelect: (AccentType) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .height(40.dp)
+            .testTag("accent_toggle_row")
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AccentType.entries.forEach { accent ->
+                val active = selected == accent
+                Surface(
+                    color = if (active) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onSelect(accent) }
+                        .testTag("accent_option_${accent.code.lowercase()}")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = accent.code,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (active) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhraseLibraryBottomSheet(
+    selectedLevel: PhraseLevel,
+    selectedPhrase: PracticePhrase,
+    isCustomActive: Boolean,
+    onSelectLevel: (PhraseLevel) -> Unit,
+    onSelectPhrase: (PracticePhrase) -> Unit,
+    onOpenCustom: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val phrasesForLevel = remember(selectedLevel) {
+        CurriculumCatalog.phrases.filter { it.level == selectedLevel }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "选择练习句",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                TextButton(onClick = onOpenCustom) {
+                    Icon(
+                        imageVector = Icons.Rounded.EditNote,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("自定义句")
+                }
+            }
+
+            // Level segmented tabs
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PhraseLevel.entries.forEach { level ->
+                    val active = selectedLevel == level
+                    Surface(
+                        color = if (active) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSelectLevel(level) }
+                            .testTag("level_chip_${level.name.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = level.labelZh,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 28.dp)
+            ) {
+                items(phrasesForLevel, key = { it.id }) { phrase ->
+                    val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
+                    Surface(
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCurrent) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { onSelectPhrase(phrase) }
+                            .testTag("phrase_card_${phrase.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = phrase.titleZh,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = phrase.englishText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "当前选中",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -551,12 +877,10 @@ private fun PronunciationReportCard(
 ) {
     val semantic = LocalSemanticScoreColors.current
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("pronunciation_report_card")
@@ -576,53 +900,46 @@ private fun PronunciationReportCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DimensionScoreBar("音素准确度", report.accuracyScore)
-                    DimensionScoreBar("语流连贯度", report.fluencyScore)
-                    DimensionScoreBar("语调自然度", report.intonationScore)
-                    DimensionScoreBar("重音与节奏", report.rhythmScore)
+                    DimensionScoreBar("音素准确", report.accuracyScore)
+                    DimensionScoreBar("语流连贯", report.fluencyScore)
+                    DimensionScoreBar("语调自然", report.intonationScore)
+                    DimensionScoreBar("重音节奏", report.rhythmScore)
                 }
             }
 
             if (report.transcript.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "识别到你的发音",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "“${report.transcript}”",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "识别结果",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        text = "“${report.transcript}”",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 
             if (report.summaryFeedback.isNotBlank()) {
                 Text(
                     text = report.summaryFeedback,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             if (report.wordFeedbacks.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "逐词音标诊断（点击任意单词查看纠音提示）",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "逐词音标诊断 · 点击查音",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         report.wordFeedbacks.forEach { wf ->
                             val (bg, fg) = when (wf.rating) {
@@ -632,15 +949,15 @@ private fun PronunciationReportCard(
                             }
                             Surface(
                                 color = bg,
-                                shape = RoundedCornerShape(10.dp),
-                                border = if (selectedWord == wf) BorderStroke(1.5.dp, fg) else null,
+                                shape = RoundedCornerShape(8.dp),
+                                border = if (selectedWord == wf) BorderStroke(1.dp, fg) else null,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { onSelectWord(wf) }
                             ) {
                                 Text(
                                     text = wf.word,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = fg,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
@@ -651,23 +968,27 @@ private fun PronunciationReportCard(
                     AnimatedVisibility(visible = selectedWord != null) {
                         selectedWord?.let { wf ->
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
                                                 text = wf.word,
-                                                style = MaterialTheme.typography.titleMedium
+                                                style = MaterialTheme.typography.titleSmall
                                             )
                                             if (wf.expectedIpa.isNotBlank()) {
                                                 Text(
@@ -679,24 +1000,22 @@ private fun PronunciationReportCard(
                                                 )
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = wf.tip.ifBlank { "该词发音清晰标准，继续保持！" },
+                                            text = wf.tip.ifBlank { "发音清晰自然。" },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    FilledTonalButton(
+                                    IconButton(
                                         onClick = { onPlayWord(wf.word) },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.VolumeUp,
+                                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                                             contentDescription = "朗读单词 ${wf.word}",
-                                            modifier = Modifier.size(16.dp)
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("听读")
                                     }
                                 }
                             }
@@ -705,33 +1024,30 @@ private fun PronunciationReportCard(
                 }
             }
 
-            // Per-request exact token & cost footer
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            // Quiet hairline usage footer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${report.usage.modelName} · ${formatCompactTokens(report.usage.totalTokens)} tok",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Text(
-                        text = "本次费用 ${settings.formatCost(report.usage.costUsd)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
+                Text(
+                    text = "${report.usage.modelName} · ${formatCompactTokens(report.usage.totalTokens)} tok",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Text(
+                    text = settings.formatCost(report.usage.costUsd),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -768,14 +1084,14 @@ private fun DimensionScoreBar(label: String, score: Int) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(clamped / 100f)
-                    .height(6.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(50))
                     .background(barColor)
             )

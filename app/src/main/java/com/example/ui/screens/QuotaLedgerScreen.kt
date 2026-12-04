@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,16 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -182,9 +182,10 @@ fun QuotaLedgerScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                 ),
-                shape = MaterialTheme.shapes.extraLarge,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -198,40 +199,41 @@ fun QuotaLedgerScreen(
                     ) {
                         Column {
                             Text(
-                                text = "本月累计 AI 费用",
+                                text = "本月累计费用",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = settings.formatCost(summary.monthCostUsd),
                                 style = MaterialTheme.typography.displayMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "共消耗 ${formatCompactTokens(summary.monthTokens)} tokens · ${summary.totalCalls} 次调用",
+                                text = "${formatCompactTokens(summary.monthTokens)} tokens · ${summary.totalCalls} 次调用",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                color = MaterialTheme.colorScheme.outline
                             )
                         }
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
-                            shape = MaterialTheme.shapes.medium
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.End
                             ) {
                                 Text(
-                                    text = "今日消耗",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "今日",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
                                 )
                                 Text(
                                     text = settings.formatCost(summary.todayCostUsd),
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontFamily = JetBrainsMonoFontFamily
                                     ),
-                                    color = MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = "${formatCompactTokens(summary.todayTokens)} tok",
@@ -251,35 +253,35 @@ fun QuotaLedgerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "月度预算进度 (${(budgetRatio * 100).toInt()}%)",
+                                text = "月度预算 (${(budgetRatio * 100).toInt()}%)",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = "上限 ${settings.formatCost(settings.monthlyBudgetUsd)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(8.dp)
+                                .height(6.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(budgetRatio)
-                                    .height(8.dp)
+                                    .height(6.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(budgetBarColor)
                             )
                         }
                         Text(
-                            text = "单次平均成本 ${settings.formatCost(summary.avgCostPerCallUsd)} · 实时按 usageMetadata 核算",
+                            text = "单次平均 ${settings.formatCost(summary.avgCostPerCallUsd)} · 按真实 usageMetadata 核算",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.outline
                         )
                     }
                 }
@@ -292,6 +294,7 @@ fun QuotaLedgerScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                 ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -464,7 +467,7 @@ private fun UsageLogRowCard(
     val icon = when (log.operationEnum) {
         UsageOperation.ACCENT_SCORING -> Icons.Rounded.GraphicEq
         UsageOperation.DIALOGUE_TURN -> Icons.Rounded.Forum
-        UsageOperation.GEMINI_TTS -> Icons.Rounded.VolumeUp
+        UsageOperation.GEMINI_TTS -> Icons.AutoMirrored.Rounded.VolumeUp
     }
     val timeText = remember(log.createdAt) {
         val date = log.createdAt?.toDate()
@@ -479,6 +482,7 @@ private fun UsageLogRowCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -489,19 +493,20 @@ private fun UsageLogRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(38.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = log.operationEnum.labelZh,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = log.operationEnum.labelZh,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Column(
