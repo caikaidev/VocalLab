@@ -15,13 +15,16 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.SpeechConfig
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.UsageMetadata
+import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -174,14 +177,17 @@ class GeminiAiService(
         buildStructuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, dialogueSchema, dialogueSystemPrompt)
     }
 
-    private val ttsModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = TTS_MODEL,
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.AUDIO)
-            }
-        )
-    }
+    @OptIn(PublicPreviewAPI::class)
+    private fun buildTtsModel(voiceName: String): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = TTS_MODEL,
+        generationConfig = generationConfig {
+            responseModalities = listOf(ResponseModality.AUDIO)
+            speechConfig = SpeechConfig(voice = Voice(voiceName))
+        }
+    )
+
+    private val ttsUsModel by lazy { buildTtsModel("Kore") }
+    private val ttsUkModel by lazy { buildTtsModel("Aoede") }
 
     suspend fun verifyDirectApiKey(apiKey: String): Result<Long> =
         directClient.verifyApiKey(apiKey)
@@ -445,21 +451,18 @@ class GeminiAiService(
         label: String,
         settings: UserSettings
     ): SynthesizedSpeech {
+        val voiceName = if (accent == AccentType.UK) "Aoede" else "Kore"
         val accentDirective = if (accent == AccentType.UK) {
-            "Speak in clear, natural British English (UK accent)."
+            "in a clear, natural British English accent"
         } else {
-            "Speak in clear, natural American English (US accent)."
+            "in a clear, natural American English accent"
         }
         val paceDirective = if (slowMode) {
-            "Use a slightly slower, deliberate learner-friendly pace."
+            "at a slightly slower, deliberate learner-friendly pace"
         } else {
-            "Use a natural conversational pace."
+            "at a natural conversational pace"
         }
-        val promptText = """
-            $accentDirective $paceDirective Read ONLY the transcript aloud with warm clarity.
-            TRANSCRIPT:
-            $text
-        """.trimIndent()
+        val promptText = "Say the following sentence $accentDirective $paceDirective: $text"
 
         val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
         if (!directKey.isNullOrBlank()) {
@@ -467,7 +470,8 @@ class GeminiAiService(
                 apiKey = directKey,
                 ttsModel = TTS_MODEL,
                 timeoutMs = TTS_TIMEOUT_MS,
-                promptText = promptText
+                promptText = promptText,
+                voiceName = voiceName
             )
             val estimatedSeconds = (restAudio.audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
             val usageResult = buildUsageResult(
@@ -485,8 +489,9 @@ class GeminiAiService(
             )
         }
 
+        val activeTtsModel = if (accent == AccentType.UK) ttsUkModel else ttsUsModel
         val response = withTimeout(TTS_TIMEOUT_MS) {
-            ttsModel.generateContent(
+            activeTtsModel.generateContent(
                 content { text(promptText) }
             )
         }

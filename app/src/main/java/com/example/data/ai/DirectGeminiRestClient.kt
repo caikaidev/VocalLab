@@ -190,7 +190,8 @@ class DirectGeminiRestClient {
         apiKey: String,
         ttsModel: String,
         timeoutMs: Long,
-        promptText: String
+        promptText: String,
+        voiceName: String = "Kore"
     ): RestAudioResult {
         val payload = JSONObject().apply {
             put(
@@ -206,6 +207,16 @@ class DirectGeminiRestClient {
                 "generationConfig",
                 JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
+                    put(
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", voiceName)
+                            )
+                        )
+                    )
                 }
             )
         }

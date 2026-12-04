@@ -13,7 +13,8 @@
     @com.google.firebase.firestore.ServerTimestamp *;
 }
 
-# Preserve Credential Manager, Google ID, and Firebase App Check runtime classes
+# Preserve Credential Manager, Google ID, Firebase App Check, and Firebase AI serialization classes
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.ai.type.** { *; }
