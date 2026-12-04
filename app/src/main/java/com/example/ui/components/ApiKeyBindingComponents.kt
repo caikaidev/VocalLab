@@ -188,7 +188,7 @@ fun ApiKeyBindingBottomSheet(
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "支持在 AI Studio 左侧 Secrets 面板配置 GEMINI_API_KEY 自动注入，或直接在此粘贴你的个人密钥（仅保存在本机，绝不上传云端）。",
+                text = "安装包内不包含任何内置密钥。你可在下方粘贴个人 AI Studio API Key（仅保存在当前设备私有存储，不参与云备份、绝不上传服务器），随时可切回免密钥的 Firebase 默认通道。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -240,13 +240,6 @@ fun ApiKeyBindingBottomSheet(
                             text = "已绑定密钥：${connectionState.maskedKeyPreview}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (connectionState.hasSecretsKey) {
-                        Text(
-                            text = "已检测到 AI Studio Secrets 注入的 GEMINI_API_KEY。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.good
                         )
                     }
                 }

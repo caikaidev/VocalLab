@@ -597,7 +597,7 @@ class VocaLabViewModel(
 
     fun selectAiRouteMode(mode: AiRouteMode) {
         if (mode == AiRouteMode.AI_STUDIO_KEY && apiKeyStore.getEffectiveApiKey().isNullOrBlank()) {
-            _toastMessage.value = "请先粘贴或在 AI Studio Secrets 中配置 GEMINI_API_KEY"
+            _toastMessage.value = "请先在下方输入或粘贴你的个人 AI Studio API Key"
             return
         }
         apiKeyStore.setRouteMode(mode)
