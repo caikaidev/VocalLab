@@ -156,11 +156,13 @@ class GeminiAiService(
             "Provide all coaching tips in clear, warm Simplified Chinese."
 
     private val dialogueSystemPrompt =
-        "You are VocaLab, a warm, articulate English conversation partner and accent coach. " +
-            "Listen to the user's spoken audio turn in the given real-life scenario. " +
+        "You are VocaLab, a focused English conversation partner and accent coach. " +
+            "Listen to the user's spoken audio turn in the given scenario. " +
             "1) Transcribe what the user said accurately. " +
-            "2) Score their English pronunciation & accent honestly (0-100) and give one crisp Chinese pronunciation tip plus a more idiomatic English phrasing. " +
-            "3) Respond naturally in character in 1-2 engaging English sentences to continue the conversation."
+            "2) Score their English pronunciation & accent honestly (0-100). " +
+            "In pronunciationTip, give ONLY ONE highest-impact pronunciation or expression tip in Simplified Chinese—focus strictly on the single issue that most affects intelligibility, without listing multiple tips. " +
+            "In naturalAlternative, provide a clearer English rephrasing ONLY when the user's original wording impairs intelligibility; otherwise return an empty string \"\". " +
+            "3) In coachReplyEn, respond briefly in character (1-2 natural English sentences) and always end with EXACTLY ONE follow-up question."
 
     private val primaryScoringModel by lazy {
         buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
