@@ -161,11 +161,19 @@ jobs:
           google_services_file = None
           for fi in files:
               fname = (fi.get("name") or "").lower()
-              if fname == "google-services.json" or ("google-services" in fname and fname.endswith(".json")):
+              if (
+                  "google-services" in fname
+                  or "google_services" in fname
+                  or "googleservices" in fname
+                  or fname.endswith(".json")
+              ):
                   google_services_file = fi
                   break
 
-          non_gs_files = [fi for fi in files if fi is not google_services_file]
+          non_gs_files = [
+              fi for fi in files
+              if fi is not google_services_file and not (fi.get("name") or "").lower().endswith(".json")
+          ]
           chosen_file = None
           for ext in (".jks", ".keystore", ".p12", ".pfx", ".bks"):
               for fi in non_gs_files:
@@ -174,7 +182,7 @@ jobs:
                       break
               if chosen_file:
                   break
-          if not chosen_file and len(non_gs_files) == 1:
+          if not chosen_file and not keystore_b64 and len(non_gs_files) == 1:
               chosen_file = non_gs_files[0]
 
           vault_id = (item.get("vault") or {}).get("id") or ""
@@ -185,6 +193,13 @@ jobs:
           gs_file_ref = ""
           if google_services_file and vault_id and item_id and google_services_file.get("id"):
               gs_file_ref = f"op://{vault_id}/{item_id}/{google_services_file['id']}"
+
+          print(
+              f"1Password item '{item.get('title')}' detected attachments={file_names}, "
+              f"keystore_attachment={chosen_file.get('name') if chosen_file else None}, "
+              f"google_services_attachment={google_services_file.get('name') if google_services_file else None}, "
+              f"has_b64_field={bool(keystore_b64)}"
+          )
 
           if not store_pw:
               print(f"::error::在 1Password 条目 '{item.get('title')}' 中未找到 Store 密码字段。已检测到的字段名：{field_labels}，附件：{file_names}")
@@ -218,20 +233,28 @@ jobs:
           fi
 
           # 3. Materialize keystore into temporary path (supports binary attachment or Base64)
+          KEYSTORE_READY=0
           if [ -n "${KEYSTORE_FILE_REF:-}" ]; then
             op read --out-file "$RAW_FILE" --force "$KEYSTORE_FILE_REF"
             if keytool -list -keystore "$RAW_FILE" -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
               cp "$RAW_FILE" "$KEYSTORE_PATH"
-            else
-              tr -d '\n\r ' < "$RAW_FILE" | base64 --decode > "$KEYSTORE_PATH"
+              KEYSTORE_READY=1
+            elif tr -d '\n\r ' < "$RAW_FILE" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null \
+              && keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+              KEYSTORE_READY=1
             fi
             rm -f "$RAW_FILE"
-          elif [ "${HAS_B64:-0}" = "1" ]; then
-            tr -d '\n\r ' < "$B64_FILE" | base64 --decode > "$KEYSTORE_PATH"
+          fi
+
+          if [ "$KEYSTORE_READY" -ne 1 ] && [ "${HAS_B64:-0}" = "1" ]; then
+            if tr -d '\n\r ' < "$B64_FILE" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null \
+              && keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+              KEYSTORE_READY=1
+            fi
             rm -f "$B64_FILE"
           fi
 
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+          if [ "$KEYSTORE_READY" -ne 1 ]; then
             echo "::error::签名文件校验失败，请确认 1Password 条目 release-signing 中的 keystore 文件/Base64 内容与 STORE_PASSWORD 匹配。"
             exit 1
           fi
