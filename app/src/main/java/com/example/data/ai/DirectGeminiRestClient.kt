@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -191,7 +192,8 @@ class DirectGeminiRestClient {
         ttsModel: String,
         timeoutMs: Long,
         promptText: String,
-        voiceName: String = "Kore"
+        voiceName: String = "Kore",
+        onAudioChunk: (suspend (ByteArray, String) -> Unit)? = null
     ): RestAudioResult {
         val payload = JSONObject().apply {
             put(
@@ -221,44 +223,122 @@ class DirectGeminiRestClient {
             )
         }
 
-        val responseJson = withTimeout(timeoutMs) {
-            executePost(apiKey, ttsModel, payload)
-        }
+        return withTimeout(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                val url = "$GEMINI_API_BASE/$ttsModel:streamGenerateContent?alt=sse"
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("x-goog-api-key", apiKey)
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
 
-        val candidates = responseJson.optJSONArray("candidates")
-        val parts = candidates
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
+                val allBytes = ByteArrayOutputStream()
+                var detectedMimeType = "audio/L16;codec=pcm;rate=24000"
+                var lastUsage: JSONObject? = null
 
-        var audioBase64: String? = null
-        var mimeType = "audio/L16;codec=pcm;rate=24000"
-        if (parts != null) {
-            for (i in 0 until parts.length()) {
-                val part = parts.optJSONObject(i) ?: continue
-                val inline = part.optJSONObject("inlineData") ?: continue
-                val mime = inline.optString("mimeType")
-                val data = inline.optString("data")
-                if (mime.startsWith("audio/", ignoreCase = true) && data.isNotEmpty()) {
-                    audioBase64 = data
-                    mimeType = mime
-                    break
+                val call = httpClient.newCall(request)
+                try {
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            val rawBody = response.body?.string().orEmpty()
+                            val errorDetail = try {
+                                JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                            } catch (_: Exception) {
+                                rawBody.take(200)
+                            }
+                            val friendly = when (response.code) {
+                                400 -> "AI Studio 请求参数或密钥格式错误 (400)：$errorDetail"
+                                401, 403 -> "AI Studio API Key 无效或无权访问该模型 (${response.code})：$errorDetail"
+                                429 -> "AI Studio API 配额/频率受限 (429)：$errorDetail"
+                                else -> "AI Studio 接口错误 (${response.code})：$errorDetail"
+                            }
+                            throw DirectGeminiHttpException(response.code, friendly)
+                        }
+
+                        val reader = response.body?.charStream()?.buffered()
+                            ?: throw IOException("AI Studio 返回了空响应流")
+
+                        val rawFallback = StringBuilder()
+                        var sawSseEvent = false
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            currentCoroutineContext().ensureActive()
+                            val trimmed = line?.trim().orEmpty()
+                            if (trimmed.isEmpty()) continue
+                            if (trimmed.startsWith("data:")) {
+                                sawSseEvent = true
+                                val jsonText = trimmed.removePrefix("data:").trim()
+                                if (jsonText.isEmpty() || jsonText == "[DONE]") continue
+                                val chunkJson = try {
+                                    JSONObject(jsonText)
+                                } catch (_: Exception) {
+                                    continue
+                                }
+                                chunkJson.optJSONObject("usageMetadata")?.let { lastUsage = it }
+                                val parts = chunkJson.optJSONArray("candidates")
+                                    ?.optJSONObject(0)
+                                    ?.optJSONObject("content")
+                                    ?.optJSONArray("parts") ?: continue
+                                for (i in 0 until parts.length()) {
+                                    val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                                    val mime = inline.optString("mimeType")
+                                    val data = inline.optString("data")
+                                    if (mime.startsWith("audio/", ignoreCase = true) && data.isNotEmpty()) {
+                                        detectedMimeType = mime
+                                        val decoded = Base64.decode(data, Base64.DEFAULT)
+                                        if (decoded.isNotEmpty()) {
+                                            allBytes.write(decoded)
+                                            onAudioChunk?.invoke(decoded, mime)
+                                        }
+                                    }
+                                }
+                            } else if (!sawSseEvent) {
+                                rawFallback.append(trimmed)
+                            }
+                        }
+
+                        if (!sawSseEvent && rawFallback.isNotEmpty()) {
+                            val responseJson = JSONObject(rawFallback.toString())
+                            responseJson.optJSONObject("usageMetadata")?.let { lastUsage = it }
+                            val parts = responseJson.optJSONArray("candidates")
+                                ?.optJSONObject(0)
+                                ?.optJSONObject("content")
+                                ?.optJSONArray("parts")
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                                    val mime = inline.optString("mimeType")
+                                    val data = inline.optString("data")
+                                    if (mime.startsWith("audio/", ignoreCase = true) && data.isNotEmpty()) {
+                                        detectedMimeType = mime
+                                        val decoded = Base64.decode(data, Base64.DEFAULT)
+                                        if (decoded.isNotEmpty()) {
+                                            allBytes.write(decoded)
+                                            onAudioChunk?.invoke(decoded, mime)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    call.cancel()
+                    throw e
                 }
+
+                val finalBytes = allBytes.toByteArray()
+                if (finalBytes.isEmpty()) {
+                    throw IllegalStateException("AI Studio TTS 未返回音频数据，请检查 Key 权限或稍后重试。")
+                }
+                RestAudioResult(
+                    audioBytes = finalBytes,
+                    mimeType = detectedMimeType,
+                    modelName = ttsModel,
+                    tokens = extractTokenCounts(lastUsage)
+                )
             }
         }
-
-        if (audioBase64.isNullOrEmpty()) {
-            throw IllegalStateException("AI Studio TTS 未返回音频数据，请检查 Key 权限或稍后重试。")
-        }
-
-        val audioBytes = Base64.decode(audioBase64, Base64.DEFAULT)
-        val tokens = extractTokenCounts(responseJson.optJSONObject("usageMetadata"))
-        return RestAudioResult(
-            audioBytes = audioBytes,
-            mimeType = mimeType,
-            modelName = ttsModel,
-            tokens = tokens
-        )
     }
 
     private suspend fun executePost(

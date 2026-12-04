@@ -34,6 +34,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -447,22 +448,16 @@ class GeminiAiService(
     suspend fun synthesizeSpeech(
         text: String,
         accent: AccentType,
-        slowMode: Boolean,
         label: String,
-        settings: UserSettings
+        settings: UserSettings,
+        onAudioChunk: (suspend (ByteArray, String) -> Unit)? = null
     ): SynthesizedSpeech {
         val voiceName = if (accent == AccentType.UK) "Aoede" else "Kore"
-        val accentDirective = if (accent == AccentType.UK) {
-            "in a clear, natural British English accent"
+        val promptText = if (accent == AccentType.UK) {
+            "Read aloud clearly in British English: $text"
         } else {
-            "in a clear, natural American English accent"
+            "Read aloud clearly in American English: $text"
         }
-        val paceDirective = if (slowMode) {
-            "at a slightly slower, deliberate learner-friendly pace"
-        } else {
-            "at a natural conversational pace"
-        }
-        val promptText = "Say the following sentence $accentDirective $paceDirective: $text"
 
         val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
         if (!directKey.isNullOrBlank()) {
@@ -471,7 +466,8 @@ class GeminiAiService(
                 ttsModel = TTS_MODEL,
                 timeoutMs = TTS_TIMEOUT_MS,
                 promptText = promptText,
-                voiceName = voiceName
+                voiceName = voiceName,
+                onAudioChunk = onAudioChunk
             )
             val estimatedSeconds = (restAudio.audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
             val usageResult = buildUsageResult(
@@ -490,26 +486,41 @@ class GeminiAiService(
         }
 
         val activeTtsModel = if (accent == AccentType.UK) ttsUkModel else ttsUsModel
-        val response = withTimeout(TTS_TIMEOUT_MS) {
-            activeTtsModel.generateContent(
+        val buffer = ByteArrayOutputStream()
+        var detectedMime = "audio/L16;codec=pcm;rate=24000"
+        var lastUsage: UsageMetadata? = null
+
+        withTimeout(TTS_TIMEOUT_MS) {
+            activeTtsModel.generateContentStream(
                 content { text(promptText) }
-            )
+            ).collect { chunk ->
+                chunk.usageMetadata?.let { lastUsage = it }
+                val parts = chunk.candidates
+                    .firstOrNull()
+                    ?.content
+                    ?.parts
+                    ?.filterIsInstance<InlineDataPart>()
+                    .orEmpty()
+                for (part in parts) {
+                    if (part.mimeType.startsWith("audio/", ignoreCase = true) && part.inlineData.isNotEmpty()) {
+                        detectedMime = part.mimeType
+                        buffer.write(part.inlineData)
+                        onAudioChunk?.invoke(part.inlineData, part.mimeType)
+                    }
+                }
+            }
         }
 
-        val audioPart = response.candidates
-            .firstOrNull()
-            ?.content
-            ?.parts
-            ?.filterIsInstance<InlineDataPart>()
-            ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
-            ?: throw IllegalStateException("Gemini TTS 未返回音频数据，请重试或切换系统朗读。")
+        val audioBytes = buffer.toByteArray()
+        if (audioBytes.isEmpty()) {
+            throw IllegalStateException("Gemini TTS 未返回音频数据，请重试或切换系统朗读。")
+        }
 
-        val audioBytes = audioPart.inlineData
         val estimatedSeconds = (audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
         val usageResult = buildUsageResult(
             operation = UsageOperation.GEMINI_TTS,
             modelName = TTS_MODEL,
-            tokens = toRestTokenCounts(response.usageMetadata),
+            tokens = toRestTokenCounts(lastUsage),
             audioSeconds = estimatedSeconds,
             label = "朗读 · ${label.take(80)}",
             settings = settings
@@ -517,7 +528,7 @@ class GeminiAiService(
 
         return SynthesizedSpeech(
             audioBytes = audioBytes,
-            mimeType = audioPart.mimeType,
+            mimeType = detectedMime,
             usage = usageResult
         )
     }

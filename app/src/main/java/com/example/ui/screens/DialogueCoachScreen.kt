@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
@@ -195,6 +196,7 @@ private fun ActiveDialogueView(
     val recordingSec by viewModel.recordingSeconds.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
+    val recordedTurnIds by viewModel.recordedTurnIds.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -303,6 +305,9 @@ private fun ActiveDialogueView(
                 } else {
                     UserTurnBubble(
                         turn = turn,
+                        hasRecording = turn.id in recordedTurnIds,
+                        isPlayingRecording = playingKey == "user_turn_${turn.id}",
+                        onReplaySelf = { viewModel.playUserDialogueRecording(turn.id) },
                         onPlayAlternative = { alt ->
                             viewModel.playSpeech(
                                 audioKey = "alt_${turn.id}",
@@ -527,6 +532,9 @@ private fun CoachBubble(
 @Composable
 private fun UserTurnBubble(
     turn: DialogueTurn,
+    hasRecording: Boolean,
+    isPlayingRecording: Boolean,
+    onReplaySelf: () -> Unit,
     onPlayAlternative: (String) -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
@@ -557,11 +565,37 @@ private fun UserTurnBubble(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = turn.englishText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = turn.englishText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasRecording) {
+                        IconButton(
+                            onClick = onReplaySelf,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("replay_dialogue_turn_${turn.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isPlayingRecording) {
+                                    Icons.Rounded.Stop
+                                } else {
+                                    Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = if (isPlayingRecording) "停止回放我的录音" else "回放我的录音",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

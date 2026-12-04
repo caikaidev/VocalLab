@@ -40,6 +40,7 @@ import java.util.Calendar
 import java.util.UUID
 
 private const val TAG = "VocaLabViewModel"
+const val USER_ACCENT_AUDIO_KEY = "user_accent_recording"
 
 enum class MainTab(val labelZh: String) {
     ACCENT("口音私教"),
@@ -194,7 +195,17 @@ class VocaLabViewModel(
     private val _accentError = MutableStateFlow<String?>(null)
     val accentError: StateFlow<String?> = _accentError.asStateFlow()
 
+    private var latestAccentWavBytes: ByteArray? = null
+    private val _hasLatestAccentRecording = MutableStateFlow(false)
+    val hasLatestAccentRecording: StateFlow<Boolean> = _hasLatestAccentRecording.asStateFlow()
+    private val _latestAccentDurationSec = MutableStateFlow(0f)
+    val latestAccentDurationSec: StateFlow<Float> = _latestAccentDurationSec.asStateFlow()
+
     // Dialogue Coach state
+    private val dialogueUserAudioMap = LinkedHashMap<String, ByteArray>()
+    private val _recordedTurnIds = MutableStateFlow<Set<String>>(emptySet())
+    val recordedTurnIds: StateFlow<Set<String>> = _recordedTurnIds.asStateFlow()
+
     private val _activeScenario = MutableStateFlow<DialogueScenario?>(null)
     val activeScenario: StateFlow<DialogueScenario?> = _activeScenario.asStateFlow()
 
@@ -212,9 +223,6 @@ class VocaLabViewModel(
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
-
-    // In-memory TTS cache keyed by "accent|slow|text" to prevent duplicate TTS billing on replays
-    private val speechCache = mutableMapOf<String, CachedSpeechAudio>()
 
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
@@ -239,6 +247,7 @@ class VocaLabViewModel(
     fun selectPhrase(phrase: PracticePhrase) {
         _selectedPhrase.value = phrase
         _customSentence.value = ""
+        clearLatestAccentPlayback()
         _latestReport.value = null
         _accentError.value = null
     }
@@ -247,6 +256,7 @@ class VocaLabViewModel(
         val cleaned = sentence.trim().take(320)
         if (cleaned.isNotEmpty()) {
             _customSentence.value = cleaned
+            clearLatestAccentPlayback()
             _latestReport.value = null
             _accentError.value = null
         }
@@ -254,7 +264,58 @@ class VocaLabViewModel(
 
     fun clearCustomSentence() {
         _customSentence.value = ""
+        clearLatestAccentPlayback()
         _latestReport.value = null
+    }
+
+    private fun clearLatestAccentPlayback() {
+        if (player.playingKey.value == USER_ACCENT_AUDIO_KEY) {
+            player.stop()
+        }
+        latestAccentWavBytes = null
+        _hasLatestAccentRecording.value = false
+        _latestAccentDurationSec.value = 0f
+    }
+
+    fun playUserAccentRecording() {
+        if (player.playingKey.value == USER_ACCENT_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        val wav = latestAccentWavBytes
+        if (wav == null || wav.isEmpty()) {
+            _toastMessage.value = "暂无可回放的录音，请先跟读录制一句。"
+            return
+        }
+        player.playPcmOrWav(
+            scope = viewModelScope,
+            key = USER_ACCENT_AUDIO_KEY,
+            audioBytes = wav,
+            mimeType = "audio/wav",
+            slowMode = _slowSpeechMode.value,
+            onError = { msg -> _toastMessage.value = msg }
+        )
+    }
+
+    fun playUserDialogueRecording(turnId: String) {
+        val key = "user_turn_$turnId"
+        if (player.playingKey.value == key) {
+            player.stop()
+            return
+        }
+        val wav = dialogueUserAudioMap[turnId]
+        if (wav == null || wav.isEmpty()) {
+            _toastMessage.value = "该条录音缓存已释放。"
+            return
+        }
+        player.playPcmOrWav(
+            scope = viewModelScope,
+            key = key,
+            audioBytes = wav,
+            mimeType = "audio/wav",
+            slowMode = false,
+            onError = { msg -> _toastMessage.value = msg }
+        )
     }
 
     fun currentTargetSentence(): String =
@@ -293,6 +354,9 @@ class VocaLabViewModel(
                 _accentError.value = "录音时间太短，请清晰朗读完整句子后再结束录音。"
                 return@launch
             }
+            latestAccentWavBytes = recorded.wavBytes
+            _hasLatestAccentRecording.value = true
+            _latestAccentDurationSec.value = recorded.durationSeconds.toFloat()
             _accentAnalyzing.value = true
             _accentError.value = null
             val settings = userSettings.value
@@ -348,6 +412,8 @@ class VocaLabViewModel(
     fun startScenario(scenario: DialogueScenario) {
         player.stop()
         recorder.cancelRecording()
+        dialogueUserAudioMap.clear()
+        _recordedTurnIds.value = emptySet()
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
         _dialogueError.value = null
@@ -365,6 +431,8 @@ class VocaLabViewModel(
     fun exitScenario() {
         player.stop()
         recorder.cancelRecording()
+        dialogueUserAudioMap.clear()
+        _recordedTurnIds.value = emptySet()
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
         _dialogueError.value = null
@@ -429,8 +497,23 @@ class VocaLabViewModel(
                     englishText = result.coachReplyEn,
                     chineseHint = result.coachReplyZh
                 )
+                if (dialogueUserAudioMap.size >= 16) {
+                    val oldestKey = dialogueUserAudioMap.keys.firstOrNull()
+                    if (oldestKey != null) dialogueUserAudioMap.remove(oldestKey)
+                }
+                dialogueUserAudioMap[userTurn.id] = recorded.wavBytes
+                _recordedTurnIds.value = dialogueUserAudioMap.keys.toSet()
                 _dialogueTurns.value = _dialogueTurns.value + userTurn + coachTurn
                 recordUsageAsync(result.usage)
+
+                // Start streaming the coach's reply immediately without waiting for Firestore write
+                if (result.coachReplyEn.isNotBlank()) {
+                    playSpeech(
+                        audioKey = coachTurnId,
+                        text = result.coachReplyEn,
+                        label = scenario.titleZh
+                    )
+                }
 
                 repository.savePracticeSession(
                     mode = "DIALOGUE",
@@ -446,15 +529,6 @@ class VocaLabViewModel(
                     summaryFeedback = result.pronunciationTip,
                     weakWords = result.weakWords
                 )
-
-                // Automatically read out the coach's reply
-                if (result.coachReplyEn.isNotBlank()) {
-                    playSpeech(
-                        audioKey = coachTurnId,
-                        text = result.coachReplyEn,
-                        label = scenario.titleZh
-                    )
-                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Dialogue evaluation timed out", e)
                 _dialogueError.value = "对话响应超时，请稍后再试。"
@@ -469,7 +543,7 @@ class VocaLabViewModel(
         }
     }
 
-    // --- TTS Speech Playback (Gemini 3.1 Flash TTS + Device TTS mode) ---
+    // --- TTS Speech Playback (Persistent Cache + Streaming Gemini TTS + Local Slow Speed) ---
 
     fun playSpeech(audioKey: String, text: String, label: String) {
         if (text.isBlank()) return
@@ -491,55 +565,48 @@ class VocaLabViewModel(
             return
         }
 
-        val cacheKey = "${settings.accentEnum.code}|$slow|$text"
-        val cached = speechCache[cacheKey]
-        if (cached != null) {
-            player.playPcmOrWav(
-                scope = viewModelScope,
-                key = audioKey,
-                audioBytes = cached.bytes,
-                mimeType = cached.mimeType,
-                slowMode = false,
-                onError = { msg -> _toastMessage.value = msg }
-            )
-            return
-        }
-
+        // Key by accent + text ONLY so 1.0x and 0.8x reuse the exact same cached audio instantaneously
+        val cacheKey = "${settings.accentEnum.code}|${text.trim()}"
         viewModelScope.launch {
-            _ttsLoadingKey.value = audioKey
-            try {
-                val synthesized = aiService.synthesizeSpeech(
-                    text = text,
-                    accent = settings.accentEnum,
-                    slowMode = slow,
-                    label = label,
-                    settings = settings
-                )
-                if (speechCache.size > 24) {
-                    speechCache.clear()
-                }
-                speechCache[cacheKey] = CachedSpeechAudio(
-                    bytes = synthesized.audioBytes,
-                    mimeType = synthesized.mimeType
-                )
-                recordUsageAsync(synthesized.usage)
+            val cached = player.ttsCache.get(cacheKey)
+            if (cached != null) {
                 player.playPcmOrWav(
                     scope = viewModelScope,
                     key = audioKey,
-                    audioBytes = synthesized.audioBytes,
-                    mimeType = synthesized.mimeType,
-                    slowMode = false,
+                    audioBytes = cached.bytes,
+                    mimeType = cached.mimeType,
+                    slowMode = slow,
                     onError = { msg -> _toastMessage.value = msg }
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Gemini TTS failed", e)
-                _toastMessage.value = "Gemini TTS 合成失败：${e.localizedMessage ?: "请检查网络或切换系统朗读"}"
-            } finally {
-                if (_ttsLoadingKey.value == audioKey) {
-                    _ttsLoadingKey.value = null
+                return@launch
+            }
+
+            _ttsLoadingKey.value = audioKey
+            player.playPcmStream(
+                scope = viewModelScope,
+                key = audioKey,
+                slowMode = slow,
+                onFirstChunkPlaying = {
+                    if (_ttsLoadingKey.value == audioKey) {
+                        _ttsLoadingKey.value = null
+                    }
+                },
+                onError = { msg -> _toastMessage.value = msg },
+                onFinally = {
+                    if (_ttsLoadingKey.value == audioKey) {
+                        _ttsLoadingKey.value = null
+                    }
                 }
+            ) { emitChunk ->
+                val synthesized = aiService.synthesizeSpeech(
+                    text = text,
+                    accent = settings.accentEnum,
+                    label = label,
+                    settings = settings,
+                    onAudioChunk = emitChunk
+                )
+                player.ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
+                recordUsageAsync(synthesized.usage)
             }
         }
     }

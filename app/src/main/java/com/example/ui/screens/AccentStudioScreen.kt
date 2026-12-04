@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ import com.example.data.model.PronunciationReport
 import com.example.data.model.UserSettings
 import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
+import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.LiveWaveformBars
@@ -102,6 +104,8 @@ fun AccentStudioScreen(
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val slowMode by viewModel.slowSpeechMode.collectAsStateWithLifecycle()
+    val hasUserRecording by viewModel.hasLatestAccentRecording.collectAsStateWithLifecycle()
+    val userRecordingSec by viewModel.latestAccentDurationSec.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -607,6 +611,14 @@ fun AccentStudioScreen(
                             .fillMaxWidth(0.6f)
                             .clip(RoundedCornerShape(50))
                     )
+                } else if (hasUserRecording && report == null && !isRecording) {
+                    val isReplaying = playingKey == USER_ACCENT_AUDIO_KEY
+                    ReplayRecordingPill(
+                        isPlaying = isReplaying,
+                        durationSec = userRecordingSec,
+                        onClick = { viewModel.playUserAccentRecording() },
+                        modifier = Modifier.testTag("replay_user_recording_button")
+                    )
                 }
             }
         }
@@ -635,6 +647,10 @@ fun AccentStudioScreen(
                 PronunciationReportCard(
                     report = report!!,
                     settings = settings,
+                    hasUserRecording = hasUserRecording,
+                    userRecordingSec = userRecordingSec,
+                    isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+                    onReplayUserRecording = { viewModel.playUserAccentRecording() },
                     selectedWord = selectedWordTip,
                     onSelectWord = { selectedWordTip = it },
                     onPlayWord = { word ->
@@ -871,6 +887,10 @@ private fun PhraseLibraryBottomSheet(
 private fun PronunciationReportCard(
     report: PronunciationReport,
     settings: UserSettings,
+    hasUserRecording: Boolean,
+    userRecordingSec: Float,
+    isReplayingUser: Boolean,
+    onReplayUserRecording: () -> Unit,
     selectedWord: WordFeedback?,
     onSelectWord: (WordFeedback) -> Unit,
     onPlayWord: (String) -> Unit
@@ -907,18 +927,39 @@ private fun PronunciationReportCard(
                 }
             }
 
-            if (report.transcript.isNotBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "识别结果",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        text = "“${report.transcript}”",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+            if (report.transcript.isNotBlank() || hasUserRecording) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "你的发音",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        if (report.transcript.isNotBlank()) {
+                            Text(
+                                text = "“${report.transcript}”",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    if (hasUserRecording) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        ReplayRecordingPill(
+                            isPlaying = isReplayingUser,
+                            durationSec = userRecordingSec,
+                            onClick = onReplayUserRecording,
+                            modifier = Modifier.testTag("replay_user_recording_button")
+                        )
+                    }
                 }
             }
 
@@ -1098,3 +1139,59 @@ private fun DimensionScoreBar(label: String, score: Int) {
         }
     }
 }
+
+@Composable
+private fun ReplayRecordingPill(
+    isPlaying: Boolean,
+    durationSec: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = if (isPlaying) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isPlaying) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "停止回放我的录音" else "回放我的录音",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (isPlaying) {
+                    "停止回放"
+                } else {
+                    "听我的录音 ${"%.1f".format(durationSec)}s"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isPlaying) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+        }
+    }
+}
+
