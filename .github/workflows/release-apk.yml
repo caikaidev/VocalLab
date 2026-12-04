@@ -48,6 +48,7 @@ jobs:
       - name: Fetch release-signing from 1Password and build signed release
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           OP_ITEM_NAME: ${{ vars.OP_ITEM_NAME || 'release-signing' }}
           OP_VAULT: ${{ vars.OP_VAULT }}
           BUILD_AAB: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.build_aab == true }}
@@ -60,9 +61,13 @@ jobs:
           RAW_FILE="${{ runner.temp }}/raw-keystore.tmp"
           B64_FILE="${{ runner.temp }}/keystore.b64"
           KEYSTORE_PATH="${{ runner.temp }}/my-upload-key.jks"
+          CLEANUP_GOOGLE_SERVICES=0
 
           cleanup() {
             rm -f "$ITEM_JSON" "$PARSED_ENV" "$RAW_FILE" "$B64_FILE" "$KEYSTORE_PATH"
+            if [ "$CLEANUP_GOOGLE_SERVICES" = "1" ]; then
+              rm -f app/google-services.json
+            fi
           }
           trap cleanup EXIT
 
@@ -150,25 +155,36 @@ jobs:
               "signingkeystorebase64", "keystore", "jks", "keystoreb64"
           ])
 
-          # Check attached files (prefer .jks / .keystore / .p12 / .pfx / .bks)
+          # Check attached files (separate keystore and optional google-services.json)
           files = item.get("files") or []
           file_names = [fi.get("name", "") for fi in files]
+          google_services_file = None
+          for fi in files:
+              fname = (fi.get("name") or "").lower()
+              if fname == "google-services.json" or ("google-services" in fname and fname.endswith(".json")):
+                  google_services_file = fi
+                  break
+
+          non_gs_files = [fi for fi in files if fi is not google_services_file]
           chosen_file = None
           for ext in (".jks", ".keystore", ".p12", ".pfx", ".bks"):
-              for fi in files:
+              for fi in non_gs_files:
                   if (fi.get("name") or "").lower().endswith(ext):
                       chosen_file = fi
                       break
               if chosen_file:
                   break
-          if not chosen_file and len(files) == 1:
-              chosen_file = files[0]
+          if not chosen_file and len(non_gs_files) == 1:
+              chosen_file = non_gs_files[0]
 
           vault_id = (item.get("vault") or {}).get("id") or ""
           item_id = item.get("id") or ""
           file_ref = ""
           if chosen_file and vault_id and item_id and chosen_file.get("id"):
               file_ref = f"op://{vault_id}/{item_id}/{chosen_file['id']}"
+          gs_file_ref = ""
+          if google_services_file and vault_id and item_id and google_services_file.get("id"):
+              gs_file_ref = f"op://{vault_id}/{item_id}/{google_services_file['id']}"
 
           if not store_pw:
               print(f"::error::在 1Password 条目 '{item.get('title')}' 中未找到 Store 密码字段。已检测到的字段名：{field_labels}，附件：{file_names}")
@@ -187,6 +203,7 @@ jobs:
               ef.write(f"KEY_PASSWORD={shlex.quote(key_pw)}\n")
               ef.write(f"SRC_ALIAS={shlex.quote(key_alias)}\n")
               ef.write(f"KEYSTORE_FILE_REF={shlex.quote(file_ref)}\n")
+              ef.write(f"GOOGLE_SERVICES_FILE_REF={shlex.quote(gs_file_ref)}\n")
               ef.write(f"HAS_B64={'1' if keystore_b64 else '0'}\n")
           PY
 
@@ -253,7 +270,26 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # 6. Build signed Release APK (and optional AAB)
+          # 6. Ensure app/google-services.json is present (AI Studio excludes it on GitHub push)
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "${GOOGLE_SERVICES_FILE_REF:-}" ]; then
+              op read --out-file app/google-services.json --force "$GOOGLE_SERVICES_FILE_REF"
+              CLEANUP_GOOGLE_SERVICES=1
+            elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              TRIMMED_GS="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
+              if [[ "$TRIMMED_GS" == \{* ]]; then
+                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\n\r ' | base64 --decode > app/google-services.json
+              fi
+              CLEANUP_GOOGLE_SERVICES=1
+            else
+              echo "::error::缺少 app/google-services.json（AI Studio 推送到 GitHub 时默认不会上传该文件），导致无法生成 default_web_client_id。请将注册好正式 SHA-1/SHA-256 后的 google-services.json 添加为 1Password release-signing 的附件，或配置到 GitHub Secret GOOGLE_SERVICES_JSON。"
+              exit 1
+            fi
+          fi
+
+          # 7. Build signed Release APK (and optional AAB)
           chmod +x ./gradlew
           export KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD
           ./gradlew :app:assembleRelease --no-daemon
