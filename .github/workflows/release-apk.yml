@@ -224,7 +224,22 @@ jobs:
               -keypass "$KEY_PASSWORD"
           fi
 
-          # 5. Build signed Release APK (and optional AAB)
+          # 5. Print public SHA-1 / SHA-256 fingerprints (safe public metadata) for Firebase registration
+          FINGERPRINTS="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload \
+            | grep -E '^[[:space:]]*(SHA-?1|SHA-?256):' | sed 's/^[[:space:]]*//')"
+          echo "================================================================"
+          echo "Release Certificate Fingerprints (copy to Firebase / chat):"
+          echo "$FINGERPRINTS"
+          echo "================================================================"
+          {
+            echo "### Release Signing Certificate Fingerprints"
+            echo "以下指纹为公开证书摘要，可直接复制用于 Firebase 注册："
+            echo '```text'
+            echo "$FINGERPRINTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # 6. Build signed Release APK (and optional AAB)
           chmod +x ./gradlew
           export KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD
           ./gradlew :app:assembleRelease --no-daemon
