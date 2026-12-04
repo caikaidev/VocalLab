@@ -1,0 +1,422 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.data.model.UserSettings
+import com.example.ui.DailyUsagePoint
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalSemanticScoreColors
+import kotlin.math.abs
+import kotlin.math.max
+
+fun formatCompactTokens(tokens: Long): String = when {
+    tokens >= 1_000_000L -> "${"%.2f".format(tokens / 1_000_000.0)}M"
+    tokens >= 1_000L -> "${"%.1f".format(tokens / 1_000.0)}K"
+    else -> tokens.toString()
+}
+
+@Composable
+fun LiveCostPill(
+    todayTokens: Long,
+    todayCostUsd: Double,
+    settings: UserSettings,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .testTag("live_cost_pill"),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AccountBalanceWallet,
+                contentDescription = "今日实时消耗",
+                modifier = Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.secondary
+            )
+            Text(
+                text = "${formatCompactTokens(todayTokens)} tok · ${settings.formatCost(todayCostUsd)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+    }
+}
+
+@Composable
+fun AnimatedScoreRing(
+    score: Int,
+    size: Dp = 112.dp,
+    strokeWidth: Dp = 10.dp,
+    modifier: Modifier = Modifier
+) {
+    val semantic = LocalSemanticScoreColors.current
+    val clamped = score.coerceIn(0, 100)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped / 100f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "score_ring_progress"
+    )
+
+    val ringColor = when {
+        clamped >= 85 -> semantic.good
+        clamped >= 68 -> semantic.fair
+        else -> semantic.needsWork
+    }
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = strokeWidth.toPx()
+            val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+            val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = 360f * animatedProgress,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "$clamped",
+                style = MaterialTheme.typography.displaySmall,
+                color = ringColor
+            )
+            Text(
+                text = when {
+                    clamped >= 90 -> "地道自然"
+                    clamped >= 80 -> "清晰流畅"
+                    clamped >= 65 -> "继续打磨"
+                    else -> "重点纠音"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun LiveWaveformBars(
+    amplitude: Float,
+    isRecording: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val barCount = 15
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val idleColor = MaterialTheme.colorScheme.outlineVariant
+
+    val animatedAmp by animateFloatAsState(
+        targetValue = if (isRecording) amplitude.coerceIn(0.08f, 1f) else 0.08f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "waveform_amp"
+    )
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+    ) {
+        val totalWidth = size.width
+        val totalHeight = size.height
+        val barWidth = (totalWidth / (barCount * 2f)).coerceIn(4.dp.toPx(), 10.dp.toPx())
+        val gap = (totalWidth - barWidth * barCount) / (barCount + 1)
+        val centerIdx = barCount / 2
+
+        for (i in 0 until barCount) {
+            val distFromCenter = abs(i - centerIdx).toFloat() / centerIdx.coerceAtLeast(1)
+            val envelope = (1f - distFromCenter * 0.65f).coerceIn(0.25f, 1f)
+            val harmonic = if (i % 2 == 0) 1f else 0.72f
+            val hFraction = if (isRecording) {
+                (animatedAmp * envelope * harmonic).coerceIn(0.14f, 0.96f)
+            } else {
+                0.16f * envelope
+            }
+            val barH = totalHeight * hFraction
+            val left = gap + i * (barWidth + gap)
+            val top = (totalHeight - barH) / 2f
+            val color = when {
+                !isRecording -> idleColor
+                i % 3 == 0 -> secondary
+                else -> primary
+            }
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, top),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+fun SevenDayUsageChart(
+    points: List<DailyUsagePoint>,
+    settings: UserSettings,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.secondary
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    val maxVal = max(points.maxOfOrNull { it.costUsd } ?: 0.0, 0.0001)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(124.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val count = points.size.coerceAtLeast(1)
+                val slotWidth = size.width / count
+                val barW = (slotWidth * 0.44f).coerceIn(10.dp.toPx(), 28.dp.toPx())
+                val maxH = size.height - 12.dp.toPx()
+
+                points.forEachIndexed { index, pt ->
+                    val ratio = (pt.costUsd / maxVal).toFloat().coerceIn(0f, 1f)
+                    val barH = if (pt.costUsd > 0.0) max(ratio * maxH, 8.dp.toPx()) else 4.dp.toPx()
+                    val left = index * slotWidth + (slotWidth - barW) / 2f
+                    val top = size.height - barH
+
+                    drawRoundRect(
+                        color = track,
+                        topLeft = Offset(left, 6.dp.toPx()),
+                        size = Size(barW, size.height - 6.dp.toPx()),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = if (index == points.lastIndex) accent else primary,
+                        topLeft = Offset(left, top),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceAround
+        ) {
+            points.forEachIndexed { idx, pt ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = pt.dayLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (idx == points.lastIndex) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = if (idx == points.lastIndex) FontWeight.Bold else FontWeight.Normal
+                    )
+                    Text(
+                        text = if (pt.tokens > 0) formatCompactTokens(pt.tokens) else "—",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        val peak = points.maxOfOrNull { it.costUsd } ?: 0.0
+        Text(
+            text = "近 7 日峰值：${settings.formatCost(peak)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+fun AccentTrendChart(
+    scores: List<Int>,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.secondary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(110.dp)
+    ) {
+        val padH = 14.dp.toPx()
+        val padV = 14.dp.toPx()
+        val usableW = (size.width - padH * 2).coerceAtLeast(1f)
+        val usableH = (size.height - padV * 2).coerceAtLeast(1f)
+
+        // Subtle horizontal guides (50, 75, 100)
+        listOf(0f, 0.5f, 1f).forEach { frac ->
+            val y = padV + usableH * (1f - frac)
+            drawLine(
+                color = gridColor.copy(alpha = 0.5f),
+                start = Offset(padH, y),
+                end = Offset(size.width - padH, y),
+                strokeWidth = 1.dp.toPx()
+            )
+        }
+
+        if (scores.isEmpty()) return@Canvas
+
+        val pts = scores.mapIndexed { idx, score ->
+            val x = if (scores.size == 1) {
+                size.width / 2f
+            } else {
+                padH + (usableW * idx / (scores.size - 1).toFloat())
+            }
+            val normalized = (score.coerceIn(0, 100) / 100f)
+            val y = padV + usableH * (1f - normalized)
+            Offset(x, y)
+        }
+
+        if (pts.size >= 2) {
+            val path = Path().apply {
+                moveTo(pts.first().x, pts.first().y)
+                for (i in 1 until pts.size) {
+                    lineTo(pts[i].x, pts[i].y)
+                }
+            }
+            drawPath(
+                path = path,
+                color = primary,
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        pts.forEachIndexed { idx, pt ->
+            val dotColor = if (idx == pts.lastIndex) accent else primary
+            drawCircle(color = Color.White, radius = 6.dp.toPx(), center = pt)
+            drawCircle(color = dotColor, radius = 4.dp.toPx(), center = pt)
+        }
+    }
+}
+
+@Composable
+fun MicPermissionCard(
+    onRequestPermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "麦克风权限",
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "需要麦克风录音权限",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "用于录制你的英文发音，发送给 Gemini 进行口音评估与情景对话。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            Button(
+                onClick = onRequestPermission,
+                modifier = Modifier.testTag("request_mic_permission_button")
+            ) {
+                Text("授权")
+            }
+        }
+    }
+}

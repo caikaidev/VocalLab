@@ -1,0 +1,6 @@
+{
+  "name": "VocaLab",
+  "description": "Material Design 3 English accent scoring, scenario dialogue coach, and real-time Gemini token/cost tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

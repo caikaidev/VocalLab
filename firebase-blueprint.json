@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user accent preferences, TTS engine mode, budget cap, and per-million-token pricing configuration.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase Auth UID matching document ID."
+        },
+        "targetAccent": {
+          "type": "string",
+          "enum": ["US", "UK"],
+          "description": "Preferred English accent benchmark."
+        },
+        "ttsEngine": {
+          "type": "string",
+          "enum": ["GEMINI_TTS", "DEVICE_TTS"],
+          "description": "Preferred speech synthesis engine."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "CNY"],
+          "description": "Display currency for cost telemetry."
+        },
+        "usdToCnyRate": {
+          "type": "number",
+          "description": "Exchange rate from USD to CNY."
+        },
+        "monthlyBudgetUsd": {
+          "type": "number",
+          "description": "Monthly cost alert threshold in USD."
+        },
+        "inputPricePer1M": {
+          "type": "number",
+          "description": "Gemini primary model input cost per 1M tokens in USD."
+        },
+        "outputPricePer1M": {
+          "type": "number",
+          "description": "Gemini primary model output cost per 1M tokens in USD."
+        },
+        "ttsInputPricePer1M": {
+          "type": "number",
+          "description": "Gemini TTS input cost per 1M tokens in USD."
+        },
+        "ttsOutputPricePer1M": {
+          "type": "number",
+          "description": "Gemini TTS audio output cost per 1M tokens in USD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "targetAccent",
+        "ttsEngine",
+        "currency",
+        "usdToCnyRate",
+        "monthlyBudgetUsd",
+        "inputPricePer1M",
+        "outputPricePer1M",
+        "ttsInputPricePer1M",
+        "ttsOutputPricePer1M",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PracticeSession": {
+      "title": "PracticeSession",
+      "description": "Completed pronunciation scoring attempt or scenario dialogue evaluation record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ACCENT", "DIALOGUE"],
+          "description": "Practice mode identifier."
+        },
+        "accent": {
+          "type": "string",
+          "enum": ["US", "UK"],
+          "description": "Target accent used during evaluation."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title of the phrase or dialogue scenario."
+        },
+        "targetText": {
+          "type": "string",
+          "description": "Target English sentence or user prompt context."
+        },
+        "transcript": {
+          "type": "string",
+          "description": "Recognized English speech transcript."
+        },
+        "overallScore": {
+          "type": "integer",
+          "description": "Overall pronunciation score from 0 to 100."
+        },
+        "accuracyScore": {
+          "type": "integer",
+          "description": "Phoneme accuracy score from 0 to 100."
+        },
+        "fluencyScore": {
+          "type": "integer",
+          "description": "Speech fluency score from 0 to 100."
+        },
+        "intonationScore": {
+          "type": "integer",
+          "description": "Intonation and pitch contour score from 0 to 100."
+        },
+        "rhythmScore": {
+          "type": "integer",
+          "description": "Stress and rhythm score from 0 to 100."
+        },
+        "summaryFeedback": {
+          "type": "string",
+          "description": "Actionable coaching feedback in Chinese and English."
+        },
+        "weakWords": {
+          "type": "array",
+          "description": "Up to 15 words needing accent practice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "accent",
+        "title",
+        "targetText",
+        "transcript",
+        "overallScore",
+        "accuracyScore",
+        "fluencyScore",
+        "intonationScore",
+        "rhythmScore",
+        "summaryFeedback",
+        "weakWords",
+        "createdAt"
+      ]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Per-request Gemini API token consumption and calculated cost ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "operation": {
+          "type": "string",
+          "enum": ["ACCENT_SCORING", "DIALOGUE_TURN", "GEMINI_TTS"],
+          "description": "Feature operation that triggered the Gemini API request."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Actual Gemini model identifier executed."
+        },
+        "promptTokens": {
+          "type": "integer",
+          "description": "Input prompt token count from usageMetadata."
+        },
+        "candidatesTokens": {
+          "type": "integer",
+          "description": "Output candidates token count from usageMetadata."
+        },
+        "thoughtsTokens": {
+          "type": "integer",
+          "description": "Internal reasoning token count from usageMetadata."
+        },
+        "totalTokens": {
+          "type": "integer",
+          "description": "Total token count from usageMetadata."
+        },
+        "audioSeconds": {
+          "type": "number",
+          "description": "Duration in seconds of input or synthesized audio."
+        },
+        "costUsd": {
+          "type": "number",
+          "description": "Calculated USD cost for this API request."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable short description of this API call."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "operation",
+        "modelName",
+        "promptTokens",
+        "candidatesTokens",
+        "thoughtsTokens",
+        "totalTokens",
+        "audioSeconds",
+        "costUsd",
+        "label",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User-owned preferences, target accent, TTS engine, budget limit, and token pricing configuration."
+    },
+    "/users/{userId}/practice_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSession" },
+      "description": "User-owned pronunciation scoring and dialogue evaluation history."
+    },
+    "/users/{userId}/usage_logs/{logId}": {
+      "schema": { "$ref": "#/entities/UsageLog" },
+      "description": "User-owned real-time Gemini token and cost usage ledger."
+    }
+  }
+}

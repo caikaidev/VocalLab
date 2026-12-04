@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isScore(val) {
+      return val is int && val >= 0 && val <= 100;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId == userId &&
+             data.targetAccent is string && data.targetAccent in ['US', 'UK'] &&
+             data.ttsEngine is string && data.ttsEngine in ['GEMINI_TTS', 'DEVICE_TTS'] &&
+             data.currency is string && data.currency in ['USD', 'CNY'] &&
+             isNumber(data.usdToCnyRate) && data.usdToCnyRate >= 0.1 && data.usdToCnyRate <= 100.0 &&
+             isNumber(data.monthlyBudgetUsd) && data.monthlyBudgetUsd >= 0.01 && data.monthlyBudgetUsd <= 10000.0 &&
+             isNumber(data.inputPricePer1M) && data.inputPricePer1M >= 0.0 && data.inputPricePer1M <= 100.0 &&
+             isNumber(data.outputPricePer1M) && data.outputPricePer1M >= 0.0 && data.outputPricePer1M <= 200.0 &&
+             isNumber(data.ttsInputPricePer1M) && data.ttsInputPricePer1M >= 0.0 && data.ttsInputPricePer1M <= 100.0 &&
+             isNumber(data.ttsOutputPricePer1M) && data.ttsOutputPricePer1M >= 0.0 && data.ttsOutputPricePer1M <= 200.0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPracticeSession(data, userId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId == userId &&
+             data.mode is string && data.mode in ['ACCENT', 'DIALOGUE'] &&
+             data.accent is string && data.accent in ['US', 'UK'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.targetText is string && data.targetText.size() >= 1 && data.targetText.size() <= 1000 &&
+             data.transcript is string && data.transcript.size() <= 1000 &&
+             isScore(data.overallScore) &&
+             isScore(data.accuracyScore) &&
+             isScore(data.fluencyScore) &&
+             isScore(data.intonationScore) &&
+             isScore(data.rhythmScore) &&
+             data.summaryFeedback is string && data.summaryFeedback.size() <= 1000 &&
+             data.weakWords is list && data.weakWords.size() <= 15 &&
+             (data.weakWords.size() == 0 || (data.weakWords[0] is string && data.weakWords[0].size() <= 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUsageLog(data, userId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId == userId &&
+             data.operation is string && data.operation in ['ACCENT_SCORING', 'DIALOGUE_TURN', 'GEMINI_TTS'] &&
+             data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80 &&
+             data.promptTokens is int && data.promptTokens >= 0 && data.promptTokens <= 10000000 &&
+             data.candidatesTokens is int && data.candidatesTokens >= 0 && data.candidatesTokens <= 10000000 &&
+             data.thoughtsTokens is int && data.thoughtsTokens >= 0 && data.thoughtsTokens <= 10000000 &&
+             data.totalTokens is int && data.totalTokens >= 0 && data.totalTokens <= 20000000 &&
+             isNumber(data.audioSeconds) && data.audioSeconds >= 0.0 && data.audioSeconds <= 600.0 &&
+             isNumber(data.costUsd) && data.costUsd >= 0.0 && data.costUsd <= 1000.0 &&
+             data.label is string && data.label.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'targetAccent', 'ttsEngine', 'currency',
+                         'usdToCnyRate', 'monthlyBudgetUsd',
+                         'inputPricePer1M', 'outputPricePer1M',
+                         'ttsInputPricePer1M', 'ttsOutputPricePer1M',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'targetAccent', 'ttsEngine', 'currency',
+                         'usdToCnyRate', 'monthlyBudgetUsd',
+                         'inputPricePer1M', 'outputPricePer1M',
+                         'ttsInputPricePer1M', 'ttsOutputPricePer1M',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserSettings(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSettings(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'targetAccent', 'ttsEngine', 'currency',
+                         'usdToCnyRate', 'monthlyBudgetUsd',
+                         'inputPricePer1M', 'outputPricePer1M',
+                         'ttsInputPricePer1M', 'ttsOutputPricePer1M',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /practice_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'mode', 'accent', 'title', 'targetText',
+                           'transcript', 'overallScore', 'accuracyScore',
+                           'fluencyScore', 'intonationScore', 'rhythmScore',
+                           'summaryFeedback', 'weakWords', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mode', 'accent', 'title', 'targetText',
+                           'transcript', 'overallScore', 'accuracyScore',
+                           'fluencyScore', 'intonationScore', 'rhythmScore',
+                           'summaryFeedback', 'weakWords', 'createdAt'
+                         ]) &&
+                         isValidPracticeSession(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+      }
+
+      match /usage_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'operation', 'modelName',
+                           'promptTokens', 'candidatesTokens', 'thoughtsTokens',
+                           'totalTokens', 'audioSeconds', 'costUsd',
+                           'label', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'operation', 'modelName',
+                           'promptTokens', 'candidatesTokens', 'thoughtsTokens',
+                           'totalTokens', 'audioSeconds', 'costUsd',
+                           'label', 'createdAt'
+                         ]) &&
+                         isValidUsageLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+      }
+    }
+  }
+}

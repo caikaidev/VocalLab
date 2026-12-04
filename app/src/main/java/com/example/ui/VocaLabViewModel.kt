@@ -1,0 +1,740 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AiRouteMode
+import com.example.core.ApiConnectionState
+import com.example.core.ApiKeyStore
+import com.example.data.ai.GeminiAiService
+import com.example.data.audio.AudioPlayerManager
+import com.example.data.audio.AudioRecorderManager
+import com.example.data.firestore.VocaLabRepository
+import com.example.data.model.AccentType
+import com.example.data.model.CurriculumCatalog
+import com.example.data.model.DialogueScenario
+import com.example.data.model.DialogueTurn
+import com.example.data.model.PhraseLevel
+import com.example.data.model.PracticePhrase
+import com.example.data.model.PracticeSession
+import com.example.data.model.PronunciationReport
+import com.example.data.model.TokenUsageResult
+import com.example.data.model.TtsEngineMode
+import com.example.data.model.UsageLog
+import com.example.data.model.UsageOperation
+import com.example.data.model.UserSettings
+import com.example.data.model.WordRating
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.UUID
+
+private const val TAG = "VocaLabViewModel"
+
+enum class MainTab(val labelZh: String) {
+    ACCENT("口音私教"),
+    DIALOGUE("情景对话"),
+    QUOTA("额度费用"),
+    PROFILE("成长档案")
+}
+
+data class DailyUsagePoint(
+    val dayLabel: String,
+    val costUsd: Double,
+    val tokens: Long
+)
+
+data class UsageDashboardSummary(
+    val todayTokens: Long = 0L,
+    val todayCostUsd: Double = 0.0,
+    val monthTokens: Long = 0L,
+    val monthCostUsd: Double = 0.0,
+    val totalCalls: Int = 0,
+    val avgCostPerCallUsd: Double = 0.0,
+    val scoringCostUsd: Double = 0.0,
+    val dialogueCostUsd: Double = 0.0,
+    val ttsCostUsd: Double = 0.0,
+    val lastSevenDays: List<DailyUsagePoint> = emptyList()
+)
+
+sealed interface SyncState<out T> {
+    data object Loading : SyncState<Nothing>
+    data class Ready<T>(val data: T) : SyncState<T>
+    data class Error(val message: String) : SyncState<Nothing>
+}
+
+data class CachedSpeechAudio(
+    val bytes: ByteArray,
+    val mimeType: String
+)
+
+sealed interface ApiKeyTestState {
+    data object Idle : ApiKeyTestState
+    data object Testing : ApiKeyTestState
+    data class Success(val latencyMs: Long) : ApiKeyTestState
+    data class Failed(val message: String) : ApiKeyTestState
+}
+
+class VocaLabViewModel(
+    private val userId: String,
+    private val repository: VocaLabRepository,
+    private val apiKeyStore: ApiKeyStore,
+    private val aiService: GeminiAiService,
+    private val recorder: AudioRecorderManager,
+    private val player: AudioPlayerManager
+) : ViewModel() {
+
+    val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
+
+    private val _apiKeyTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
+    val apiKeyTestState: StateFlow<ApiKeyTestState> = _apiKeyTestState.asStateFlow()
+
+    private val _selectedTab = MutableStateFlow(MainTab.ACCENT)
+    val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    // Firestore-backed streams with two-tier Flow error unwrapping
+    val userSettings: StateFlow<UserSettings> = repository.observeUserSettings()
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.e(TAG, "Settings observe error", firestoreError ?: error)
+            emit(UserSettings(userId = userId))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UserSettings(userId = userId)
+        )
+
+    val sessionsState: StateFlow<SyncState<List<PracticeSession>>> = repository.observePracticeSessions()
+        .map<List<PracticeSession>, SyncState<List<PracticeSession>>> { SyncState.Ready(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val root = firestoreError ?: error
+            emit(SyncState.Error(root.message ?: "无法同步练习记录"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = SyncState.Loading
+        )
+
+    val usageLogsState: StateFlow<SyncState<List<UsageLog>>> = repository.observeUsageLogs()
+        .map<List<UsageLog>, SyncState<List<UsageLog>>> { SyncState.Ready(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val root = firestoreError ?: error
+            emit(SyncState.Error(root.message ?: "无法同步额度账单"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = SyncState.Loading
+        )
+
+    val usageSummary: StateFlow<UsageDashboardSummary> = usageLogsState
+        .map { state ->
+            val logs = (state as? SyncState.Ready)?.data.orEmpty()
+            computeUsageSummary(logs)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UsageDashboardSummary()
+        )
+
+    // Audio playback & recording streams
+    val recordingAmplitude: StateFlow<Float> = recorder.amplitude
+    val recordingSeconds: StateFlow<Float> = recorder.durationSeconds
+    val playingAudioKey: StateFlow<String?> = player.playingKey
+
+    private val _ttsLoadingKey = MutableStateFlow<String?>(null)
+    val ttsLoadingKey: StateFlow<String?> = _ttsLoadingKey.asStateFlow()
+
+    private val _slowSpeechMode = MutableStateFlow(false)
+    val slowSpeechMode: StateFlow<Boolean> = _slowSpeechMode.asStateFlow()
+
+    // Accent Studio state
+    private val _selectedLevel = MutableStateFlow(PhraseLevel.DAILY)
+    val selectedLevel: StateFlow<PhraseLevel> = _selectedLevel.asStateFlow()
+
+    private val _selectedPhrase = MutableStateFlow(CurriculumCatalog.phrases.first())
+    val selectedPhrase: StateFlow<PracticePhrase> = _selectedPhrase.asStateFlow()
+
+    private val _customSentence = MutableStateFlow("")
+    val customSentence: StateFlow<String> = _customSentence.asStateFlow()
+
+    private val _accentRecordingActive = MutableStateFlow(false)
+    val accentRecordingActive: StateFlow<Boolean> = _accentRecordingActive.asStateFlow()
+
+    private val _accentAnalyzing = MutableStateFlow(false)
+    val accentAnalyzing: StateFlow<Boolean> = _accentAnalyzing.asStateFlow()
+
+    private val _latestReport = MutableStateFlow<PronunciationReport?>(null)
+    val latestReport: StateFlow<PronunciationReport?> = _latestReport.asStateFlow()
+
+    private val _accentError = MutableStateFlow<String?>(null)
+    val accentError: StateFlow<String?> = _accentError.asStateFlow()
+
+    // Dialogue Coach state
+    private val _activeScenario = MutableStateFlow<DialogueScenario?>(null)
+    val activeScenario: StateFlow<DialogueScenario?> = _activeScenario.asStateFlow()
+
+    private val _dialogueTurns = MutableStateFlow<List<DialogueTurn>>(emptyList())
+    val dialogueTurns: StateFlow<List<DialogueTurn>> = _dialogueTurns.asStateFlow()
+
+    private val _dialogueRecordingActive = MutableStateFlow(false)
+    val dialogueRecordingActive: StateFlow<Boolean> = _dialogueRecordingActive.asStateFlow()
+
+    private val _dialogueProcessing = MutableStateFlow(false)
+    val dialogueProcessing: StateFlow<Boolean> = _dialogueProcessing.asStateFlow()
+
+    private val _dialogueError = MutableStateFlow<String?>(null)
+    val dialogueError: StateFlow<String?> = _dialogueError.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    // In-memory TTS cache keyed by "accent|slow|text" to prevent duplicate TTS billing on replays
+    private val speechCache = mutableMapOf<String, CachedSpeechAudio>()
+
+    fun selectTab(tab: MainTab) {
+        _selectedTab.value = tab
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun toggleSlowSpeech() {
+        _slowSpeechMode.value = !_slowSpeechMode.value
+    }
+
+    fun selectLevel(level: PhraseLevel) {
+        _selectedLevel.value = level
+        val firstInLevel = CurriculumCatalog.phrases.firstOrNull { it.level == level }
+        if (firstInLevel != null) {
+            selectPhrase(firstInLevel)
+        }
+    }
+
+    fun selectPhrase(phrase: PracticePhrase) {
+        _selectedPhrase.value = phrase
+        _customSentence.value = ""
+        _latestReport.value = null
+        _accentError.value = null
+    }
+
+    fun applyCustomSentence(sentence: String) {
+        val cleaned = sentence.trim().take(320)
+        if (cleaned.isNotEmpty()) {
+            _customSentence.value = cleaned
+            _latestReport.value = null
+            _accentError.value = null
+        }
+    }
+
+    fun clearCustomSentence() {
+        _customSentence.value = ""
+        _latestReport.value = null
+    }
+
+    fun currentTargetSentence(): String =
+        _customSentence.value.ifBlank { _selectedPhrase.value.englishText }
+
+    fun currentTargetTitle(): String =
+        if (_customSentence.value.isNotBlank()) "自定义句跟读" else _selectedPhrase.value.titleZh
+
+    // --- Accent Studio Recording & Scoring ---
+
+    fun toggleAccentRecording() {
+        if (_accentAnalyzing.value || _dialogueRecordingActive.value) return
+        if (_accentRecordingActive.value) {
+            stopAndScoreAccent()
+        } else {
+            player.stop()
+            _accentError.value = null
+            val started = recorder.startRecording(
+                scope = viewModelScope,
+                onMaxDurationReached = { stopAndScoreAccent() },
+                onError = { msg ->
+                    _accentRecordingActive.value = false
+                    _accentError.value = msg
+                }
+            )
+            _accentRecordingActive.value = started
+        }
+    }
+
+    private fun stopAndScoreAccent() {
+        if (!_accentRecordingActive.value) return
+        _accentRecordingActive.value = false
+        viewModelScope.launch {
+            val recorded = recorder.stopRecording()
+            if (recorded == null) {
+                _accentError.value = "录音时间太短，请清晰朗读完整句子后再结束录音。"
+                return@launch
+            }
+            _accentAnalyzing.value = true
+            _accentError.value = null
+            val settings = userSettings.value
+            val targetText = currentTargetSentence()
+            val title = currentTargetTitle()
+            try {
+                val report = aiService.scorePronunciation(
+                    audioWavBytes = recorded.wavBytes,
+                    audioSeconds = recorded.durationSeconds,
+                    targetText = targetText,
+                    phraseTitle = title,
+                    accent = settings.accentEnum,
+                    settings = settings
+                )
+                _latestReport.value = report
+                recordUsageAsync(report.usage)
+                val weakWords = report.wordFeedbacks
+                    .filter { it.rating != WordRating.GOOD }
+                    .map { it.word }
+                    .take(15)
+                repository.savePracticeSession(
+                    mode = "ACCENT",
+                    accent = settings.accentEnum.code,
+                    title = title,
+                    targetText = targetText,
+                    transcript = report.transcript,
+                    overallScore = report.overallScore,
+                    accuracyScore = report.accuracyScore,
+                    fluencyScore = report.fluencyScore,
+                    intonationScore = report.intonationScore,
+                    rhythmScore = report.rhythmScore,
+                    summaryFeedback = report.summaryFeedback,
+                    weakWords = weakWords
+                ).onFailure { err ->
+                    Log.w(TAG, "Failed to persist practice session", err)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Pronunciation scoring timed out", e)
+                _accentError.value = "口音分析超时，请检查网络后重试。"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Pronunciation scoring failed", e)
+                _accentError.value = e.localizedMessage ?: "口音评分失败，请稍后重试。"
+            } finally {
+                _accentAnalyzing.value = false
+            }
+        }
+    }
+
+    // --- Dialogue Coach ---
+
+    fun startScenario(scenario: DialogueScenario) {
+        player.stop()
+        recorder.cancelRecording()
+        _dialogueRecordingActive.value = false
+        _dialogueProcessing.value = false
+        _dialogueError.value = null
+        _activeScenario.value = scenario
+        _dialogueTurns.value = listOf(
+            DialogueTurn(
+                id = "opening_${scenario.id}",
+                speaker = "coach",
+                englishText = scenario.openingLineEn,
+                chineseHint = scenario.openingLineZh
+            )
+        )
+    }
+
+    fun exitScenario() {
+        player.stop()
+        recorder.cancelRecording()
+        _dialogueRecordingActive.value = false
+        _dialogueProcessing.value = false
+        _dialogueError.value = null
+        _activeScenario.value = null
+        _dialogueTurns.value = emptyList()
+    }
+
+    fun toggleDialogueRecording() {
+        val scenario = _activeScenario.value ?: return
+        if (_dialogueProcessing.value || _accentRecordingActive.value) return
+        if (_dialogueRecordingActive.value) {
+            stopAndSubmitDialogueTurn(scenario)
+        } else {
+            player.stop()
+            _dialogueError.value = null
+            val started = recorder.startRecording(
+                scope = viewModelScope,
+                onMaxDurationReached = { stopAndSubmitDialogueTurn(scenario) },
+                onError = { msg ->
+                    _dialogueRecordingActive.value = false
+                    _dialogueError.value = msg
+                }
+            )
+            _dialogueRecordingActive.value = started
+        }
+    }
+
+    private fun stopAndSubmitDialogueTurn(scenario: DialogueScenario) {
+        if (!_dialogueRecordingActive.value) return
+        _dialogueRecordingActive.value = false
+        viewModelScope.launch {
+            val recorded = recorder.stopRecording()
+            if (recorded == null) {
+                _dialogueError.value = "录音太短，请说出一句完整的英文回复。"
+                return@launch
+            }
+            _dialogueProcessing.value = true
+            _dialogueError.value = null
+            val settings = userSettings.value
+            try {
+                val result = aiService.evaluateDialogueTurn(
+                    audioWavBytes = recorded.wavBytes,
+                    audioSeconds = recorded.durationSeconds,
+                    scenario = scenario,
+                    history = _dialogueTurns.value,
+                    accent = settings.accentEnum,
+                    settings = settings
+                )
+                val userTurn = DialogueTurn(
+                    id = UUID.randomUUID().toString(),
+                    speaker = "user",
+                    englishText = result.userTranscript.ifBlank { "(未清晰识别语音)" },
+                    accentScore = result.accentScore,
+                    pronunciationTip = result.pronunciationTip,
+                    naturalAlternative = result.naturalAlternative,
+                    usageLabel = "${result.usage.totalTokens} tok · ${settings.formatCost(result.usage.costUsd)}"
+                )
+                val coachTurnId = UUID.randomUUID().toString()
+                val coachTurn = DialogueTurn(
+                    id = coachTurnId,
+                    speaker = "coach",
+                    englishText = result.coachReplyEn,
+                    chineseHint = result.coachReplyZh
+                )
+                _dialogueTurns.value = _dialogueTurns.value + userTurn + coachTurn
+                recordUsageAsync(result.usage)
+
+                repository.savePracticeSession(
+                    mode = "DIALOGUE",
+                    accent = settings.accentEnum.code,
+                    title = scenario.titleZh,
+                    targetText = result.naturalAlternative.ifBlank { result.userTranscript },
+                    transcript = result.userTranscript,
+                    overallScore = result.accentScore,
+                    accuracyScore = result.accuracyScore,
+                    fluencyScore = result.fluencyScore,
+                    intonationScore = result.intonationScore,
+                    rhythmScore = result.rhythmScore,
+                    summaryFeedback = result.pronunciationTip,
+                    weakWords = result.weakWords
+                )
+
+                // Automatically read out the coach's reply
+                if (result.coachReplyEn.isNotBlank()) {
+                    playSpeech(
+                        audioKey = coachTurnId,
+                        text = result.coachReplyEn,
+                        label = scenario.titleZh
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Dialogue evaluation timed out", e)
+                _dialogueError.value = "对话响应超时，请稍后再试。"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Dialogue evaluation failed", e)
+                _dialogueError.value = e.localizedMessage ?: "对话处理失败，请重试。"
+            } finally {
+                _dialogueProcessing.value = false
+            }
+        }
+    }
+
+    // --- TTS Speech Playback (Gemini 3.1 Flash TTS + Device TTS mode) ---
+
+    fun playSpeech(audioKey: String, text: String, label: String) {
+        if (text.isBlank()) return
+        if (playingAudioKey.value == audioKey) {
+            player.stop()
+            return
+        }
+        val settings = userSettings.value
+        val slow = _slowSpeechMode.value
+
+        if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+            player.speakWithDeviceTts(
+                key = audioKey,
+                text = text,
+                accent = settings.accentEnum,
+                slowMode = slow,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+            return
+        }
+
+        val cacheKey = "${settings.accentEnum.code}|$slow|$text"
+        val cached = speechCache[cacheKey]
+        if (cached != null) {
+            player.playPcmOrWav(
+                scope = viewModelScope,
+                key = audioKey,
+                audioBytes = cached.bytes,
+                mimeType = cached.mimeType,
+                slowMode = false,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _ttsLoadingKey.value = audioKey
+            try {
+                val synthesized = aiService.synthesizeSpeech(
+                    text = text,
+                    accent = settings.accentEnum,
+                    slowMode = slow,
+                    label = label,
+                    settings = settings
+                )
+                if (speechCache.size > 24) {
+                    speechCache.clear()
+                }
+                speechCache[cacheKey] = CachedSpeechAudio(
+                    bytes = synthesized.audioBytes,
+                    mimeType = synthesized.mimeType
+                )
+                recordUsageAsync(synthesized.usage)
+                player.playPcmOrWav(
+                    scope = viewModelScope,
+                    key = audioKey,
+                    audioBytes = synthesized.audioBytes,
+                    mimeType = synthesized.mimeType,
+                    slowMode = false,
+                    onError = { msg -> _toastMessage.value = msg }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini TTS failed", e)
+                _toastMessage.value = "Gemini TTS 合成失败：${e.localizedMessage ?: "请检查网络或切换系统朗读"}"
+            } finally {
+                if (_ttsLoadingKey.value == audioKey) {
+                    _ttsLoadingKey.value = null
+                }
+            }
+        }
+    }
+
+    // --- Settings & Persistence ---
+
+    fun updateSettings(updated: UserSettings) {
+        viewModelScope.launch {
+            repository.saveUserSettings(updated)
+                .onSuccess {
+                    _toastMessage.value = "偏好与计费配置已云端同步"
+                }
+                .onFailure { e ->
+                    _toastMessage.value = "保存配置失败：${e.localizedMessage ?: "未知错误"}"
+                }
+        }
+    }
+
+    fun switchAccent(accent: AccentType) {
+        val current = userSettings.value
+        if (current.accentEnum == accent) return
+        updateSettings(current.copy(targetAccent = accent.code))
+    }
+
+    fun switchTtsEngine(mode: TtsEngineMode) {
+        val current = userSettings.value
+        if (current.ttsEngineEnum == mode) return
+        player.stop()
+        updateSettings(current.copy(ttsEngine = mode.code))
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.deletePracticeSession(sessionId)
+                .onFailure { e ->
+                    _toastMessage.value = "删除记录失败：${e.localizedMessage ?: "未知错误"}"
+                }
+        }
+    }
+
+    fun deleteUsageLog(logId: String) {
+        viewModelScope.launch {
+            repository.deleteUsageLog(logId)
+                .onFailure { e ->
+                    _toastMessage.value = "删除账单条目失败：${e.localizedMessage ?: "未知错误"}"
+                }
+        }
+    }
+
+    // --- AI Studio API Key Quick-Binding ---
+
+    fun resetApiKeyTestState() {
+        _apiKeyTestState.value = ApiKeyTestState.Idle
+    }
+
+    fun selectAiRouteMode(mode: AiRouteMode) {
+        if (mode == AiRouteMode.AI_STUDIO_KEY && apiKeyStore.getEffectiveApiKey().isNullOrBlank()) {
+            _toastMessage.value = "请先粘贴或在 AI Studio Secrets 中配置 GEMINI_API_KEY"
+            return
+        }
+        apiKeyStore.setRouteMode(mode)
+        _toastMessage.value = "已切换至：${mode.badgeLabel}"
+    }
+
+    fun saveInAppApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        if (cleaned.length < 20) {
+            _apiKeyTestState.value = ApiKeyTestState.Failed("密钥长度似乎不正确，请确认复制了完整的 AI Studio API Key。")
+            return
+        }
+        apiKeyStore.saveInAppApiKey(cleaned)
+        _apiKeyTestState.value = ApiKeyTestState.Idle
+        _toastMessage.value = "AI Studio Key 已在本机绑定并启用"
+        verifyApiKey(cleaned)
+    }
+
+    fun clearInAppApiKey() {
+        apiKeyStore.clearInAppApiKey()
+        _apiKeyTestState.value = ApiKeyTestState.Idle
+        _toastMessage.value = "已清除本机保存的 API Key"
+    }
+
+    fun verifyApiKey(candidateKey: String?) {
+        val keyToTest = candidateKey?.trim()?.ifBlank { null } ?: apiKeyStore.getEffectiveApiKey()
+        if (keyToTest.isNullOrBlank()) {
+            _apiKeyTestState.value = ApiKeyTestState.Failed("当前没有可验证的 API Key")
+            return
+        }
+        viewModelScope.launch {
+            _apiKeyTestState.value = ApiKeyTestState.Testing
+            aiService.verifyDirectApiKey(keyToTest)
+                .onSuccess { latency ->
+                    _apiKeyTestState.value = ApiKeyTestState.Success(latency)
+                }
+                .onFailure { err ->
+                    _apiKeyTestState.value = ApiKeyTestState.Failed(
+                        err.localizedMessage ?: "密钥验证失败，请检查网络连接或密钥权限。"
+                    )
+                }
+        }
+    }
+
+    private fun recordUsageAsync(usage: TokenUsageResult) {
+        viewModelScope.launch {
+            repository.saveUsageLog(usage).onFailure { err ->
+                Log.w(TAG, "Failed to save usage log to Firestore", err)
+            }
+        }
+    }
+
+    private fun computeUsageSummary(logs: List<UsageLog>): UsageDashboardSummary {
+        val cal = Calendar.getInstance()
+        val todayYear = cal.get(Calendar.YEAR)
+        val todayMonth = cal.get(Calendar.MONTH)
+        val todayDay = cal.get(Calendar.DAY_OF_YEAR)
+
+        var todayTokens = 0L
+        var todayCost = 0.0
+        var monthTokens = 0L
+        var monthCost = 0.0
+        var scoringCost = 0.0
+        var dialogueCost = 0.0
+        var ttsCost = 0.0
+
+        // Prepare last 7 days buckets (oldest -> today)
+        val dayBuckets = ArrayList<Triple<String, Int, Int>>(7)
+        val bucketCosts = DoubleArray(7)
+        val bucketTokens = LongArray(7)
+        val weekdayNames = arrayOf("日", "一", "二", "三", "四", "五", "六")
+        for (offset in 6 downTo 0) {
+            val c = Calendar.getInstance()
+            c.add(Calendar.DAY_OF_YEAR, -offset)
+            val label = if (offset == 0) "今" else "周${weekdayNames[c.get(Calendar.DAY_OF_WEEK) - 1]}"
+            dayBuckets.add(Triple(label, c.get(Calendar.YEAR), c.get(Calendar.DAY_OF_YEAR)))
+        }
+
+        val itemCal = Calendar.getInstance()
+        for (log in logs) {
+            val millis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            itemCal.timeInMillis = millis
+            val y = itemCal.get(Calendar.YEAR)
+            val m = itemCal.get(Calendar.MONTH)
+            val d = itemCal.get(Calendar.DAY_OF_YEAR)
+
+            if (y == todayYear && d == todayDay) {
+                todayTokens += log.totalTokens
+                todayCost += log.costUsd
+            }
+            if (y == todayYear && m == todayMonth) {
+                monthTokens += log.totalTokens
+                monthCost += log.costUsd
+                when (log.operationEnum) {
+                    UsageOperation.ACCENT_SCORING -> scoringCost += log.costUsd
+                    UsageOperation.DIALOGUE_TURN -> dialogueCost += log.costUsd
+                    UsageOperation.GEMINI_TTS -> ttsCost += log.costUsd
+                }
+            }
+            for (i in 0 until dayBuckets.size) {
+                if (dayBuckets[i].second == y && dayBuckets[i].third == d) {
+                    bucketCosts[i] += log.costUsd
+                    bucketTokens[i] += log.totalTokens
+                    break
+                }
+            }
+        }
+
+        val totalCalls = logs.size
+        val totalCostAll = logs.sumOf { it.costUsd }
+        val avgCost = if (totalCalls > 0) totalCostAll / totalCalls else 0.0
+
+        val points = dayBuckets.mapIndexed { idx, bucket ->
+            DailyUsagePoint(
+                dayLabel = bucket.first,
+                costUsd = bucketCosts[idx],
+                tokens = bucketTokens[idx]
+            )
+        }
+
+        return UsageDashboardSummary(
+            todayTokens = todayTokens,
+            todayCostUsd = todayCost,
+            monthTokens = monthTokens,
+            monthCostUsd = monthCost,
+            totalCalls = totalCalls,
+            avgCostPerCallUsd = avgCost,
+            scoringCostUsd = scoringCost,
+            dialogueCostUsd = dialogueCost,
+            ttsCostUsd = ttsCost,
+            lastSevenDays = points
+        )
+    }
+
+    override fun onCleared() {
+        recorder.cancelRecording()
+        player.release()
+        super.onCleared()
+    }
+}

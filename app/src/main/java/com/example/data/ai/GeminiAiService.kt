@@ -1,0 +1,555 @@
+package com.example.data.ai
+
+import android.util.Log
+import com.example.core.ApiKeyStore
+import com.example.data.model.AccentType
+import com.example.data.model.DialogueScenario
+import com.example.data.model.DialogueTurn
+import com.example.data.model.PronunciationReport
+import com.example.data.model.TokenUsageResult
+import com.example.data.model.UsageOperation
+import com.example.data.model.UserSettings
+import com.example.data.model.WordFeedback
+import com.example.data.model.WordRating
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UsageMetadata
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "GeminiAiService"
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
+
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val TTS_TIMEOUT_MS = 30_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+data class DialogueEvaluationResult(
+    val userTranscript: String,
+    val accentScore: Int,
+    val accuracyScore: Int,
+    val fluencyScore: Int,
+    val intonationScore: Int,
+    val rhythmScore: Int,
+    val pronunciationTip: String,
+    val naturalAlternative: String,
+    val coachReplyEn: String,
+    val coachReplyZh: String,
+    val weakWords: List<String>,
+    val usage: TokenUsageResult
+)
+
+data class SynthesizedSpeech(
+    val audioBytes: ByteArray,
+    val mimeType: String,
+    val usage: TokenUsageResult
+)
+
+class GeminiAiService(
+    private val apiKeyStore: ApiKeyStore,
+    private val directClient: DirectGeminiRestClient = DirectGeminiRestClient()
+) {
+
+    private val pronunciationSchema = Schema.obj(
+        properties = mapOf(
+            "transcript" to Schema.string(description = "Exact English transcription of what the learner spoke"),
+            "overallScore" to Schema.integer(description = "Overall pronunciation & accent score 0-100"),
+            "accuracyScore" to Schema.integer(description = "Phoneme & vowel/consonant accuracy 0-100"),
+            "fluencyScore" to Schema.integer(description = "Speech smoothness and natural pace 0-100"),
+            "intonationScore" to Schema.integer(description = "Pitch contour and expressive intonation 0-100"),
+            "rhythmScore" to Schema.integer(description = "Word stress, linking, and weak-form rhythm 0-100"),
+            "summaryFeedback" to Schema.string(description = "Concise encouraging coaching summary in Simplified Chinese with phonetic tips"),
+            "wordFeedbacks" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "word" to Schema.string(description = "Word from target sentence"),
+                        "expectedIpa" to Schema.string(description = "Expected IPA for target accent"),
+                        "rating" to Schema.enumeration(
+                            values = listOf("GOOD", "FAIR", "NEEDS_WORK"),
+                            description = "Pronunciation accuracy grade for this word"
+                        ),
+                        "tip" to Schema.string(description = "Specific mouth/tongue tip in Simplified Chinese (empty string if GOOD)")
+                    )
+                ),
+                description = "Word-by-word pronunciation assessment for key words in the sentence"
+            )
+        )
+    )
+
+    private val dialogueSchema = Schema.obj(
+        properties = mapOf(
+            "userTranscript" to Schema.string(description = "Exact English transcription of the user's spoken audio"),
+            "accentScore" to Schema.integer(description = "Overall accent & pronunciation score 0-100"),
+            "accuracyScore" to Schema.integer(description = "Phoneme accuracy score 0-100"),
+            "fluencyScore" to Schema.integer(description = "Fluency score 0-100"),
+            "intonationScore" to Schema.integer(description = "Intonation score 0-100"),
+            "rhythmScore" to Schema.integer(description = "Rhythm & stress score 0-100"),
+            "pronunciationTip" to Schema.string(description = "One concrete pronunciation/accent improvement tip in Simplified Chinese"),
+            "naturalAlternative" to Schema.string(description = "A more idiomatic native English phrasing of what the user meant"),
+            "coachReplyEn" to Schema.string(description = "Natural, concise conversational reply in English (1-3 sentences) keeping the dialogue going"),
+            "coachReplyZh" to Schema.string(description = "Natural Simplified Chinese translation of coachReplyEn"),
+            "weakWords" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 5 words from the user's speech that need accent practice"
+            )
+        )
+    )
+
+    private fun buildStructuredModel(
+        modelName: String,
+        level: ThinkingLevel,
+        schema: Schema,
+        systemPrompt: String
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        systemInstruction = content { text(systemPrompt) },
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    private val pronunciationSystemPrompt =
+        "You are VocaLab, an expert phonetics and English accent coach. " +
+            "Listen carefully to the user's audio recording, compare it strictly against the target English sentence " +
+            "and target accent (General American US or Received Pronunciation UK). " +
+            "Grade honestly and constructively (avoid inflating scores if words are mispronounced or omitted). " +
+            "Provide all coaching tips in clear, warm Simplified Chinese."
+
+    private val dialogueSystemPrompt =
+        "You are VocaLab, a warm, articulate English conversation partner and accent coach. " +
+            "Listen to the user's spoken audio turn in the given real-life scenario. " +
+            "1) Transcribe what the user said accurately. " +
+            "2) Score their English pronunciation & accent honestly (0-100) and give one crisp Chinese pronunciation tip plus a more idiomatic English phrasing. " +
+            "3) Respond naturally in character in 1-2 engaging English sentences to continue the conversation."
+
+    private val primaryScoringModel by lazy {
+        buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
+    }
+
+    private val fallbackScoringModel by lazy {
+        buildStructuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, pronunciationSchema, pronunciationSystemPrompt)
+    }
+
+    private val primaryDialogueModel by lazy {
+        buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, dialogueSchema, dialogueSystemPrompt)
+    }
+
+    private val fallbackDialogueModel by lazy {
+        buildStructuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, dialogueSchema, dialogueSystemPrompt)
+    }
+
+    private val ttsModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = TTS_MODEL,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.AUDIO)
+            }
+        )
+    }
+
+    suspend fun verifyDirectApiKey(apiKey: String): Result<Long> =
+        directClient.verifyApiKey(apiKey)
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private data class StreamExecutionResult(
+        val text: String,
+        val modelName: String,
+        val tokens: RestTokenCounts
+    )
+
+    private suspend fun executeStructuredStreamWithFailover(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        promptBuilder: () -> com.google.firebase.ai.type.Content
+    ): StreamExecutionResult {
+        val prompt = promptBuilder()
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) {
+                collectStream(primary, PRIMARY_MODEL, prompt)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient failure; failing over", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) {
+            collectStream(fallback, FALLBACK_MODEL, prompt)
+        }
+    }
+
+    private suspend fun collectStream(
+        model: GenerativeModel,
+        modelName: String,
+        prompt: com.google.firebase.ai.type.Content
+    ): StreamExecutionResult {
+        val buffer = StringBuilder()
+        var lastUsage: UsageMetadata? = null
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+                buffer.append(delta)
+            }
+            if (chunk.usageMetadata != null) {
+                lastUsage = chunk.usageMetadata
+            }
+        }
+        return StreamExecutionResult(
+            text = buffer.toString(),
+            modelName = modelName,
+            tokens = toRestTokenCounts(lastUsage)
+        )
+    }
+
+    suspend fun scorePronunciation(
+        audioWavBytes: ByteArray,
+        audioSeconds: Double,
+        targetText: String,
+        phraseTitle: String,
+        accent: AccentType,
+        settings: UserSettings
+    ): PronunciationReport {
+        val accentSpec = if (accent == AccentType.UK) {
+            "British English (Received Pronunciation / UK)"
+        } else {
+            "American English (General American / US)"
+        }
+        val promptText = """
+            Evaluate the learner's English pronunciation in the attached audio.
+            Target Accent: $accentSpec
+            Target Sentence: "$targetText"
+            Provide word-level feedback for the important words in the target sentence in order.
+        """.trimIndent()
+
+        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
+        val execution = if (!directKey.isNullOrBlank()) {
+            val rest = directClient.generateStructuredAudioJson(
+                apiKey = directKey,
+                primaryModel = PRIMARY_MODEL,
+                fallbackModel = FALLBACK_MODEL,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                systemInstruction = pronunciationSystemPrompt,
+                audioWavBytes = audioWavBytes,
+                userPromptText = promptText,
+                responseSchemaJson = DirectGeminiRestClient.pronunciationSchemaJson()
+            )
+            StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
+        } else {
+            executeStructuredStreamWithFailover(
+                primary = primaryScoringModel,
+                fallback = fallbackScoringModel
+            ) {
+                content {
+                    inlineData(audioWavBytes, "audio/wav")
+                    text(promptText)
+                }
+            }
+        }
+
+        if (execution.text.isBlank()) {
+            throw IllegalStateException("模型未返回评分结果，请重试。")
+        }
+
+        val json = JSONObject(execution.text)
+        val wordsArray = json.optJSONArray("wordFeedbacks")
+        val wordFeedbacks = buildList {
+            if (wordsArray != null) {
+                for (i in 0 until wordsArray.length()) {
+                    val item = wordsArray.optJSONObject(i) ?: continue
+                    val word = item.optString("word").trim()
+                    if (word.isNotEmpty()) {
+                        add(
+                            WordFeedback(
+                                word = word,
+                                expectedIpa = item.optString("expectedIpa"),
+                                rating = WordRating.fromCode(item.optString("rating")),
+                                tip = item.optString("tip")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.ACCENT_SCORING,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = audioSeconds,
+            label = phraseTitle.take(100),
+            settings = settings
+        )
+
+        return PronunciationReport(
+            targetText = targetText,
+            transcript = json.optString("transcript", ""),
+            overallScore = json.optInt("overallScore", 0).coerceIn(0, 100),
+            accuracyScore = json.optInt("accuracyScore", 0).coerceIn(0, 100),
+            fluencyScore = json.optInt("fluencyScore", 0).coerceIn(0, 100),
+            intonationScore = json.optInt("intonationScore", 0).coerceIn(0, 100),
+            rhythmScore = json.optInt("rhythmScore", 0).coerceIn(0, 100),
+            summaryFeedback = json.optString("summaryFeedback", ""),
+            wordFeedbacks = wordFeedbacks,
+            usage = usageResult
+        )
+    }
+
+    suspend fun evaluateDialogueTurn(
+        audioWavBytes: ByteArray,
+        audioSeconds: Double,
+        scenario: DialogueScenario,
+        history: List<DialogueTurn>,
+        accent: AccentType,
+        settings: UserSettings
+    ): DialogueEvaluationResult {
+        val accentSpec = if (accent == AccentType.UK) "British English (UK)" else "American English (US)"
+        val recentHistory = history.takeLast(8).joinToString("\n") { turn ->
+            val role = if (turn.speaker == "coach") "Partner" else "Learner"
+            "$role: ${turn.englishText}"
+        }
+        val promptText = """
+            Scenario: ${scenario.titleZh} — ${scenario.roleDescription}
+            Target Accent Benchmark: $accentSpec
+            Conversation so far:
+            $recentHistory
+
+            Listen to the learner's latest spoken audio response, grade their accent and pronunciation, suggest a more natural phrasing if helpful, and reply in character.
+        """.trimIndent()
+
+        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
+        val execution = if (!directKey.isNullOrBlank()) {
+            val rest = directClient.generateStructuredAudioJson(
+                apiKey = directKey,
+                primaryModel = PRIMARY_MODEL,
+                fallbackModel = FALLBACK_MODEL,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                systemInstruction = dialogueSystemPrompt,
+                audioWavBytes = audioWavBytes,
+                userPromptText = promptText,
+                responseSchemaJson = DirectGeminiRestClient.dialogueSchemaJson()
+            )
+            StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
+        } else {
+            executeStructuredStreamWithFailover(
+                primary = primaryDialogueModel,
+                fallback = fallbackDialogueModel
+            ) {
+                content {
+                    inlineData(audioWavBytes, "audio/wav")
+                    text(promptText)
+                }
+            }
+        }
+
+        if (execution.text.isBlank()) {
+            throw IllegalStateException("模型未返回对话回复，请重试。")
+        }
+
+        val json = JSONObject(execution.text)
+        val weakArray = json.optJSONArray("weakWords")
+        val weakWords = buildList {
+            if (weakArray != null) {
+                for (i in 0 until weakArray.length()) {
+                    val word = weakArray.optString(i).trim()
+                    if (word.isNotEmpty()) add(word)
+                }
+            }
+        }.take(5)
+
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.DIALOGUE_TURN,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = audioSeconds,
+            label = "对话 · ${scenario.titleZh}",
+            settings = settings
+        )
+
+        return DialogueEvaluationResult(
+            userTranscript = json.optString("userTranscript", ""),
+            accentScore = json.optInt("accentScore", 0).coerceIn(0, 100),
+            accuracyScore = json.optInt("accuracyScore", 0).coerceIn(0, 100),
+            fluencyScore = json.optInt("fluencyScore", 0).coerceIn(0, 100),
+            intonationScore = json.optInt("intonationScore", 0).coerceIn(0, 100),
+            rhythmScore = json.optInt("rhythmScore", 0).coerceIn(0, 100),
+            pronunciationTip = json.optString("pronunciationTip", ""),
+            naturalAlternative = json.optString("naturalAlternative", ""),
+            coachReplyEn = json.optString("coachReplyEn", ""),
+            coachReplyZh = json.optString("coachReplyZh", ""),
+            weakWords = weakWords,
+            usage = usageResult
+        )
+    }
+
+    suspend fun synthesizeSpeech(
+        text: String,
+        accent: AccentType,
+        slowMode: Boolean,
+        label: String,
+        settings: UserSettings
+    ): SynthesizedSpeech {
+        val accentDirective = if (accent == AccentType.UK) {
+            "Speak in clear, natural British English (UK accent)."
+        } else {
+            "Speak in clear, natural American English (US accent)."
+        }
+        val paceDirective = if (slowMode) {
+            "Use a slightly slower, deliberate learner-friendly pace."
+        } else {
+            "Use a natural conversational pace."
+        }
+        val promptText = """
+            $accentDirective $paceDirective Read ONLY the transcript aloud with warm clarity.
+            TRANSCRIPT:
+            $text
+        """.trimIndent()
+
+        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
+        if (!directKey.isNullOrBlank()) {
+            val restAudio = directClient.synthesizeSpeechAudio(
+                apiKey = directKey,
+                ttsModel = TTS_MODEL,
+                timeoutMs = TTS_TIMEOUT_MS,
+                promptText = promptText
+            )
+            val estimatedSeconds = (restAudio.audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
+            val usageResult = buildUsageResult(
+                operation = UsageOperation.GEMINI_TTS,
+                modelName = "${restAudio.modelName} · Key",
+                tokens = restAudio.tokens,
+                audioSeconds = estimatedSeconds,
+                label = "朗读 · ${label.take(80)}",
+                settings = settings
+            )
+            return SynthesizedSpeech(
+                audioBytes = restAudio.audioBytes,
+                mimeType = restAudio.mimeType,
+                usage = usageResult
+            )
+        }
+
+        val response = withTimeout(TTS_TIMEOUT_MS) {
+            ttsModel.generateContent(
+                content { text(promptText) }
+            )
+        }
+
+        val audioPart = response.candidates
+            .firstOrNull()
+            ?.content
+            ?.parts
+            ?.filterIsInstance<InlineDataPart>()
+            ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
+            ?: throw IllegalStateException("Gemini TTS 未返回音频数据，请重试或切换系统朗读。")
+
+        val audioBytes = audioPart.inlineData
+        val estimatedSeconds = (audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.GEMINI_TTS,
+            modelName = TTS_MODEL,
+            tokens = toRestTokenCounts(response.usageMetadata),
+            audioSeconds = estimatedSeconds,
+            label = "朗读 · ${label.take(80)}",
+            settings = settings
+        )
+
+        return SynthesizedSpeech(
+            audioBytes = audioBytes,
+            mimeType = audioPart.mimeType,
+            usage = usageResult
+        )
+    }
+
+    private fun toRestTokenCounts(metadata: UsageMetadata?): RestTokenCounts {
+        val prompt = (metadata?.promptTokenCount ?: 0).toLong().coerceAtLeast(0L)
+        val candidates = (metadata?.candidatesTokenCount ?: 0).toLong().coerceAtLeast(0L)
+        val thoughts = (metadata?.thoughtsTokenCount ?: 0).toLong().coerceAtLeast(0L)
+        val rawTotal = (metadata?.totalTokenCount ?: 0).toLong()
+        val total = if (rawTotal > 0L) rawTotal else prompt + candidates + thoughts
+        return RestTokenCounts(prompt, candidates, thoughts, total)
+    }
+
+    private fun buildUsageResult(
+        operation: UsageOperation,
+        modelName: String,
+        tokens: RestTokenCounts,
+        audioSeconds: Double,
+        label: String,
+        settings: UserSettings
+    ): TokenUsageResult {
+        val costUsd = settings.calculateCostUsd(
+            operation = operation,
+            promptTokens = tokens.promptTokens,
+            candidatesTokens = tokens.candidatesTokens,
+            thoughtsTokens = tokens.thoughtsTokens
+        )
+        return TokenUsageResult(
+            operation = operation,
+            modelName = modelName.take(80),
+            promptTokens = tokens.promptTokens,
+            candidatesTokens = tokens.candidatesTokens,
+            thoughtsTokens = tokens.thoughtsTokens,
+            totalTokens = tokens.totalTokens,
+            audioSeconds = audioSeconds,
+            costUsd = costUsd,
+            label = label
+        )
+    }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-vocalab-b1363c1c-09fe-4708-96b6-279861e04fd6</string>
+    <string name="recaptcha_site_key" translatable="false">6Lf9vD4uAAAAAFvrajsEsG6SeaVBTmoWqOcNMKkV</string>
+</resources>
