@@ -203,9 +203,9 @@ data class PracticePhrase(
 )
 
 enum class PhraseLevel(val labelZh: String) {
-    DAILY("日常交流"),
-    FLUENCY("进阶连读"),
-    BUSINESS("职场商务")
+    ANCHOR("每日锚点"),
+    WORK("工作表达"),
+    IELTS("雅思口语")
 }
 
 data class DialogueScenario(

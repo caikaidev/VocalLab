@@ -66,6 +66,7 @@ import com.example.data.ai.GeminiAiService
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
 import com.example.data.firestore.VocaLabRepository
+import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.LiveCostPill
@@ -141,6 +142,11 @@ private fun VocaLabAuthenticatedShell(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    remember(appContext) {
+        CurriculumCatalog.load(appContext)
+        true
+    }
 
     val viewModel: VocaLabViewModel = viewModel(
         key = currentUserId,

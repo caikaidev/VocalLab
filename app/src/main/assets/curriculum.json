@@ -1,0 +1,204 @@
+{
+  "phrases": [
+    {
+      "id": "anchor_llm_apis",
+      "level": "ANCHOR",
+      "titleZh": "直接调用大模型接口",
+      "englishText": "We suggest that developers start by using LLM APIs directly: many patterns can be implemented in a few lines of code.",
+      "chineseMeaning": "我们建议开发者先直接使用大模型 API：很多模式只需几行代码就能实现。",
+      "ipaUs": "/wi səɡˈdʒest ðət dɪˈveləpərz stɑːrt baɪ ˈjuːzɪŋ ˌel el ˈem ˌeɪ piː ˈaɪz dəˈrektli ˈmeni ˈpætərnz kən bi ˈɪmplɪmentɪd ɪn ə fjuː laɪnz əv koʊd/",
+      "ipaUk": "/wiː səˈdʒest ðət dɪˈveləpəz stɑːt baɪ ˈjuːzɪŋ ˌel el ˈem ˌeɪ piː ˈaɪz daɪˈrektli ˈmeni ˈpætənz kən bi ˈɪmplɪmentɪd ɪn ə fjuː laɪnz əv kəʊd/",
+      "focusHintZh": "注意 developers 重音在第二音节 /dɪˈveləpərz/，LLM APIs 字母缩写读清晰，冒号处做自然意群停顿，lines of 连读为 /laɪnzəv/。"
+    },
+    {
+      "id": "anchor_framework_code",
+      "level": "ANCHOR",
+      "titleZh": "理解框架底层实现",
+      "englishText": "If you do use a framework, ensure you understand the underlying code.",
+      "chineseMeaning": "如果你确实要使用框架，请确保自己理解它的底层代码。",
+      "ipaUs": "/ɪf ju ˈduː juːz ə ˈfreɪmwɜːrk ɪnˈʃʊr ju ˌʌndərˈstænd ði ˌʌndərˈlaɪɪŋ koʊd/",
+      "ipaUk": "/ɪf juː ˈduː juːz ə ˈfreɪmwɜːk ɪnˈʃʊə juː ˌʌndəˈstænd ði ˌʌndəˈlaɪɪŋ kəʊd/",
+      "focusHintZh": "表强调的助动词 do 要重读 /ˈduː/；the 在元音开头的 underlying 前读 /ði/，注意 framework 尾音 /k/ 不要吞音。"
+    },
+    {
+      "id": "anchor_agents_simple",
+      "level": "ANCHOR",
+      "titleZh": "复杂任务与简洁实现",
+      "englishText": "Agents can handle sophisticated tasks, but their implementation is often straightforward.",
+      "chineseMeaning": "智能体能够处理复杂任务，但它们的实现往往很直接。",
+      "ipaUs": "/ˈeɪdʒənts kən ˈhændəl səˈfɪstɪkeɪtɪd tæsks bət ðer ˌɪmplɪmenˈteɪʃən ɪz ˈɔːfən ˌstreɪtˈfɔːrwərd/",
+      "ipaUk": "/ˈeɪdʒənts kən ˈhændəl səˈfɪstɪkeɪtɪd tɑːsks bət ðeə ˌɪmplɪmenˈteɪʃən ɪz ˈɒfən ˌstreɪtˈfɔːwəd/",
+      "focusHintZh": "重点攻克长词重音：sophisticated /səˈfɪstɪkeɪtɪd/、implementation /ˌɪmplɪmenˈteɪʃən/；tasks 尾辅音簇 /sks/ 发完整，often 中 t 不发音。"
+    },
+    {
+      "id": "anchor_measure_iterate",
+      "level": "ANCHOR",
+      "titleZh": "度量效果并持续迭代",
+      "englishText": "The key to success, as with any LLM features, is measuring performance and iterating on implementations.",
+      "chineseMeaning": "与所有大模型功能一样，成功的关键在于评估效果并持续迭代实现。",
+      "ipaUs": "/ðə kiː tə səkˈses əz wɪð ˈeni ˌel el ˈem ˈfiːtʃərz ɪz ˈmeʒərɪŋ pərˈfɔːrməns ənd ˈɪtəreɪtɪŋ ɑːn ˌɪmplɪmenˈteɪʃənz/",
+      "ipaUk": "/ðə kiː tə səkˈses əz wɪð ˈeni ˌel el ˈem ˈfiːtʃəz ɪz ˈmeʒərɪŋ pəˈfɔːməns ənd ˈɪtəreɪtɪŋ ɒn ˌɪmplɪmenˈteɪʃənz/",
+      "focusHintZh": "插入语 as with any LLM features 语速略快且语调稍压低；注意 measuring 中浊擦音 /ʒ/ 与 iterating 第一音节重读 /ˈɪtəreɪtɪŋ/。"
+    },
+    {
+      "id": "work_standup_update",
+      "level": "WORK",
+      "titleZh": "站会同步昨日与今日进展",
+      "englishText": "Yesterday I finished the structured output for the result file, and today I'm wiring it into the main flow.",
+      "chineseMeaning": "昨天我完成了结果文件的结构化输出，今天正在把它接入主流程。",
+      "ipaUs": "/ˈjestərdeɪ aɪ ˈfɪnɪʃt ðə ˈstrʌktʃərd ˈaʊtpʊt fər ðə rɪˈzʌlt faɪl ənd təˈdeɪ aɪm ˈwaɪərɪŋ ɪt ˈɪntə ðə meɪn floʊ/",
+      "ipaUk": "/ˈjestədeɪ aɪ ˈfɪnɪʃt ðə ˈstrʌktʃəd ˈaʊtpʊt fə ðə rɪˈzʌlt faɪl ənd təˈdeɪ aɪm ˈwaɪərɪŋ ɪt ˈɪntə ðə meɪn fləʊ/",
+      "focusHintZh": "Yesterday 与 today 形成时间对比重读；finished 尾音是清辅音 /t/，wiring it into 注意自然连读 /ˈwaɪərɪŋ ɪt ˈɪntə/。"
+    },
+    {
+      "id": "work_pr_fallback",
+      "level": "WORK",
+      "titleZh": "解释 PR 的兜底路径",
+      "englishText": "This pull request adds a fallback path, so if the result file is missing, the app shows a clear error instead of crashing.",
+      "chineseMeaning": "这个 PR 增加了一条兜底路径，如果结果文件缺失，应用会给出清晰报错而不会崩溃。",
+      "ipaUs": "/ðɪs pʊl rɪˈkwest ædz ə ˈfɔːlbæk pæθ soʊ ɪf ðə rɪˈzʌlt faɪl ɪz ˈmɪsɪŋ ði æp ʃoʊz ə klɪr ˈerər ɪnˈsted əv ˈkræʃɪŋ/",
+      "ipaUk": "/ðɪs pʊl rɪˈkwest ædz ə ˈfɔːlbæk pɑːθ səʊ ɪf ðə rɪˈzʌlt faɪl ɪz ˈmɪsɪŋ ði æp ʃəʊz ə klɪə ˈerə ɪnˈsted əv ˈkræʃɪŋ/",
+      "focusHintZh": "path 尾音 /θ/ 轻咬舌尖；the app 中 the 读 /ði/；clear error 两个 r 音衔接流畅，instead of 连读为 /ɪnˈstedəv/。"
+    },
+    {
+      "id": "work_blocked_fixture",
+      "level": "WORK",
+      "titleZh": "反馈测试数据阻塞点",
+      "englishText": "I'm blocked on the test data — the fixture doesn't cover the empty-result case yet.",
+      "chineseMeaning": "我在测试数据这边卡住了——测试夹具目前还没有覆盖空结果的场景。",
+      "ipaUs": "/aɪm blɑːkt ɑːn ðə test ˈdeɪtə ðə ˈfɪkstʃər ˈdʌzənt ˈkʌvər ði ˈempti rɪˈzʌlt keɪs jet/",
+      "ipaUk": "/aɪm blɒkt ɒn ðə test ˈdeɪtə ðə ˈfɪkstʃə ˈdʌzənt ˈkʌvə ði ˈempti rɪˈzʌlt keɪs jet/",
+      "focusHintZh": "blocked on 连读为 /blɑːktɑːn/；注意 fixture 读 /ˈfɪkstʃər/；破折号处短暂停顿，引出具体阻塞原因。"
+    },
+    {
+      "id": "work_review_request",
+      "level": "WORK",
+      "titleZh": "邀请同事重点看错误处理",
+      "englishText": "Could you take a look at this change? I mainly want a second pair of eyes on the error handling.",
+      "chineseMeaning": "能帮我看一下这个改动吗？我主要想请你帮忙把关一下错误处理部分。",
+      "ipaUs": "/kʊd ju teɪk ə lʊk ət ðɪs tʃeɪndʒ aɪ ˈmeɪnli wɑːnt ə ˈsekənd per əv aɪz ɑːn ði ˈerər ˈhændlɪŋ/",
+      "ipaUk": "/kʊd juː teɪk ə lʊk ət ðɪs tʃeɪndʒ aɪ ˈmeɪnli wɒnt ə ˈsekənd peər əv aɪz ɒn ði ˈerə ˈhændlɪŋ/",
+      "focusHintZh": "take a look at 连读顺滑 /teɪkəˈlʊkət/，疑问句尾 change 语调上扬；pair of eyes 连读自然，重点重读 error handling。"
+    },
+    {
+      "id": "ielts_work_background",
+      "level": "IELTS",
+      "titleZh": "Part 1 · 职业与工作年限",
+      "englishText": "I work as an Android developer, and I've been in this field for over six years.",
+      "chineseMeaning": "我是一名 Android 开发者，在这个领域已经工作六年多了。",
+      "ipaUs": "/aɪ wɜːrk əz ən ˈændrɔɪd dɪˈveləpər ənd aɪv bɪn ɪn ðɪs fiːld fər ˈoʊvər sɪks jɪrz/",
+      "ipaUk": "/aɪ wɜːk əz ən ˈændrɔɪd dɪˈveləpə ənd aɪv biːn ɪn ðɪs fiːld fər ˈəʊvə sɪks jɪəz/",
+      "focusHintZh": "work as an 连续弱读连读 /wɜːrkəzən/；field 长元音 /iː/ 饱满，six years 注意 /ks/ 与 /j/ 衔接清晰。"
+    },
+    {
+      "id": "ielts_free_time",
+      "level": "IELTS",
+      "titleZh": "Part 1 · 业余时间安排",
+      "englishText": "In my free time, I usually go to the gym or spend time with my family.",
+      "chineseMeaning": "空闲时间我通常会去健身房，或者陪陪家人。",
+      "ipaUs": "/ɪn maɪ friː taɪm aɪ ˈjuːʒuəli ɡoʊ tə ðə dʒɪm ɔːr spend taɪm wɪð maɪ ˈfæməli/",
+      "ipaUk": "/ɪn maɪ friː taɪm aɪ ˈjuːʒuəli ɡəʊ tə ðə dʒɪm ɔː spend taɪm wɪð maɪ ˈfæməli/",
+      "focusHintZh": "usually 中浊擦音 /ʒ/ 保持圆唇顺滑；gym 鼻音 /m/ 收唇完整；spend time 中 /d/ 可不完全爆破，自然过渡到 /t/。"
+    },
+    {
+      "id": "ielts_morning_study",
+      "level": "IELTS",
+      "titleZh": "Part 1 · 偏好晨间学习",
+      "englishText": "I prefer studying in the morning, because my mind is clearer and the house is quiet.",
+      "chineseMeaning": "我更喜欢在早上学习，因为头脑更清醒，家里也很安静。",
+      "ipaUs": "/aɪ prɪˈfɜːr ˈstʌdiɪŋ ɪn ðə ˈmɔːrnɪŋ bɪˈkɔːz maɪ maɪnd ɪz ˈklɪrər ənd ðə haʊs ɪz ˈkwaɪət/",
+      "ipaUk": "/aɪ prɪˈfɜː ˈstʌdiɪŋ ɪn ðə ˈmɔːnɪŋ bɪˈkɒz maɪ maɪnd ɪz ˈklɪərə ənd ðə haʊs ɪz ˈkwaɪət/",
+      "focusHintZh": "prefer 重音在第二音节 /prɪˈfɜːr/；mind is 与 house is 注意辅音连读；quiet 为双音节 /ˈkwaɪət/，避免读成 quite。"
+    },
+    {
+      "id": "ielts_english_motivation",
+      "level": "IELTS",
+      "titleZh": "Part 1 · 学英语的职业动力",
+      "englishText": "Learning English matters to me because it opens up more options in my career.",
+      "chineseMeaning": "学英语对我很重要，因为它能为我的职业发展打开更多选择。",
+      "ipaUs": "/ˈlɜːrnɪŋ ˈɪŋɡlɪʃ ˈmætərz tə mi bɪˈkɔːz ɪt ˈoʊpənz ʌp mɔːr ˈɑːpʃənz ɪn maɪ kəˈrɪr/",
+      "ipaUk": "/ˈlɜːnɪŋ ˈɪŋɡlɪʃ ˈmætəz tə miː bɪˈkɒz ɪt ˈəʊpənz ʌp mɔː ˈɒpʃənz ɪn maɪ kəˈrɪə/",
+      "focusHintZh": "opens up 连读为 /ˈoʊpənzʌp/；options 重音在第一音节，career 重音在第二音节 /kəˈrɪr/，注意区分 /ɪr/ 与 /iː/。"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "say_one_thing",
+      "titleZh": "每天说清一件事",
+      "subtitleZh": "60–90 秒讲清一件事 + 一个追问",
+      "roleDescription": "A focused speaking coach who gives the learner one clear everyday or work topic to explain in 60-90 seconds, listens for clarity and structure, and responds with a brief acknowledgement followed by exactly one targeted follow-up question.",
+      "openingLineEn": "Let's do today's 60-to-90-second drill. Pick one thing you solved or learned recently, explain the context, what you did, and the takeaway—whenever you're ready.",
+      "openingLineZh": "开始今天的 60–90 秒表达练习。选一件你最近解决或学到的事，讲清背景、你的做法和收获——准备好就可以开始。",
+      "difficultyLabel": "每日锚点",
+      "starterHints": [
+        "Recently I spent some time debugging a tricky issue, and here is how I narrowed it down...",
+        "One useful thing I learned this week is how to keep an implementation simple before adding abstractions..."
+      ]
+    },
+    {
+      "id": "daily_standup",
+      "titleZh": "站会同步",
+      "subtitleZh": "同步昨日完成、今日计划与阻塞点",
+      "roleDescription": "An engineering team lead running a concise daily standup. Listen to the developer's update on yesterday's progress, today's plan, and blockers, and always end with exactly one direct follow-up question probing a blocker, dependency, or timeline risk.",
+      "openingLineEn": "Morning! Ready for your standup update—what did you wrap up yesterday, what's on your plate today, and is anything blocking you?",
+      "openingLineZh": "早安！轮到你同步站会了——昨天完成了什么、今天计划做什么，以及有什么卡点吗？",
+      "difficultyLabel": "工作表达",
+      "starterHints": [
+        "Yesterday I finished the structured output for the result file, and today I'm wiring it into the main flow.",
+        "I'm blocked on the test data — the fixture doesn't cover the empty-result case yet."
+      ]
+    },
+    {
+      "id": "explain_pr",
+      "titleZh": "解释一个公开 PR",
+      "subtitleZh": "讲清改动动机、兜底路径与边界情况",
+      "roleDescription": "A thoughtful teammate reviewing a public pull request. Ask the author to walk through what the PR changes and why, and probe edge cases—including asking \"What happens if the result file is missing?\" when relevant. End each turn with exactly one concise technical follow-up question.",
+      "openingLineEn": "Thanks for putting up this pull request! Could you walk me through the main change, and also tell me: What happens if the result file is missing?",
+      "openingLineZh": "感谢提交这个 PR！能先带我过一下核心改动吗？顺便问一下：如果结果文件缺失，程序会怎么处理？",
+      "difficultyLabel": "工作表达",
+      "starterHints": [
+        "This pull request adds a fallback path, so if the result file is missing, the app shows a clear error instead of crashing.",
+        "I also added a unit test to verify that missing-file errors are surfaced cleanly to the user."
+      ]
+    },
+    {
+      "id": "code_review",
+      "titleZh": "代码评审讨论",
+      "subtitleZh": "围绕示例改动的错误处理与健壮性讨论",
+      "roleDescription": "A pragmatic senior peer reviewer discussing error handling in a sample code change. Evaluate how the author handles failure cases, retries, logging, or user-facing error messages, and end every turn with exactly one specific follow-up question about error handling trade-offs.",
+      "openingLineEn": "I've looked over your sample change and the overall flow is clean. Before we merge, let's talk through the error handling—what failure cases are you catching right now?",
+      "openingLineZh": "我看过你的示例改动了，整体流程很清晰。合并前我们聊一下错误处理——你目前捕获了哪些失败场景？",
+      "difficultyLabel": "工作表达",
+      "starterHints": [
+        "Could you take a look at this change? I mainly want a second pair of eyes on the error handling.",
+        "Right now I handle empty inputs and network timeouts explicitly, and return a clear message instead of failing silently."
+      ]
+    },
+    {
+      "id": "ielts_part1",
+      "titleZh": "雅思口语 Part 1 基线",
+      "subtitleZh": "Work / Home / Free time / Study 四个话题快问快答",
+      "roleDescription": "A calm, professional IELTS Academic Speaking examiner conducting Part 1 across four topics: Work, Home, Free time, and Study. Keep transitions brief and natural, rotate across those four topics, and end each turn with exactly one standard IELTS Part 1 question.",
+      "openingLineEn": "Good afternoon. In Part 1, I'd like to ask you a few questions about your work, home, free time, and study habits. First, could you tell me what you do for a living?",
+      "openingLineZh": "下午好。在 Part 1 中，我想问你几个关于工作、居住环境、业余时间和学习习惯的问题。首先，能介绍一下你的职业吗？",
+      "difficultyLabel": "雅思口语",
+      "starterHints": [
+        "I work as an Android developer, and I've been in this field for over six years.",
+        "In my free time, I usually go to the gym or spend time with my family."
+      ]
+    },
+    {
+      "id": "ielts_part2",
+      "titleZh": "雅思口语 Part 2 独白",
+      "subtitleZh": "话题卡：Describe a project you are proud of + 独白追问",
+      "roleDescription": "An IELTS Academic Speaking examiner running Part 2 with the cue card \"Describe a project you are proud of\". After the candidate finishes their 1-to-2-minute monologue, briefly acknowledge their talk and ask exactly one focused rounding-off follow-up question.",
+      "openingLineEn": "Here is your Part 2 topic card: Describe a project you are proud of. You should say what the project was, what your role was, what challenges you faced, and why you are proud of it. Please begin when you're ready.",
+      "openingLineZh": "这是你的 Part 2 话题卡：描述一个让你自豪的项目。请说明项目内容、你的角色、遇到的挑战以及让你自豪的原因。准备好就可以开始。",
+      "difficultyLabel": "雅思口语",
+      "starterHints": [
+        "I'd like to talk about a mobile feature I built recently that made a daily workflow much more reliable.",
+        "The biggest challenge was handling edge cases cleanly, and I'm proud of how straightforward the final design turned out."
+      ]
+    }
+  ]
+}

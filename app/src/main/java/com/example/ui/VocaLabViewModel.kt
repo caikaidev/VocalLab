@@ -174,7 +174,7 @@ class VocaLabViewModel(
     val slowSpeechMode: StateFlow<Boolean> = _slowSpeechMode.asStateFlow()
 
     // Accent Studio state
-    private val _selectedLevel = MutableStateFlow(PhraseLevel.DAILY)
+    private val _selectedLevel = MutableStateFlow(PhraseLevel.ANCHOR)
     val selectedLevel: StateFlow<PhraseLevel> = _selectedLevel.asStateFlow()
 
     private val _selectedPhrase = MutableStateFlow(CurriculumCatalog.phrases.first())
