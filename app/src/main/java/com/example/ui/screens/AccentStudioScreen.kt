@@ -81,11 +81,11 @@ import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.BandTier
+import com.example.ui.components.DimensionScoreBar
 import com.example.ui.components.FLOOR_LINE
 import com.example.ui.components.LiveWaveformBars
 import com.example.ui.components.MasteryStatus
 import com.example.ui.components.MicPermissionCard
-import com.example.ui.components.PASS_LINE
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.colorFor
@@ -1353,75 +1353,6 @@ private fun PronunciationReportCard(
                 text = "本分数为 AI 单句跟读评分，只看发音四项，与雅思等考试成绩无关。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
-            )
-        }
-    }
-}
-
-@Composable
-private fun DimensionScoreBar(
-    label: String,
-    score: Int,
-    isWeakest: Boolean = false
-) {
-    val semantic = LocalSemanticScoreColors.current
-    val clamped = score.coerceIn(0, 100)
-    val band = scoreBand(clamped)
-    val barColor = when {
-        clamped >= PASS_LINE -> semantic.good
-        clamped >= FLOOR_LINE -> semantic.fair
-        else -> semantic.needsWork
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                if (isWeakest) {
-                    Text(
-                        text = "先练这个",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semantic.colorFor(BandTier.NEEDS_WORK),
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "$clamped · ${band.labelZh}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = barColor,
-                maxLines = 1
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(clamped / 100f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(barColor)
             )
         }
     }
