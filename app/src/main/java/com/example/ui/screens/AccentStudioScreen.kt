@@ -109,11 +109,14 @@ import com.example.ui.components.FLOOR_LINE
 import com.example.ui.components.LiveWaveformBars
 import com.example.ui.components.MasteryStatus
 import com.example.ui.components.MicPermissionCard
+import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
+import com.example.ui.components.PhraseProgress
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.colorFor
 import com.example.ui.components.containerColorFor
 import com.example.ui.components.formatCompactTokens
+import com.example.ui.components.groupPhrasesByLearningState
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
@@ -146,6 +149,7 @@ fun AccentStudioScreen(
     val phraseMastery by viewModel.phraseMastery.collectAsStateWithLifecycle()
     val masteredTexts by viewModel.masteredTargetTexts.collectAsStateWithLifecycle()
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
+    val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -182,6 +186,7 @@ fun AccentStudioScreen(
             isCustomActive = customSentence.isNotBlank(),
             masteredTexts = masteredTexts,
             bestBands = bestBands,
+            phraseProgressByText = phraseProgressByText,
             onSelectLevel = { viewModel.selectLevel(it) },
             onSelectPhrase = { phrase ->
                 viewModel.selectPhrase(phrase)
@@ -1090,6 +1095,7 @@ private fun PhraseLibraryBottomSheet(
     isCustomActive: Boolean,
     masteredTexts: Set<String>,
     bestBands: Map<String, ScoreBand>,
+    phraseProgressByText: Map<String, PhraseProgress>,
     onSelectLevel: (PhraseLevel) -> Unit,
     onSelectPhrase: (PracticePhrase) -> Unit,
     onOpenCustom: () -> Unit,
@@ -1100,8 +1106,9 @@ private fun PhraseLibraryBottomSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    val phrasesForLevel = remember(selectedLevel) {
-        CurriculumCatalog.phrases.filter { it.level == selectedLevel }
+    val groupedPhrases = remember(selectedLevel, phraseProgressByText) {
+        val phrasesForLevel = CurriculumCatalog.phrases.filter { it.level == selectedLevel }
+        groupPhrasesByLearningState(phrasesForLevel, phraseProgressByText)
     }
 
     ModalBottomSheet(
@@ -1184,91 +1191,125 @@ private fun PhraseLibraryBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 28.dp)
             ) {
-                items(phrasesForLevel, key = { it.id }) { phrase ->
-                    val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
-                    val isMastered = phrase.englishText in masteredTexts
-                    val bestBand = bestBands[phrase.englishText]
-                    Surface(
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
-                        },
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isCurrent) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable { onSelectPhrase(phrase) }
-                            .testTag("phrase_card_${phrase.id}")
-                    ) {
-                        Row(
+                groupedPhrases.forEachIndexed { groupIndex, group ->
+                    item(key = "group_header_${selectedLevel.name}_${group.state.name}") {
+                        Text(
+                            text = "${group.state.labelZh} · ${group.phrases.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(
+                                    top = if (groupIndex == 0) 2.dp else 10.dp,
+                                    bottom = 2.dp
+                                )
+                                .testTag("phrase_group_header_${group.state.name.lowercase()}")
+                        )
+                    }
+
+                    items(group.phrases, key = { it.id }) { phrase ->
+                        val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
+                        val progress = phraseProgressByText[phrase.englishText]
+                        val isMastered = phrase.englishText in masteredTexts
+                        val bestBand = bestBands[phrase.englishText]
+                        Surface(
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onSelectPhrase(phrase) }
+                                .testTag("phrase_card_${phrase.id}")
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (!isMastered && bestBand != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(semantic.colorFor(bestBand.tier))
-                                        )
-                                    }
-                                    Text(
-                                        text = phrase.titleZh,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (isMastered) {
-                                        Surface(
-                                            color = semantic.containerColorFor(BandTier.GOOD),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "已达标",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = semantic.colorFor(BandTier.GOOD),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!isMastered && bestBand != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(semantic.colorFor(bestBand.tier))
                                             )
                                         }
+                                        Text(
+                                            text = phrase.titleZh,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isMastered) {
+                                            Surface(
+                                                color = semantic.containerColorFor(BandTier.GOOD),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "已达标",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = semantic.colorFor(BandTier.GOOD),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = phrase.englishText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (
+                                        progress != null &&
+                                        progress.state == PhraseLearningState.PRACTICED &&
+                                        progress.bestScore != null &&
+                                        progress.attemptCount > 0
+                                    ) {
+                                        Text(
+                                            text = "最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily
+                                            ),
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
                                     }
                                 }
-                                Text(
-                                    text = phrase.englishText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isCurrent) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "当前选中",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "当前选中",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

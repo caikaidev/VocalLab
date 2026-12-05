@@ -1,0 +1,201 @@
+package com.example.ui.components
+
+import com.example.data.model.PhraseLevel
+import com.example.data.model.PracticePhrase
+import com.example.data.model.PracticeSession
+import com.google.firebase.Timestamp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class PhraseProgressTest {
+
+    private val phrase1 = samplePhrase("p1", PhraseLevel.ANCHOR, "First catalog sentence.")
+    private val phrase2 = samplePhrase("p2", PhraseLevel.ANCHOR, "Second catalog sentence.")
+    private val phrase3 = samplePhrase("p3", PhraseLevel.WORK, "Third catalog sentence.")
+    private val catalog = listOf(phrase1, phrase2, phrase3)
+
+    @Test
+    fun `empty sessions marks all unlearned and lands on first phrase`() {
+        val progress = computePhraseProgressMap(catalog, emptyList())
+
+        assertEquals(3, progress.size)
+        catalog.forEach { phrase ->
+            val p = progress.getValue(phrase.englishText)
+            assertEquals(PhraseLearningState.UNLEARNED, p.state)
+            assertNull(p.bestScore)
+            assertEquals(0, p.attemptCount)
+            assertNull(p.lastPracticedAt)
+            assertNull(p.masteredAt)
+        }
+        assertEquals(phrase1, pickContinueLearningPhrase(catalog, progress))
+    }
+
+    @Test
+    fun `dialogue sessions and custom sentences are excluded from library progress`() {
+        val sessions = listOf(
+            session(
+                mode = "DIALOGUE",
+                targetText = phrase1.englishText,
+                overall = 95,
+                seconds = 100L
+            ),
+            session(
+                mode = "ACCENT",
+                targetText = "A completely custom sentence not in catalog.",
+                overall = 72,
+                seconds = 200L
+            )
+        )
+
+        val progress = computePhraseProgressMap(catalog, sessions)
+
+        assertFalse(progress.containsKey("A completely custom sentence not in catalog."))
+        assertEquals(PhraseLearningState.UNLEARNED, progress.getValue(phrase1.englishText).state)
+        assertEquals(phrase1, pickContinueLearningPhrase(catalog, progress))
+    }
+
+    @Test
+    fun `practiced phrases track best score count and recency and block floor failures`() {
+        val sessions = listOf(
+            // High overall but accuracy < 60 -> blocked, stays PRACTICED
+            session(
+                targetText = phrase1.englishText,
+                overall = 88,
+                accuracy = 55,
+                seconds = 100L
+            ),
+            session(
+                targetText = phrase1.englishText,
+                overall = 76,
+                seconds = 300L
+            ),
+            session(
+                targetText = phrase2.englishText,
+                overall = 82,
+                seconds = 200L
+            )
+        )
+
+        val progress = computePhraseProgressMap(catalog, sessions)
+        val p1 = progress.getValue(phrase1.englishText)
+        val p2 = progress.getValue(phrase2.englishText)
+
+        assertEquals(PhraseLearningState.PRACTICED, p1.state)
+        assertEquals(88, p1.bestScore)
+        assertEquals(2, p1.attemptCount)
+        assertEquals(300_000L, p1.lastPracticedAt)
+
+        assertEquals(PhraseLearningState.PRACTICED, p2.state)
+        assertEquals(82, p2.bestScore)
+        assertEquals(1, p2.attemptCount)
+        assertEquals(200_000L, p2.lastPracticedAt)
+
+        // Rule 1: most recently practiced unmastered phrase (phrase1 at t=300s)
+        assertEquals(phrase1, pickContinueLearningPhrase(catalog, progress))
+    }
+
+    @Test
+    fun `no practiced phrases lands on first unlearned in catalog order`() {
+        val sessions = listOf(
+            // phrase1 mastered via fast pass (>=85)
+            session(targetText = phrase1.englishText, overall = 87, seconds = 100L),
+            // phrase3 mastered via two consecutive >=80
+            session(targetText = phrase3.englishText, overall = 80, seconds = 150L),
+            session(targetText = phrase3.englishText, overall = 82, seconds = 200L)
+        )
+
+        val progress = computePhraseProgressMap(catalog, sessions)
+
+        assertEquals(PhraseLearningState.MASTERED, progress.getValue(phrase1.englishText).state)
+        assertEquals(PhraseLearningState.UNLEARNED, progress.getValue(phrase2.englishText).state)
+        assertEquals(PhraseLearningState.MASTERED, progress.getValue(phrase3.englishText).state)
+
+        // Rule 2: first unlearned phrase is phrase2
+        assertEquals(phrase2, pickContinueLearningPhrase(catalog, progress))
+    }
+
+    @Test
+    fun `all mastered lands on earliest mastered phrase`() {
+        val sessions = listOf(
+            // phrase2 mastered earliest at t=100s, even though re-practiced later at t=500s
+            session(targetText = phrase2.englishText, overall = 90, seconds = 100L),
+            session(targetText = phrase2.englishText, overall = 92, seconds = 500L),
+            // phrase1 mastered via streak at t=300s
+            session(targetText = phrase1.englishText, overall = 80, seconds = 200L),
+            session(targetText = phrase1.englishText, overall = 81, seconds = 300L),
+            // phrase3 mastered at t=400s
+            session(targetText = phrase3.englishText, overall = 86, seconds = 400L)
+        )
+
+        val progress = computePhraseProgressMap(catalog, sessions)
+
+        assertEquals(300_000L, progress.getValue(phrase1.englishText).masteredAt)
+        assertEquals(100_000L, progress.getValue(phrase2.englishText).masteredAt)
+        assertEquals(400_000L, progress.getValue(phrase3.englishText).masteredAt)
+
+        // Rule 3: earliest mastered is phrase2
+        assertEquals(phrase2, pickContinueLearningPhrase(catalog, progress))
+    }
+
+    @Test
+    fun `grouping orders unlearned then practiced then mastered and hides empty groups`() {
+        val sessions = listOf(
+            session(targetText = phrase1.englishText, overall = 90, seconds = 100L),
+            session(targetText = phrase2.englishText, overall = 74, seconds = 200L)
+        )
+        val progress = computePhraseProgressMap(catalog, sessions)
+
+        val allThree = groupPhrasesByLearningState(catalog, progress)
+        assertEquals(
+            listOf(
+                PhraseLearningState.UNLEARNED,
+                PhraseLearningState.PRACTICED,
+                PhraseLearningState.MASTERED
+            ),
+            allThree.map { it.state }
+        )
+        assertEquals(listOf(phrase3), allThree[0].phrases)
+        assertEquals(listOf(phrase2), allThree[1].phrases)
+        assertEquals(listOf(phrase1), allThree[2].phrases)
+
+        // Subset with only UNLEARNED and MASTERED -> PRACTICED header omitted
+        val withoutPracticed = groupPhrasesByLearningState(listOf(phrase1, phrase3), progress)
+        assertEquals(
+            listOf(PhraseLearningState.UNLEARNED, PhraseLearningState.MASTERED),
+            withoutPracticed.map { it.state }
+        )
+    }
+
+    private fun samplePhrase(id: String, level: PhraseLevel, englishText: String) = PracticePhrase(
+        id = id,
+        level = level,
+        titleZh = id,
+        englishText = englishText,
+        chineseMeaning = "",
+        ipaUs = "",
+        ipaUk = "",
+        focusHintZh = ""
+    )
+
+    private fun session(
+        mode: String = "ACCENT",
+        targetText: String,
+        overall: Int,
+        accuracy: Int = overall,
+        fluency: Int = overall,
+        intonation: Int = overall,
+        rhythm: Int = overall,
+        seconds: Long
+    ) = PracticeSession(
+        mode = mode,
+        targetText = targetText,
+        overallScore = overall,
+        accuracyScore = accuracy,
+        fluencyScore = fluency,
+        intonationScore = intonation,
+        rhythmScore = rhythm,
+        createdAt = Timestamp(seconds, 0)
+    )
+}

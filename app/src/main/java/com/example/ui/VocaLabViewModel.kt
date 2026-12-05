@@ -25,9 +25,13 @@ import com.example.data.model.UsageOperation
 import com.example.data.model.UserSettings
 import com.example.data.model.WordRating
 import com.example.ui.components.MasteryStatus
+import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
+import com.example.ui.components.PhraseProgress
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.computeMastery
+import com.example.ui.components.computePhraseProgressMap
+import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -179,14 +184,29 @@ class VocaLabViewModel(
     val slowSpeechMode: StateFlow<Boolean> = _slowSpeechMode.asStateFlow()
 
     // Accent Studio state
-    private val _selectedLevel = MutableStateFlow(PhraseLevel.ANCHOR)
+    private val initialFallbackPhrase: PracticePhrase = CurriculumCatalog.phrases.first()
+
+    private val _selectedLevel = MutableStateFlow(initialFallbackPhrase.level)
     val selectedLevel: StateFlow<PhraseLevel> = _selectedLevel.asStateFlow()
 
-    private val _selectedPhrase = MutableStateFlow(CurriculumCatalog.phrases.first())
+    private val _selectedPhrase = MutableStateFlow(initialFallbackPhrase)
     val selectedPhrase: StateFlow<PracticePhrase> = _selectedPhrase.asStateFlow()
 
     private val _customSentence = MutableStateFlow("")
     val customSentence: StateFlow<String> = _customSentence.asStateFlow()
+
+    private var initialPhraseInitialized = false
+
+    val phraseProgressByText: StateFlow<Map<String, PhraseProgress>> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            computePhraseProgressMap(CurriculumCatalog.phrases, sessions)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = computePhraseProgressMap(CurriculumCatalog.phrases, emptyList())
+        )
 
     val phraseMastery: StateFlow<PhraseMastery> = combine(
         sessionsState,
@@ -203,13 +223,10 @@ class VocaLabViewModel(
         initialValue = PhraseMastery(MasteryStatus.NONE)
     )
 
-    val masteredTargetTexts: StateFlow<Set<String>> = sessionsState
-        .map { state ->
-            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
-            sessions
-                .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
-                .groupBy { it.targetText }
-                .filterValues { attempts -> computeMastery(attempts).status == MasteryStatus.MASTERED }
+    val masteredTargetTexts: StateFlow<Set<String>> = phraseProgressByText
+        .map { progressMap ->
+            progressMap
+                .filterValues { it.state == PhraseLearningState.MASTERED }
                 .keys
         }
         .stateIn(
@@ -218,15 +235,11 @@ class VocaLabViewModel(
             initialValue = emptySet()
         )
 
-    val bestBandByText: StateFlow<Map<String, ScoreBand>> = sessionsState
-        .map { state ->
-            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
-            sessions
-                .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
-                .groupBy { it.targetText }
-                .mapValues { (_, attempts) ->
-                    scoreBand(attempts.maxOf { it.overallScore })
-                }
+    val bestBandByText: StateFlow<Map<String, ScoreBand>> = phraseProgressByText
+        .map { progressMap ->
+            progressMap.mapNotNull { (text, progress) ->
+                progress.bestScore?.let { text to scoreBand(it) }
+            }.toMap()
         }
         .stateIn(
             scope = viewModelScope,
@@ -275,6 +288,30 @@ class VocaLabViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    init {
+        initializeDefaultPhraseFromSessions()
+    }
+
+    private fun initializeDefaultPhraseFromSessions() {
+        viewModelScope.launch {
+            val firstLoaded = sessionsState.first { it !is SyncState.Loading }
+            if (initialPhraseInitialized) return@launch
+            initialPhraseInitialized = true
+
+            val phrases = CurriculumCatalog.phrases
+            if (phrases.isEmpty()) return@launch
+            val sessions = (firstLoaded as? SyncState.Ready)?.data.orEmpty()
+            val progress = computePhraseProgressMap(phrases, sessions)
+            val landingPhrase = pickContinueLearningPhrase(phrases, progress)
+            if (_selectedPhrase.value.id != landingPhrase.id) {
+                _selectedPhrase.value = landingPhrase
+            }
+            if (_selectedLevel.value != landingPhrase.level) {
+                _selectedLevel.value = landingPhrase.level
+            }
+        }
+    }
+
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
     }
@@ -288,6 +325,7 @@ class VocaLabViewModel(
     }
 
     fun selectLevel(level: PhraseLevel) {
+        initialPhraseInitialized = true
         _selectedLevel.value = level
         val firstInLevel = CurriculumCatalog.phrases.firstOrNull { it.level == level }
         if (firstInLevel != null) {
@@ -296,6 +334,8 @@ class VocaLabViewModel(
     }
 
     fun selectPhrase(phrase: PracticePhrase) {
+        initialPhraseInitialized = true
+        _selectedLevel.value = phrase.level
         _selectedPhrase.value = phrase
         _customSentence.value = ""
         clearLatestAccentPlayback()
@@ -306,6 +346,7 @@ class VocaLabViewModel(
     fun applyCustomSentence(sentence: String) {
         val cleaned = sentence.trim().take(320)
         if (cleaned.isNotEmpty()) {
+            initialPhraseInitialized = true
             _customSentence.value = cleaned
             clearLatestAccentPlayback()
             _latestReport.value = null
@@ -379,6 +420,7 @@ class VocaLabViewModel(
 
     fun toggleAccentRecording() {
         if (_accentAnalyzing.value || _dialogueRecordingActive.value) return
+        initialPhraseInitialized = true
         if (_accentRecordingActive.value) {
             stopAndScoreAccent()
         } else {
@@ -598,6 +640,9 @@ class VocaLabViewModel(
 
     fun playSpeech(audioKey: String, text: String, label: String) {
         if (text.isBlank()) return
+        if (audioKey.startsWith("accent_demo_")) {
+            initialPhraseInitialized = true
+        }
         if (playingAudioKey.value == audioKey) {
             player.stop()
             return
