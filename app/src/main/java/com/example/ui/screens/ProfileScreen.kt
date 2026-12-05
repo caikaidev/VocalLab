@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -29,15 +31,20 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AccentType
@@ -56,10 +64,16 @@ import com.example.data.model.TtsEngineMode
 import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.AccentTrendChart
+import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
+import com.example.ui.components.DimensionScoreBar
+import com.example.ui.components.colorFor
+import com.example.ui.components.containerColorFor
+import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -79,6 +93,7 @@ fun ProfileScreen(
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
 
     var showKeyBindingSheet by remember { mutableStateOf(false) }
+    var selectedSession by remember { mutableStateOf<PracticeSession?>(null) }
 
     if (showKeyBindingSheet) {
         ApiKeyBindingBottomSheet(
@@ -92,6 +107,13 @@ fun ProfileScreen(
             onSaveInAppKey = { viewModel.saveInAppApiKey(it) },
             onClearInAppKey = { viewModel.clearInAppApiKey() },
             onVerifyKey = { viewModel.verifyApiKey(it) }
+        )
+    }
+
+    selectedSession?.let { session ->
+        PracticeSessionDetailBottomSheet(
+            session = session,
+            onDismiss = { selectedSession = null }
         )
     }
 
@@ -420,6 +442,7 @@ fun ProfileScreen(
             items(sessions, key = { it.id }) { session ->
                 PracticeHistoryCard(
                     session = session,
+                    onClick = { selectedSession = session },
                     onDelete = { viewModel.deleteSession(session.id) }
                 )
             }
@@ -445,29 +468,37 @@ private fun MetricTile(label: String, value: String) {
     }
 }
 
+private fun formatSessionDate(createdAt: Timestamp?): String {
+    val date = createdAt?.toDate()
+    return if (date != null) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(date)
+    } else {
+        "刚刚"
+    }
+}
+
 @Composable
 private fun PracticeHistoryCard(
     session: PracticeSession,
+    onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
-    val (bg, fg) = when {
-        session.overallScore >= 85 -> semantic.goodContainer to semantic.good
-        session.overallScore >= 68 -> semantic.fairContainer to semantic.fair
-        else -> semantic.needsWorkContainer to semantic.needsWork
-    }
-    val dateLabel = remember(session.createdAt) {
-        val d = session.createdAt?.toDate()
-        if (d != null) SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(d) else "刚刚"
-    }
+    val band = scoreBand(session.overallScore)
+    val bg = semantic.containerColorFor(band.tier)
+    val fg = semantic.colorFor(band.tier)
+    val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
 
     Card(
+        onClick = onClick,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("practice_history_card_${session.id}")
     ) {
         Row(
             modifier = Modifier
@@ -504,7 +535,9 @@ private fun PracticeHistoryCard(
                     Text(
                         text = session.title,
                         style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -523,7 +556,8 @@ private fun PracticeHistoryCard(
                         text = session.summaryFeedback,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
@@ -535,7 +569,9 @@ private fun PracticeHistoryCard(
 
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("practice_history_delete_${session.id}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
@@ -543,6 +579,249 @@ private fun PracticeHistoryCard(
                     tint = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PracticeSessionDetailBottomSheet(
+    session: PracticeSession,
+    onDismiss: () -> Unit
+) {
+    val semantic = LocalSemanticScoreColors.current
+    val overallBand = scoreBand(session.overallScore)
+    val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
+    val modeLabel = if (session.mode == "DIALOGUE") "情景对话" else "口音跟读"
+    val accentLabel = remember(session.accent) {
+        AccentType.entries.firstOrNull { it.code == session.accent }?.shortLabel
+            ?: session.accent.ifBlank { AccentType.US.code }
+    }
+    val cleanWeakWords = remember(session.weakWords) {
+        session.weakWords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp)
+                .testTag("practice_session_detail_sheet"),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Header: title + mode/accent tags + timestamp
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = session.title.ifBlank { "练习详情" },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = accentLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = dateLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            // 2. Overall score + ScoreBand badge + 4 dimension score bars
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        AnimatedScoreRing(score = session.overallScore)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DimensionScoreBar(label = "音素准确", score = session.accuracyScore)
+                            DimensionScoreBar(label = "语流连贯", score = session.fluencyScore)
+                            DimensionScoreBar(label = "语调自然", score = session.intonationScore)
+                            DimensionScoreBar(label = "重音节奏", score = session.rhythmScore)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = semantic.containerColorFor(overallBand.tier),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = overallBand.labelZh,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = semantic.colorFor(overallBand.tier),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = overallBand.interpretationZh,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 3. Complete summary feedback
+            if (session.summaryFeedback.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "综合点评",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = session.summaryFeedback,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            // 4. Target text & transcript
+            if (session.targetText.isNotBlank() || session.transcript.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (session.targetText.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "原句",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                                Text(
+                                    text = session.targetText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (session.targetText.isNotBlank() && session.transcript.isNotBlank()) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+                        if (session.transcript.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "识别转写",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                                Text(
+                                    text = "“${session.transcript}”",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Weak words chips (omitted when empty)
+            if (cleanWeakWords.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "薄弱词",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        cleanWeakWords.forEach { word ->
+                            Surface(
+                                color = semantic.needsWorkContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = word,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = semantic.needsWork,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

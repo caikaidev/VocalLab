@@ -409,3 +409,72 @@ fun MicPermissionCard(
         }
     }
 }
+
+@Composable
+fun DimensionScoreBar(
+    label: String,
+    score: Int,
+    isWeakest: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val semantic = LocalSemanticScoreColors.current
+    val clamped = score.coerceIn(0, 100)
+    val band = scoreBand(clamped)
+    val barColor = semantic.colorFor(band.tier)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                if (isWeakest) {
+                    Text(
+                        text = "先练这个",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.colorFor(BandTier.NEEDS_WORK),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "$clamped · ${band.labelZh}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = barColor,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped / 100f)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor)
+            )
+        }
+    }
+}
