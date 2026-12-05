@@ -79,9 +79,18 @@ import com.example.data.model.WordRating
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.AnimatedScoreRing
+import com.example.ui.components.BandTier
+import com.example.ui.components.FLOOR_LINE
 import com.example.ui.components.LiveWaveformBars
+import com.example.ui.components.MasteryStatus
 import com.example.ui.components.MicPermissionCard
+import com.example.ui.components.PASS_LINE
+import com.example.ui.components.PhraseMastery
+import com.example.ui.components.ScoreBand
+import com.example.ui.components.colorFor
+import com.example.ui.components.containerColorFor
 import com.example.ui.components.formatCompactTokens
+import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 
@@ -107,6 +116,9 @@ fun AccentStudioScreen(
     val slowMode by viewModel.slowSpeechMode.collectAsStateWithLifecycle()
     val hasUserRecording by viewModel.hasLatestAccentRecording.collectAsStateWithLifecycle()
     val userRecordingSec by viewModel.latestAccentDurationSec.collectAsStateWithLifecycle()
+    val phraseMastery by viewModel.phraseMastery.collectAsStateWithLifecycle()
+    val masteredTexts by viewModel.masteredTargetTexts.collectAsStateWithLifecycle()
+    val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -141,6 +153,8 @@ fun AccentStudioScreen(
             selectedLevel = selectedLevel,
             selectedPhrase = selectedPhrase,
             isCustomActive = customSentence.isNotBlank(),
+            masteredTexts = masteredTexts,
+            bestBands = bestBands,
             onSelectLevel = { viewModel.selectLevel(it) },
             onSelectPhrase = { phrase ->
                 viewModel.selectPhrase(phrase)
@@ -557,10 +571,19 @@ fun AccentStudioScreen(
 
             // 6. Detailed Minimalist Pronunciation Report
             if (report != null) {
+                val currentReport = report!!
+                val playDemoAction: () -> Unit = {
+                    viewModel.playSpeech(
+                        audioKey = demoAudioKey,
+                        text = targetSentence,
+                        label = targetTitle
+                    )
+                }
                 item {
                     PronunciationReportCard(
-                        report = report!!,
+                        report = currentReport,
                         settings = settings,
+                        mastery = phraseMastery,
                         hasUserRecording = hasUserRecording,
                         userRecordingSec = userRecordingSec,
                         isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
@@ -573,6 +596,30 @@ fun AccentStudioScreen(
                                 text = word,
                                 label = "单词 · $word"
                             )
+                        },
+                        onNextPhrase = {
+                            val next = (currentIndex + 1) % allPhrases.size
+                            viewModel.selectPhrase(allPhrases[next])
+                        },
+                        onPlayDemo = playDemoAction,
+                        onSlowPractice = {
+                            if (!slowMode) {
+                                viewModel.toggleSlowSpeech()
+                            }
+                        },
+                        onFocusWeakestWord = {
+                            val weakestWord = currentReport.wordFeedbacks.maxByOrNull { wf ->
+                                when (wf.rating) {
+                                    WordRating.NEEDS_WORK -> 2
+                                    WordRating.FAIR -> 1
+                                    WordRating.GOOD -> 0
+                                }
+                            }
+                            if (weakestWord != null) {
+                                selectedWordTip = weakestWord
+                            } else {
+                                playDemoAction()
+                            }
                         }
                     )
                 }
@@ -781,11 +828,14 @@ private fun PhraseLibraryBottomSheet(
     selectedLevel: PhraseLevel,
     selectedPhrase: PracticePhrase,
     isCustomActive: Boolean,
+    masteredTexts: Set<String>,
+    bestBands: Map<String, ScoreBand>,
     onSelectLevel: (PhraseLevel) -> Unit,
     onSelectPhrase: (PracticePhrase) -> Unit,
     onOpenCustom: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val semantic = LocalSemanticScoreColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val phrasesForLevel = remember(selectedLevel) {
         CurriculumCatalog.phrases.filter { it.level == selectedLevel }
@@ -873,6 +923,8 @@ private fun PhraseLibraryBottomSheet(
             ) {
                 items(phrasesForLevel, key = { it.id }) { phrase ->
                     val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
+                    val isMastered = phrase.englishText in masteredTexts
+                    val bestBand = bestBands[phrase.englishText]
                     Surface(
                         color = if (isCurrent) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -905,11 +957,40 @@ private fun PhraseLibraryBottomSheet(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = phrase.titleZh,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!isMastered && bestBand != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(semantic.colorFor(bestBand.tier))
+                                        )
+                                    }
+                                    Text(
+                                        text = phrase.titleZh,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isMastered) {
+                                        Surface(
+                                            color = semantic.containerColorFor(BandTier.GOOD),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "已达标",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.colorFor(BandTier.GOOD),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = phrase.englishText,
                                     style = MaterialTheme.typography.bodySmall,
@@ -934,20 +1015,57 @@ private fun PhraseLibraryBottomSheet(
     }
 }
 
+private enum class ScoreDimension(val labelZh: String) {
+    ACCURACY("音素准确"),
+    FLUENCY("语流连贯"),
+    INTONATION("语调自然"),
+    RHYTHM("重音节奏")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PronunciationReportCard(
     report: PronunciationReport,
     settings: UserSettings,
+    mastery: PhraseMastery,
     hasUserRecording: Boolean,
     userRecordingSec: Float,
     isReplayingUser: Boolean,
     onReplayUserRecording: () -> Unit,
     selectedWord: WordFeedback?,
     onSelectWord: (WordFeedback) -> Unit,
-    onPlayWord: (String) -> Unit
+    onPlayWord: (String) -> Unit,
+    onNextPhrase: () -> Unit,
+    onPlayDemo: () -> Unit,
+    onSlowPractice: () -> Unit,
+    onFocusWeakestWord: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
+    val overallBand = scoreBand(report.overallScore)
+    val weakestDimension = listOf(
+        ScoreDimension.ACCURACY to report.accuracyScore,
+        ScoreDimension.FLUENCY to report.fluencyScore,
+        ScoreDimension.INTONATION to report.intonationScore,
+        ScoreDimension.RHYTHM to report.rhythmScore
+    ).minBy { it.second }.first
+
+    fun actionForDimension(dim: ScoreDimension): Pair<String, () -> Unit> = when (dim) {
+        ScoreDimension.ACCURACY -> "逐词纠错" to onFocusWeakestWord
+        ScoreDimension.FLUENCY -> "慢速跟读" to onSlowPractice
+        ScoreDimension.INTONATION, ScoreDimension.RHYTHM -> "影子跟读（听示范）" to onPlayDemo
+    }
+
+    val (primaryActionLabel, primaryActionClick) = when {
+        mastery.status == MasteryStatus.MASTERED -> "下一句" to onNextPhrase
+        mastery.status == MasteryStatus.BLOCKED -> {
+            val blockedDim = ScoreDimension.entries
+                .firstOrNull { it.labelZh == mastery.blockedLabel }
+                ?: weakestDimension
+            actionForDimension(blockedDim)
+        }
+        report.overallScore < FLOOR_LINE -> "先听示范" to onPlayDemo
+        else -> actionForDimension(weakestDimension)
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -972,11 +1090,95 @@ private fun PronunciationReportCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DimensionScoreBar("音素准确", report.accuracyScore)
-                    DimensionScoreBar("语流连贯", report.fluencyScore)
-                    DimensionScoreBar("语调自然", report.intonationScore)
-                    DimensionScoreBar("重音节奏", report.rhythmScore)
+                    DimensionScoreBar(
+                        label = "音素准确",
+                        score = report.accuracyScore,
+                        isWeakest = weakestDimension == ScoreDimension.ACCURACY
+                    )
+                    DimensionScoreBar(
+                        label = "语流连贯",
+                        score = report.fluencyScore,
+                        isWeakest = weakestDimension == ScoreDimension.FLUENCY
+                    )
+                    DimensionScoreBar(
+                        label = "语调自然",
+                        score = report.intonationScore,
+                        isWeakest = weakestDimension == ScoreDimension.INTONATION
+                    )
+                    DimensionScoreBar(
+                        label = "重音节奏",
+                        score = report.rhythmScore,
+                        isWeakest = weakestDimension == ScoreDimension.RHYTHM
+                    )
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = semantic.containerColorFor(overallBand.tier),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = overallBand.labelZh,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = semantic.colorFor(overallBand.tier),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = overallBand.interpretationZh,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            when (mastery.status) {
+                MasteryStatus.MASTERED -> {
+                    val statusText = if (mastery.viaStreak) {
+                        "✓ 已达标，这句可以过关了，连续两次达标，稳了"
+                    } else {
+                        "✓ 已达标，这句可以过关了"
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semantic.colorFor(BandTier.GOOD)
+                    )
+                }
+                MasteryStatus.ONE_MORE -> {
+                    Text(
+                        text = "还差一次 ≥80 就能过关",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semantic.colorFor(BandTier.FAIR)
+                    )
+                }
+                MasteryStatus.BLOCKED -> {
+                    val blocked = mastery.blockedLabel ?: weakestDimension.labelZh
+                    Text(
+                        text = "总分够了，但『$blocked』还没过 60 的线",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semantic.colorFor(BandTier.NEEDS_WORK)
+                    )
+                }
+                MasteryStatus.NONE -> {
+                    Text(
+                        text = "达标标准：总分 ≥80，且四项都 ≥60",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            Button(
+                onClick = primaryActionClick,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = primaryActionLabel)
             }
 
             if (report.transcript.isNotBlank() || hasUserRecording) {
@@ -1142,36 +1344,65 @@ private fun PronunciationReportCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            Text(
+                text = "本分数为 AI 单句跟读评分，只看发音四项，与雅思等考试成绩无关。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
         }
     }
 }
 
 @Composable
-private fun DimensionScoreBar(label: String, score: Int) {
+private fun DimensionScoreBar(
+    label: String,
+    score: Int,
+    isWeakest: Boolean = false
+) {
     val semantic = LocalSemanticScoreColors.current
     val clamped = score.coerceIn(0, 100)
+    val band = scoreBand(clamped)
     val barColor = when {
-        clamped >= 85 -> semantic.good
-        clamped >= 68 -> semantic.fair
+        clamped >= PASS_LINE -> semantic.good
+        clamped >= FLOOR_LINE -> semantic.fair
         else -> semantic.needsWork
     }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                if (isWeakest) {
+                    Text(
+                        text = "先练这个",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.colorFor(BandTier.NEEDS_WORK),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "$clamped",
+                text = "$clamped · ${band.labelZh}",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = barColor
+                color = barColor,
+                maxLines = 1
             )
         }
         Box(
