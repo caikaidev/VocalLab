@@ -41,7 +41,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -571,7 +572,10 @@ private fun PricingConfigBottomSheet(
     onDismiss: () -> Unit,
     onSave: (UserSettings) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     var budgetText by remember(settings) { mutableStateOf(settings.monthlyBudgetUsd.toString()) }
     var rateText by remember(settings) { mutableStateOf(settings.usdToCnyRate.toString()) }
     var inPriceText by remember(settings) { mutableStateOf(settings.inputPricePer1M.toString()) }
