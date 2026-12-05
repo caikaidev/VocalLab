@@ -1,8 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +47,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -50,8 +59,10 @@ import com.example.data.model.UserSettings
 import com.example.ui.DailyUsagePoint
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sin
 
 fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000_000L -> "${"%.2f".format(tokens / 1_000_000.0)}M"
@@ -218,6 +229,146 @@ fun LiveWaveformBars(
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
+        }
+    }
+}
+
+private class SketchWaveformPathCache {
+    var width: Float = -1f
+    var height: Float = -1f
+    val fullPath: Path = Path()
+    val segmentPath: Path = Path()
+    val pathMeasure: PathMeasure = PathMeasure()
+    var totalLength: Float = 0f
+}
+
+private fun buildSketchWaveformPath(
+    path: Path,
+    width: Float,
+    height: Float,
+    horizontalPadding: Float,
+    verticalPadding: Float
+) {
+    path.reset()
+    val usableW = (width - horizontalPadding * 2f).coerceAtLeast(1f)
+    val midY = height / 2f
+    val maxAmp = ((height / 2f) - verticalPadding).coerceAtLeast(1f)
+    val steps = 96
+
+    var prevX = horizontalPadding
+    var prevY = midY
+    path.moveTo(prevX, prevY)
+
+    for (i in 1..steps) {
+        val u = i.toFloat() / steps.toFloat()
+        val x = horizontalPadding + usableW * u
+        val window = sin(PI * u)
+        val speechRhythm = 0.42 + 0.58 * abs(sin(2.5 * PI * u + 0.35))
+        val carrier = sin(2.0 * PI * 7.0 * u)
+        val y = midY - (maxAmp * window * speechRhythm * carrier).toFloat()
+
+        if (i == 1) {
+            prevX = x
+            prevY = y
+        } else {
+            val midX = (prevX + x) * 0.5f
+            val midYPoint = (prevY + y) * 0.5f
+            path.quadraticTo(prevX, prevY, midX, midYPoint)
+            prevX = x
+            prevY = y
+        }
+    }
+    path.lineTo(prevX, prevY)
+}
+
+@Composable
+fun AnalyzingSketchWaveform(
+    modifier: Modifier = Modifier,
+    waveHeight: Dp = 26.dp
+) {
+    val strokeColor = MaterialTheme.colorScheme.primary
+    val penTipColor = MaterialTheme.colorScheme.secondary
+    val guideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "analyzing_sketch_waveform")
+    val progressState = infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sketch_stroke_progress"
+    )
+    val cache = remember { SketchWaveformPathCache() }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(waveHeight)
+    ) {
+        val strokeWidthPx = 2.5.dp.toPx()
+        val guideWidthPx = 1.dp.toPx()
+        val horizontalPadPx = 8.dp.toPx()
+        val verticalPadPx = strokeWidthPx * 0.9f
+
+        if (cache.width != size.width || cache.height != size.height) {
+            cache.width = size.width
+            cache.height = size.height
+            buildSketchWaveformPath(
+                path = cache.fullPath,
+                width = size.width,
+                height = size.height,
+                horizontalPadding = horizontalPadPx,
+                verticalPadding = verticalPadPx
+            )
+            cache.pathMeasure.setPath(cache.fullPath, forceClosed = false)
+            cache.totalLength = cache.pathMeasure.length
+        }
+
+        drawPath(
+            path = cache.fullPath,
+            color = guideColor,
+            style = Stroke(
+                width = guideWidthPx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+
+        val totalLength = cache.totalLength
+        if (totalLength > 0f) {
+            val currentProgress = progressState.value
+            val startDist = totalLength * (currentProgress - 1f).coerceIn(0f, 1f)
+            val stopDist = totalLength * currentProgress.coerceIn(0f, 1f)
+            if (stopDist - startDist > 0.5f) {
+                cache.segmentPath.reset()
+                cache.pathMeasure.getSegment(
+                    startDistance = startDist,
+                    stopDistance = stopDist,
+                    destination = cache.segmentPath,
+                    startWithMoveTo = true
+                )
+                drawPath(
+                    path = cache.segmentPath,
+                    color = strokeColor,
+                    style = Stroke(
+                        width = strokeWidthPx,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+                if (currentProgress in 0.01f..0.99f) {
+                    val tipPos = cache.pathMeasure.getPosition(stopDist)
+                    if (tipPos != Offset.Unspecified) {
+                        drawCircle(
+                            color = penTipColor,
+                            radius = strokeWidthPx * 0.65f,
+                            center = tipPos
+                        )
+                    }
+                }
+            }
         }
     }
 }
