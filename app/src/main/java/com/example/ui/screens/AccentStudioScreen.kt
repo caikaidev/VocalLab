@@ -4,7 +4,25 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,10 +59,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +80,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +101,7 @@ import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
+import com.example.ui.components.AnalyzingSketchWaveform
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.BandTier
 import com.example.ui.components.DimensionScoreBar
@@ -94,6 +117,9 @@ import com.example.ui.components.formatCompactTokens
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -636,132 +662,365 @@ fun AccentStudioScreen(
                 viewModel.toggleAccentRecording()
             }
         }
-        val isDockActive = isRecording || isAnalyzing || (hasUserRecording && report == null && !isRecording)
+        val dockState = when {
+            isRecording -> RecordingDockState.RECORDING
+            isAnalyzing -> RecordingDockState.ANALYZING
+            hasUserRecording && report == null -> RecordingDockState.REPLAY_READY
+            else -> RecordingDockState.IDLE
+        }
 
         // 4. Clean Floating Bottom Recording Action Dock
-        if (!isDockActive) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 6.dp
-            ) {
-                AccentRecordButton(
-                    isRecording = isRecording,
-                    isAnalyzing = isAnalyzing,
-                    buttonSize = 64.dp,
-                    iconSize = 28.dp,
-                    onClick = onRecordButtonClick
-                )
-            }
+        FloatingRecordingDock(
+            dockState = dockState,
+            amplitude = amplitude,
+            recordingSec = recordingSec,
+            userRecordingSec = userRecordingSec,
+            isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+            onRecordButtonClick = onRecordButtonClick,
+            onReplayUserRecording = { viewModel.playUserAccentRecording() },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+private enum class RecordingDockState {
+    IDLE,
+    RECORDING,
+    ANALYZING,
+    REPLAY_READY
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingRecordingDock(
+    dockState: RecordingDockState,
+    amplitude: Float,
+    recordingSec: Float,
+    userRecordingSec: Float,
+    isReplayingUser: Boolean,
+    onRecordButtonClick: () -> Unit,
+    onReplayUserRecording: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val motionScheme = MaterialTheme.motionScheme
+    val isIdle = dockState == RecordingDockState.IDLE
+    val slideOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+
+    // Keep button center invariant at 48.dp from screen bottom across IDLE (16 + 0 + 32)
+    // and expanded states (12 + 8 + 28) by driving all three on the same spatial spring.
+    val outerBottomPadding by animateDpAsState(
+        targetValue = if (isIdle) 16.dp else 12.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_outer_bottom_padding"
+    )
+    val innerBottomPadding by animateDpAsState(
+        targetValue = if (isIdle) 0.dp else 8.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_inner_bottom_padding"
+    )
+    val innerTopPadding by animateDpAsState(
+        targetValue = if (isIdle) 0.dp else 8.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_inner_top_padding"
+    )
+    val innerHorizontalPadding by animateDpAsState(
+        targetValue = if (isIdle) 0.dp else 16.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_inner_horizontal_padding"
+    )
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isIdle) 32.dp else 28.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_corner_radius"
+    )
+    val buttonSize by animateDpAsState(
+        targetValue = if (isIdle) 64.dp else 56.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_button_size"
+    )
+    val iconSize by animateDpAsState(
+        targetValue = if (isIdle) 28.dp else 24.dp,
+        animationSpec = motionScheme.defaultSpatialSpec(),
+        label = "dock_icon_size"
+    )
+    val surfaceColor by animateColorAsState(
+        targetValue = if (isIdle) {
+            MaterialTheme.colorScheme.primary
         } else {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LiveWaveformBars(
-                        amplitude = amplitude,
-                        isRecording = isRecording,
-                        barHeight = 28.dp
-                    )
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = motionScheme.defaultEffectsSpec(),
+        label = "dock_surface_color"
+    )
 
-                    AccentRecordButton(
-                        isRecording = isRecording,
-                        isAnalyzing = isAnalyzing,
-                        buttonSize = 56.dp,
-                        iconSize = 24.dp,
-                        onClick = onRecordButtonClick
-                    )
+    Surface(
+        modifier = modifier.padding(
+            start = 24.dp,
+            end = 24.dp,
+            bottom = outerBottomPadding.coerceAtLeast(0.dp)
+        ),
+        shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp)),
+        color = surfaceColor,
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .animateContentSize(
+                    animationSpec = motionScheme.defaultSpatialSpec(),
+                    alignment = Alignment.BottomCenter
+                )
+                .padding(
+                    start = innerHorizontalPadding.coerceAtLeast(0.dp),
+                    end = innerHorizontalPadding.coerceAtLeast(0.dp),
+                    top = innerTopPadding.coerceAtLeast(0.dp),
+                    bottom = innerBottomPadding.coerceAtLeast(0.dp)
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            AnimatedContent(
+                targetState = dockState,
+                contentAlignment = Alignment.BottomCenter,
+                transitionSpec = {
+                    (fadeIn(animationSpec = motionScheme.defaultEffectsSpec()) +
+                        slideInVertically(animationSpec = motionScheme.defaultSpatialSpec()) {
+                            slideOffsetPx
+                        })
+                        .togetherWith(
+                            fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                                slideOutVertically(animationSpec = motionScheme.fastSpatialSpec()) {
+                                    -slideOffsetPx / 2
+                                }
+                        )
+                        .using(
+                            SizeTransform(clip = false) { _, _ ->
+                                motionScheme.defaultSpatialSpec()
+                            }
+                        )
+                },
+                label = "recording_dock_content"
+            ) { state ->
+                when (state) {
+                    RecordingDockState.IDLE -> {
+                        Spacer(modifier = Modifier.size(0.dp))
+                    }
 
-                    Text(
-                        text = when {
-                            isAnalyzing -> "正在逐词分析发音与语调…"
-                            isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 再次点击结束评分"
-                            else -> "轻触麦克风开始跟读"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isRecording) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (isAnalyzing) {
-                        LinearProgressIndicator(
+                    RecordingDockState.RECORDING -> {
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth(0.6f)
-                                .clip(RoundedCornerShape(50))
-                        )
-                    } else if (hasUserRecording && report == null && !isRecording) {
-                        val isReplaying = playingKey == USER_ACCENT_AUDIO_KEY
-                        ReplayRecordingPill(
-                            isPlaying = isReplaying,
-                            durationSec = userRecordingSec,
-                            onClick = { viewModel.playUserAccentRecording() },
-                            modifier = Modifier.testTag("replay_user_recording_button")
-                        )
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            LiveWaveformBars(
+                                amplitude = amplitude,
+                                isRecording = true,
+                                barHeight = 26.dp
+                            )
+                            Text(
+                                text = "录音中 ${"%.1f".format(recordingSec)}s · 再次点击结束评分",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    RecordingDockState.ANALYZING -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AnalyzingSketchWaveform(waveHeight = 26.dp)
+                            AnalyzingStatusText()
+                        }
+                    }
+
+                    RecordingDockState.REPLAY_READY -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            ReplayRecordingPill(
+                                isPlaying = isReplayingUser,
+                                durationSec = userRecordingSec,
+                                onClick = onReplayUserRecording,
+                                pillHeight = 32.dp,
+                                modifier = Modifier.testTag("replay_user_recording_button")
+                            )
+                            Text(
+                                text = "轻触麦克风开始跟读",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
+
+            // Single persistent AccentRecordButton instance across all 4 states
+            AccentRecordButton(
+                dockState = dockState,
+                buttonSize = buttonSize.coerceAtLeast(48.dp),
+                iconSize = iconSize.coerceAtLeast(18.dp),
+                onClick = onRecordButtonClick
+            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AnalyzingStatusText() {
+    val motionScheme = MaterialTheme.motionScheme
+    val textColor = MaterialTheme.colorScheme.onSurfaceVariant
+    var showFollowUpCopy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(4000L)
+        showFollowUpCopy = true
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "analyzing_ellipsis")
+    val phaseState = infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ellipsis_breathing_phase"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AnimatedContent(
+            targetState = showFollowUpCopy,
+            transitionSpec = {
+                fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+                    .togetherWith(fadeOut(animationSpec = motionScheme.fastEffectsSpec()))
+                    .using(
+                        SizeTransform(clip = false) { _, _ ->
+                            motionScheme.defaultSpatialSpec()
+                        }
+                    )
+            },
+            label = "analyzing_copy_switch"
+        ) { followUp ->
+            Text(
+                text = if (followUp) "快好了，正在对齐重音" else "正在逐词分析发音与语调",
+                style = MaterialTheme.typography.bodySmall,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        for (dotIndex in 0..2) {
+            Text(
+                text = ".",
+                style = MaterialTheme.typography.bodySmall,
+                color = textColor,
+                modifier = Modifier.graphicsLayer {
+                    val angle = (phaseState.value - dotIndex * 0.22f) * 2.0 * PI
+                    alpha = 0.22f + 0.78f * ((sin(angle).toFloat() + 1f) * 0.5f)
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AccentRecordButton(
-    isRecording: Boolean,
-    isAnalyzing: Boolean,
+    dockState: RecordingDockState,
     buttonSize: Dp,
     iconSize: Dp,
     onClick: () -> Unit
 ) {
+    val motionScheme = MaterialTheme.motionScheme
+    val isRecording = dockState == RecordingDockState.RECORDING
+    val isAnalyzing = dockState == RecordingDockState.ANALYZING
+
+    val containerColor by animateColorAsState(
+        targetValue = when (dockState) {
+            RecordingDockState.RECORDING -> MaterialTheme.colorScheme.tertiary
+            RecordingDockState.ANALYZING -> MaterialTheme.colorScheme.surfaceContainerLow
+            RecordingDockState.IDLE, RecordingDockState.REPLAY_READY -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = motionScheme.defaultEffectsSpec(),
+        label = "record_button_container_color"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when (dockState) {
+            RecordingDockState.RECORDING -> MaterialTheme.colorScheme.onTertiary
+            RecordingDockState.ANALYZING -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            RecordingDockState.IDLE, RecordingDockState.REPLAY_READY -> MaterialTheme.colorScheme.onPrimary
+        },
+        animationSpec = motionScheme.defaultEffectsSpec(),
+        label = "record_button_content_color"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isAnalyzing) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = motionScheme.defaultEffectsSpec(),
+        label = "record_button_border_color"
+    )
+
     Button(
         onClick = onClick,
         enabled = !isAnalyzing,
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (isRecording) {
-                MaterialTheme.colorScheme.tertiary
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            contentColor = if (isRecording) {
-                MaterialTheme.colorScheme.onTertiary
-            } else {
-                MaterialTheme.colorScheme.onPrimary
-            }
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = containerColor,
+            disabledContentColor = contentColor
         ),
+        border = BorderStroke(width = 2.dp, color = borderColor),
         contentPadding = PaddingValues(0.dp),
         modifier = Modifier
             .size(buttonSize)
             .testTag("accent_record_button")
     ) {
-        if (isAnalyzing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.5.dp
-            )
-        } else {
+        AnimatedContent(
+            targetState = isRecording,
+            transitionSpec = {
+                (fadeIn(animationSpec = motionScheme.fastEffectsSpec()) +
+                    scaleIn(initialScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec()))
+                    .togetherWith(
+                        fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                            scaleOut(targetScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec())
+                    )
+                    .using(
+                        SizeTransform(clip = false) { _, _ ->
+                            motionScheme.fastSpatialSpec()
+                        }
+                    )
+            },
+            label = "record_button_icon"
+        ) { recording ->
             Icon(
-                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = if (isRecording) "停止录音并评分" else "开始录音跟读",
+                imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = when {
+                    isAnalyzing -> "正在分析发音"
+                    recording -> "停止录音并评分"
+                    else -> "开始录音跟读"
+                },
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -1363,7 +1622,8 @@ private fun ReplayRecordingPill(
     isPlaying: Boolean,
     durationSec: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pillHeight: Dp = 36.dp
 ) {
     Surface(
         color = if (isPlaying) {
@@ -1381,7 +1641,7 @@ private fun ReplayRecordingPill(
             }
         ),
         modifier = modifier
-            .height(36.dp)
+            .height(pillHeight)
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
     ) {
