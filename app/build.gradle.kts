@@ -12,7 +12,7 @@ android {
   namespace = "com.example"
   compileSdk {
     version = release(37) {
-      minorApiLevel = 0
+      minorApiLevel = 2
     }
   }
 
