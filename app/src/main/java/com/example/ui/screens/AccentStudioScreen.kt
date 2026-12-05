@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -85,6 +86,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -137,6 +139,7 @@ fun AccentStudioScreen(
     val customSentence by viewModel.customSentence.collectAsStateWithLifecycle()
     val isRecording by viewModel.accentRecordingActive.collectAsStateWithLifecycle()
     val isAnalyzing by viewModel.accentAnalyzing.collectAsStateWithLifecycle()
+    val accentScoreFailed by viewModel.accentScoreFailed.collectAsStateWithLifecycle()
     val report by viewModel.latestReport.collectAsStateWithLifecycle()
     val errorMsg by viewModel.accentError.collectAsStateWithLifecycle()
     val amplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
@@ -681,8 +684,11 @@ fun AccentStudioScreen(
             recordingSec = recordingSec,
             userRecordingSec = userRecordingSec,
             isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+            accentScoreFailed = accentScoreFailed,
+            isAnalyzing = isAnalyzing,
             onRecordButtonClick = onRecordButtonClick,
             onReplayUserRecording = { viewModel.playUserAccentRecording() },
+            onRetryScoring = { viewModel.retryAccentScoring() },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -695,7 +701,7 @@ private enum class RecordingDockState {
     REPLAY_READY
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FloatingRecordingDock(
     dockState: RecordingDockState,
@@ -703,8 +709,11 @@ private fun FloatingRecordingDock(
     recordingSec: Float,
     userRecordingSec: Float,
     isReplayingUser: Boolean,
+    accentScoreFailed: Boolean,
+    isAnalyzing: Boolean,
     onRecordButtonClick: () -> Unit,
     onReplayUserRecording: () -> Unit,
+    onRetryScoring: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val motionScheme = MaterialTheme.motionScheme
@@ -853,15 +862,37 @@ private fun FloatingRecordingDock(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            ReplayRecordingPill(
-                                isPlaying = isReplayingUser,
-                                durationSec = userRecordingSec,
-                                onClick = onReplayUserRecording,
-                                pillHeight = 32.dp,
-                                modifier = Modifier.testTag("replay_user_recording_button")
-                            )
+                            if (accentScoreFailed) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    ReplayRecordingPill(
+                                        isPlaying = isReplayingUser,
+                                        durationSec = userRecordingSec,
+                                        onClick = onReplayUserRecording,
+                                        pillHeight = 32.dp,
+                                        modifier = Modifier.testTag("replay_user_recording_button")
+                                    )
+                                    RetryScoringPill(
+                                        enabled = !isAnalyzing,
+                                        onClick = onRetryScoring,
+                                        pillHeight = 32.dp,
+                                        modifier = Modifier.testTag("accent_retry_scoring_button")
+                                    )
+                                }
+                            } else {
+                                ReplayRecordingPill(
+                                    isPlaying = isReplayingUser,
+                                    durationSec = userRecordingSec,
+                                    onClick = onReplayUserRecording,
+                                    pillHeight = 32.dp,
+                                    modifier = Modifier.testTag("replay_user_recording_button")
+                                )
+                            }
                             Text(
-                                text = "轻触麦克风开始跟读",
+                                text = if (accentScoreFailed) "评分失败，可重新评分或轻触麦克风重录" else "轻触麦克风开始跟读",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1709,6 +1740,57 @@ private fun ReplayRecordingPill(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RetryScoringPill(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    pillHeight: Dp = 32.dp
+) {
+    val containerColor = if (enabled) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = if (enabled) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    }
+    val borderColor = if (enabled) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        modifier = modifier
+            .height(pillHeight)
+            .clip(RoundedCornerShape(50))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "重新评分",
+                tint = if (enabled) MaterialTheme.colorScheme.primary else contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "重新评分",
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor
             )
         }
     }
