@@ -1,12 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -32,13 +29,16 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -62,7 +63,9 @@ import com.example.ui.theme.LocalSemanticScoreColors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000_000L -> "${"%.2f".format(tokens / 1_000_000.0)}M"
@@ -109,23 +112,50 @@ fun LiveCostPill(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AnimatedScoreRing(
     score: Int,
     size: Dp = 112.dp,
     strokeWidth: Dp = 10.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateFromZero: Boolean = false,
+    startDelayMillis: Long = 0L,
+    onRevealAnimationComplete: (() -> Unit)? = null
 ) {
     val semantic = LocalSemanticScoreColors.current
+    val motionScheme = MaterialTheme.motionScheme
     val clamped = score.coerceIn(0, 100)
-    val animatedProgress by animateFloatAsState(
-        targetValue = clamped / 100f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "score_ring_progress"
-    )
+    val targetProgress = clamped / 100f
+
+    val progress = remember {
+        Animatable(
+            initialValue = if (animateFromZero) 0f else targetProgress,
+            visibilityThreshold = 0.001f
+        )
+    }
+    val latestOnComplete by rememberUpdatedState(onRevealAnimationComplete)
+
+    LaunchedEffect(clamped, animateFromZero, startDelayMillis) {
+        if (animateFromZero) {
+            if (progress.value != 0f) {
+                progress.snapTo(0f)
+            }
+            if (startDelayMillis > 0L) {
+                delay(startDelayMillis)
+            }
+            progress.animateTo(
+                targetValue = targetProgress,
+                animationSpec = motionScheme.defaultSpatialSpec()
+            )
+            latestOnComplete?.invoke()
+        } else if (progress.value != targetProgress) {
+            progress.animateTo(
+                targetValue = targetProgress,
+                animationSpec = motionScheme.defaultSpatialSpec()
+            )
+        }
+    }
 
     val ringColor = when {
         clamped >= PASS_LINE -> semantic.good
@@ -133,6 +163,12 @@ fun AnimatedScoreRing(
         else -> semantic.needsWork
     }
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val renderedProgress = progress.value.coerceIn(0f, 1f)
+    val displayedScore = if (animateFromZero) {
+        (progress.value * 100f).roundToInt().coerceIn(0, clamped)
+    } else {
+        (progress.value * 100f).roundToInt().coerceIn(0, 100)
+    }
 
     Box(
         modifier = modifier.size(size),
@@ -155,7 +191,7 @@ fun AnimatedScoreRing(
             drawArc(
                 color = ringColor,
                 startAngle = -90f,
-                sweepAngle = 360f * animatedProgress,
+                sweepAngle = 360f * renderedProgress,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
@@ -164,7 +200,7 @@ fun AnimatedScoreRing(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "$clamped",
+                text = "$displayedScore",
                 style = MaterialTheme.typography.displaySmall,
                 color = ringColor
             )
@@ -281,24 +317,35 @@ private fun buildSketchWaveformPath(
     path.lineTo(prevX, prevY)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AnalyzingSketchWaveform(
     modifier: Modifier = Modifier,
-    waveHeight: Dp = 26.dp
+    waveHeight: Dp = 26.dp,
+    isActive: Boolean = true,
+    fadeOutWhenInactive: Boolean = true
 ) {
+    val motionScheme = MaterialTheme.motionScheme
     val strokeColor = MaterialTheme.colorScheme.primary
     val penTipColor = MaterialTheme.colorScheme.secondary
     val guideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "analyzing_sketch_waveform")
-    val progressState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sketch_stroke_progress"
+    val progress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+    LaunchedEffect(isActive) {
+        if (isActive) {
+            while (true) {
+                progress.snapTo(0f)
+                progress.animateTo(
+                    targetValue = 2f,
+                    animationSpec = tween(durationMillis = 1600, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    val waveformAlpha by animateFloatAsState(
+        targetValue = if (isActive || !fadeOutWhenInactive) 1f else 0f,
+        animationSpec = motionScheme.slowEffectsSpec(),
+        label = "analyzing_sketch_waveform_alpha"
     )
     val cache = remember { SketchWaveformPathCache() }
 
@@ -306,6 +353,7 @@ fun AnalyzingSketchWaveform(
         modifier = modifier
             .fillMaxWidth()
             .height(waveHeight)
+            .graphicsLayer { alpha = waveformAlpha }
     ) {
         val strokeWidthPx = 2.5.dp.toPx()
         val guideWidthPx = 1.dp.toPx()
@@ -338,7 +386,7 @@ fun AnalyzingSketchWaveform(
 
         val totalLength = cache.totalLength
         if (totalLength > 0f) {
-            val currentProgress = progressState.value
+            val currentProgress = progress.value
             val startDist = totalLength * (currentProgress - 1f).coerceIn(0f, 1f)
             val stopDist = totalLength * currentProgress.coerceIn(0f, 1f)
             if (stopDist - startDist > 0.5f) {

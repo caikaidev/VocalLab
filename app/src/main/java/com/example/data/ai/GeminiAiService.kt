@@ -43,6 +43,8 @@ private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
 
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val WORD_LOOKUP_PRIMARY_TIMEOUT_MS = 12_000L
+private const val WORD_LOOKUP_FALLBACK_TIMEOUT_MS = 20_000L
 private const val TTS_TIMEOUT_MS = 30_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -79,6 +81,51 @@ data class SynthesizedSpeech(
     val mimeType: String,
     val usage: TokenUsageResult
 )
+
+data class WordLookupResult(
+    val word: String,
+    val ipa: String,
+    val meaningZh: String,
+    val tipZh: String
+)
+
+internal fun parseWordLookupJson(word: String, rawText: String): WordLookupResult {
+    val trimmed = rawText.trim()
+    if (trimmed.isEmpty()) {
+        throw IllegalStateException("模型未返回单词释义")
+    }
+    val normalizedJsonText = if (trimmed.startsWith("```")) {
+        trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    } else {
+        trimmed
+    }
+    val json = JSONObject(normalizedJsonText)
+    val rawIpa = json.optCleanString("ipa").replace("ː", "").trim()
+    val ipa = when {
+        rawIpa.isEmpty() -> ""
+        rawIpa.startsWith("/") || rawIpa.startsWith("[") -> rawIpa
+        else -> "/$rawIpa/"
+    }
+    val meaningZh = json.optCleanString("meaningZh")
+    val tipZh = json.optCleanString("tipZh")
+    if (meaningZh.isEmpty()) {
+        throw IllegalStateException("模型未返回有效中文释义")
+    }
+    return WordLookupResult(
+        word = word,
+        ipa = ipa,
+        meaningZh = meaningZh,
+        tipZh = tipZh
+    )
+}
+
+private fun JSONObject.optCleanString(key: String): String =
+    if (isNull(key)) "" else optString(key, "").trim()
 
 class GeminiAiService(
     private val apiKeyStore: ApiKeyStore,
@@ -130,18 +177,27 @@ class GeminiAiService(
         )
     )
 
+    private val wordLookupSchema = Schema.obj(
+        properties = mapOf(
+            "ipa" to Schema.string(description = "General American (GA) IPA transcription enclosed in slashes, without length mark ː, using ɚ/ɝ for r-colored vowels"),
+            "meaningZh" to Schema.string(description = "Concise Simplified Chinese contextual meaning of the word in the given sentence"),
+            "tipZh" to Schema.string(description = "One short optional usage or pronunciation tip in Simplified Chinese, or empty string if unnecessary")
+        )
+    )
+
     private fun buildStructuredModel(
         modelName: String,
         level: ThinkingLevel,
         schema: Schema,
-        systemPrompt: String
+        systemPrompt: String,
+        outputTokenLimit: Int = 4096
     ): GenerativeModel = Firebase.ai.generativeModel(
         modelName = modelName,
         systemInstruction = content { text(systemPrompt) },
         generationConfig = generationConfig {
             responseMimeType = "application/json"
             responseSchema = schema
-            maxOutputTokens = 4096
+            maxOutputTokens = outputTokenLimit
             thinkingConfig = thinkingConfig {
                 thinkingLevel = level
             }
@@ -164,6 +220,14 @@ class GeminiAiService(
             "In naturalAlternative, provide a clearer English rephrasing ONLY when the user's original wording impairs intelligibility; otherwise return an empty string \"\". " +
             "3) In coachReplyEn, respond briefly in character (1-2 natural English sentences) and always end with EXACTLY ONE follow-up question."
 
+    private val wordLookupSystemPrompt =
+        "You are VocaLab, an English-Chinese dictionary and General American (GA) phonetics assistant. " +
+            "Given an English word and the sentence where it appears, return JSON with keys: ipa, meaningZh, tipZh. " +
+            "For ipa: strictly follow General American (GA / US) IPA enclosed in slashes (e.g. /dɪˈvɛləpɚ/, /ˈfɔrwɚd/, /wɝk/). " +
+            "NEVER include the length mark ː. Always use ɚ (unstressed) and ɝ (stressed) for r-colored vowels. " +
+            "For meaningZh: give a concise Simplified Chinese meaning tailored to how the word is used in this exact sentence (brief part of speech allowed, e.g. 'v. 实现；落实'). " +
+            "For tipZh: optionally provide one short practical usage or pronunciation note in Simplified Chinese (under 24 Chinese characters), or return \"\" if unnecessary."
+
     private val primaryScoringModel by lazy {
         buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
     }
@@ -178,6 +242,26 @@ class GeminiAiService(
 
     private val fallbackDialogueModel by lazy {
         buildStructuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, dialogueSchema, dialogueSystemPrompt)
+    }
+
+    private val primaryWordLookupModel by lazy {
+        buildStructuredModel(
+            modelName = FALLBACK_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            schema = wordLookupSchema,
+            systemPrompt = wordLookupSystemPrompt,
+            outputTokenLimit = 512
+        )
+    }
+
+    private val fallbackWordLookupModel by lazy {
+        buildStructuredModel(
+            modelName = PRIMARY_MODEL,
+            level = ThinkingLevel.LOW,
+            schema = wordLookupSchema,
+            systemPrompt = wordLookupSystemPrompt,
+            outputTokenLimit = 512
+        )
     }
 
     @OptIn(PublicPreviewAPI::class)
@@ -219,26 +303,30 @@ class GeminiAiService(
     private suspend fun executeStructuredStreamWithFailover(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        primaryModelName: String = PRIMARY_MODEL,
+        fallbackModelName: String = FALLBACK_MODEL,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         promptBuilder: () -> com.google.firebase.ai.type.Content
     ): StreamExecutionResult {
         val prompt = promptBuilder()
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) {
-                collectStream(primary, PRIMARY_MODEL, prompt)
+            return withTimeout(primaryTimeoutMs) {
+                collectStream(primary, primaryModelName, prompt)
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
+            Log.w(TAG, "Primary model $primaryModelName timed out after ${primaryTimeoutMs}ms; failing over", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient failure; failing over", e)
+            Log.w(TAG, "Primary model $primaryModelName hit transient failure; failing over", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) {
-            collectStream(fallback, FALLBACK_MODEL, prompt)
+        return withTimeout(fallbackTimeoutMs) {
+            collectStream(fallback, fallbackModelName, prompt)
         }
     }
 
@@ -445,6 +533,52 @@ class GeminiAiService(
             weakWords = weakWords,
             usage = usageResult
         )
+    }
+
+    suspend fun wordLookup(
+        word: String,
+        sentenceText: String
+    ): WordLookupResult {
+        val cleanedWord = word.trim()
+        require(cleanedWord.isNotEmpty()) { "Word must not be blank" }
+        val promptText = """
+            Target word: "$cleanedWord"
+            Sentence context: "$sentenceText"
+            Provide the General American (GA) IPA (no ː, use ɚ/ɝ), the contextual Simplified Chinese meaning in this sentence, and an optional brief Chinese usage tip.
+        """.trimIndent()
+
+        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
+        val execution = if (!directKey.isNullOrBlank()) {
+            val rest = directClient.generateStructuredTextJson(
+                apiKey = directKey,
+                primaryModel = FALLBACK_MODEL,
+                fallbackModel = PRIMARY_MODEL,
+                primaryTimeoutMs = WORD_LOOKUP_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = WORD_LOOKUP_FALLBACK_TIMEOUT_MS,
+                systemInstruction = wordLookupSystemPrompt,
+                userPromptText = promptText,
+                responseSchemaJson = DirectGeminiRestClient.wordLookupSchemaJson(),
+                maxOutputTokens = 512,
+                primaryThinkingLevel = "MINIMAL",
+                fallbackThinkingLevel = "LOW"
+            )
+            StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
+        } else {
+            executeStructuredStreamWithFailover(
+                primary = primaryWordLookupModel,
+                fallback = fallbackWordLookupModel,
+                primaryModelName = FALLBACK_MODEL,
+                fallbackModelName = PRIMARY_MODEL,
+                primaryTimeoutMs = WORD_LOOKUP_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = WORD_LOOKUP_FALLBACK_TIMEOUT_MS
+            ) {
+                content {
+                    text(promptText)
+                }
+            }
+        }
+
+        return parseWordLookupJson(cleanedWord, execution.text)
     }
 
     suspend fun synthesizeSpeech(
