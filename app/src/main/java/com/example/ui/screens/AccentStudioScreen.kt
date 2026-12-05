@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,7 +195,7 @@ fun AccentStudioScreen(
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 132.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
@@ -580,99 +581,141 @@ fun AccentStudioScreen(
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }
 
-        // 4. Clean Floating Bottom Recording Action Dock
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                LiveWaveformBars(
-                    amplitude = amplitude,
-                    isRecording = isRecording
-                )
+        val onRecordButtonClick: () -> Unit = {
+            if (!hasMicPermission) {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else {
+                viewModel.toggleAccentRecording()
+            }
+        }
+        val isDockActive = isRecording || isAnalyzing || (hasUserRecording && report == null && !isRecording)
 
-                Button(
-                    onClick = {
-                        if (!hasMicPermission) {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            viewModel.toggleAccentRecording()
-                        }
-                    },
-                    enabled = !isAnalyzing,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRecording) {
+        // 4. Clean Floating Bottom Recording Action Dock
+        if (!isDockActive) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 6.dp
+            ) {
+                AccentRecordButton(
+                    isRecording = isRecording,
+                    isAnalyzing = isAnalyzing,
+                    buttonSize = 64.dp,
+                    iconSize = 28.dp,
+                    onClick = onRecordButtonClick
+                )
+            }
+        } else {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LiveWaveformBars(
+                        amplitude = amplitude,
+                        isRecording = isRecording,
+                        barHeight = 28.dp
+                    )
+
+                    AccentRecordButton(
+                        isRecording = isRecording,
+                        isAnalyzing = isAnalyzing,
+                        buttonSize = 56.dp,
+                        iconSize = 24.dp,
+                        onClick = onRecordButtonClick
+                    )
+
+                    Text(
+                        text = when {
+                            isAnalyzing -> "正在逐词分析发音与语调…"
+                            isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 再次点击结束评分"
+                            else -> "轻触麦克风开始跟读"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isRecording) {
                             MaterialTheme.colorScheme.tertiary
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        contentColor = if (isRecording) {
-                            MaterialTheme.colorScheme.onTertiary
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary
-                        }
-                    ),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .size(64.dp)
-                        .testTag("accent_record_button")
-                ) {
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     if (isAnalyzing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.5.dp
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth(0.6f)
+                                .clip(RoundedCornerShape(50))
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isRecording) "停止录音并评分" else "开始录音跟读",
-                            modifier = Modifier.size(28.dp)
+                    } else if (hasUserRecording && report == null && !isRecording) {
+                        val isReplaying = playingKey == USER_ACCENT_AUDIO_KEY
+                        ReplayRecordingPill(
+                            isPlaying = isReplaying,
+                            durationSec = userRecordingSec,
+                            onClick = { viewModel.playUserAccentRecording() },
+                            modifier = Modifier.testTag("replay_user_recording_button")
                         )
                     }
-                }
-
-                Text(
-                    text = when {
-                        isAnalyzing -> "正在逐词分析发音与语调…"
-                        isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 再次点击结束评分"
-                        else -> "轻触麦克风开始跟读"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isRecording) {
-                        MaterialTheme.colorScheme.tertiary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-
-                if (isAnalyzing) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth(0.6f)
-                            .clip(RoundedCornerShape(50))
-                    )
-                } else if (hasUserRecording && report == null && !isRecording) {
-                    val isReplaying = playingKey == USER_ACCENT_AUDIO_KEY
-                    ReplayRecordingPill(
-                        isPlaying = isReplaying,
-                        durationSec = userRecordingSec,
-                        onClick = { viewModel.playUserAccentRecording() },
-                        modifier = Modifier.testTag("replay_user_recording_button")
-                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AccentRecordButton(
+    isRecording: Boolean,
+    isAnalyzing: Boolean,
+    buttonSize: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = !isAnalyzing,
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (isRecording) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            contentColor = if (isRecording) {
+                MaterialTheme.colorScheme.onTertiary
+            } else {
+                MaterialTheme.colorScheme.onPrimary
+            }
+        ),
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier
+            .size(buttonSize)
+            .testTag("accent_record_button")
+    ) {
+        if (isAnalyzing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.5.dp
+            )
+        } else {
+            Icon(
+                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (isRecording) "停止录音并评分" else "开始录音跟读",
+                modifier = Modifier.size(iconSize)
+            )
         }
     }
 }

@@ -175,7 +175,8 @@ fun AnimatedScoreRing(
 fun LiveWaveformBars(
     amplitude: Float,
     isRecording: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    barHeight: Dp = 44.dp
 ) {
     val barCount = 15
     val primary = MaterialTheme.colorScheme.primary
@@ -191,7 +192,7 @@ fun LiveWaveformBars(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(barHeight)
     ) {
         val totalWidth = size.width
         val totalHeight = size.height
