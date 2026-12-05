@@ -187,6 +187,85 @@ class DirectGeminiRestClient {
         )
     }
 
+    suspend fun generateStructuredTextJson(
+        apiKey: String,
+        primaryModel: String,
+        fallbackModel: String,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        systemInstruction: String,
+        userPromptText: String,
+        responseSchemaJson: JSONObject,
+        maxOutputTokens: Int = 512,
+        primaryThinkingLevel: String = "MINIMAL",
+        fallbackThinkingLevel: String = "LOW"
+    ): RestTextResult {
+        fun buildPayload(thinkingLevel: String): JSONObject = JSONObject().apply {
+            put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemInstruction))
+                )
+            )
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", userPromptText))
+                        )
+                    }
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("responseMimeType", "application/json")
+                    put("responseSchema", responseSchemaJson)
+                    put("maxOutputTokens", maxOutputTokens)
+                    put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
+                }
+            )
+        }
+
+        val (responseJson, executedModel) = try {
+            val json = withTimeout(primaryTimeoutMs) {
+                executePost(apiKey, primaryModel, buildPayload(primaryThinkingLevel))
+            }
+            json to primaryModel
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(REST_TAG, "Direct text model $primaryModel timed out; failing over to $fallbackModel", e)
+            val json = withTimeout(fallbackTimeoutMs) {
+                executePost(apiKey, fallbackModel, buildPayload(fallbackThinkingLevel))
+            }
+            json to fallbackModel
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DirectGeminiHttpException) {
+            if (e.statusCode in listOf(429, 503, 504)) {
+                Log.w(REST_TAG, "Direct text model $primaryModel returned ${e.statusCode}; failing over", e)
+                val json = withTimeout(fallbackTimeoutMs) {
+                    executePost(apiKey, fallbackModel, buildPayload(fallbackThinkingLevel))
+                }
+                json to fallbackModel
+            } else {
+                throw e
+            }
+        }
+
+        val text = extractTextFromResponse(responseJson)
+        val tokens = extractTokenCounts(responseJson.optJSONObject("usageMetadata"))
+        return RestTextResult(
+            text = text,
+            modelName = executedModel,
+            tokens = tokens
+        )
+    }
+
     suspend fun synthesizeSpeechAudio(
         apiKey: String,
         ttsModel: String,
@@ -490,6 +569,19 @@ class DirectGeminiRestClient {
                     )
                 )
             )
+        }
+
+        fun wordLookupSchemaJson(): JSONObject = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("ipa", JSONObject().put("type", "STRING"))
+                    put("meaningZh", JSONObject().put("type", "STRING"))
+                    put("tipZh", JSONObject().put("type", "STRING"))
+                }
+            )
+            put("required", JSONArray(listOf("ipa", "meaningZh", "tipZh")))
         }
     }
 }

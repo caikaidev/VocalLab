@@ -7,6 +7,7 @@ import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.ApiKeyStore
 import com.example.data.ai.GeminiAiService
+import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
 import com.example.data.audio.SessionAudioStore
@@ -37,6 +38,7 @@ import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 private const val TAG = "VocaLabViewModel"
@@ -99,6 +102,13 @@ sealed interface ApiKeyTestState {
     data object Testing : ApiKeyTestState
     data class Success(val latencyMs: Long) : ApiKeyTestState
     data class Failed(val message: String) : ApiKeyTestState
+}
+
+sealed interface WordLookupState {
+    data object Idle : WordLookupState
+    data class Loading(val word: String) : WordLookupState
+    data class Success(val result: WordLookupResult) : WordLookupState
+    data class Error(val word: String, val message: String) : WordLookupState
 }
 
 class VocaLabViewModel(
@@ -281,6 +291,12 @@ class VocaLabViewModel(
     private val _accentScoreFailed = MutableStateFlow(false)
     val accentScoreFailed: StateFlow<Boolean> = _accentScoreFailed.asStateFlow()
 
+    // In-memory contextual word lookup cache keyed by (phraseId + word.lowercase)
+    private val wordLookupCache = LinkedHashMap<String, WordLookupResult>()
+    private var wordLookupJob: Job? = null
+    private val _wordLookupState = MutableStateFlow<WordLookupState>(WordLookupState.Idle)
+    val wordLookupState: StateFlow<WordLookupState> = _wordLookupState.asStateFlow()
+
     // Dialogue Coach state
     private val dialogueUserAudioMap = LinkedHashMap<String, ByteArray>()
     private val _recordedTurnIds = MutableStateFlow<Set<String>>(emptySet())
@@ -329,6 +345,9 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        if (tab != MainTab.ACCENT) {
+            dismissWordLookup()
+        }
         _selectedTab.value = tab
     }
 
@@ -354,6 +373,7 @@ class VocaLabViewModel(
         _selectedLevel.value = phrase.level
         _selectedPhrase.value = phrase
         _customSentence.value = ""
+        dismissWordLookup()
         clearLatestAccentPlayback()
         _latestReport.value = null
         _accentError.value = null
@@ -364,6 +384,7 @@ class VocaLabViewModel(
         if (cleaned.isNotEmpty()) {
             initialPhraseInitialized = true
             _customSentence.value = cleaned
+            dismissWordLookup()
             clearLatestAccentPlayback()
             _latestReport.value = null
             _accentError.value = null
@@ -372,9 +393,69 @@ class VocaLabViewModel(
 
     fun clearCustomSentence() {
         _customSentence.value = ""
+        dismissWordLookup()
         clearLatestAccentPlayback()
         _latestReport.value = null
         _accentError.value = null
+    }
+
+    // --- Accent Studio Contextual Word Lookup ---
+
+    private fun currentWordLookupPhraseId(sentenceText: String): String {
+        return if (_customSentence.value.isNotBlank()) {
+            "custom_${sentenceText.trim().hashCode()}"
+        } else {
+            _selectedPhrase.value.id
+        }
+    }
+
+    fun lookupWord(word: String, sentenceText: String) {
+        val cleanedWord = word.trim()
+        if (cleanedWord.isEmpty()) return
+
+        val phraseId = currentWordLookupPhraseId(sentenceText)
+        val cacheKey = "${phraseId}_${cleanedWord.lowercase(Locale.ROOT)}"
+
+        wordLookupJob?.cancel()
+        wordLookupJob = null
+
+        val cached = wordLookupCache[cacheKey]
+        if (cached != null) {
+            _wordLookupState.value = WordLookupState.Success(cached.copy(word = cleanedWord))
+            return
+        }
+
+        _wordLookupState.value = WordLookupState.Loading(cleanedWord)
+        wordLookupJob = viewModelScope.launch {
+            try {
+                val result = aiService.wordLookup(
+                    word = cleanedWord,
+                    sentenceText = sentenceText
+                )
+                if (wordLookupCache.size >= 200) {
+                    val oldestKey = wordLookupCache.keys.firstOrNull()
+                    if (oldestKey != null) wordLookupCache.remove(oldestKey)
+                }
+                wordLookupCache[cacheKey] = result
+                _wordLookupState.value = WordLookupState.Success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Word lookup failed for '$cleanedWord'", e)
+                _wordLookupState.value = WordLookupState.Error(
+                    word = cleanedWord,
+                    message = "释义获取失败"
+                )
+            }
+        }
+    }
+
+    fun dismissWordLookup() {
+        wordLookupJob?.cancel()
+        wordLookupJob = null
+        if (_wordLookupState.value !is WordLookupState.Idle) {
+            _wordLookupState.value = WordLookupState.Idle
+        }
     }
 
     private fun clearLatestAccentPlayback() {
@@ -485,6 +566,7 @@ class VocaLabViewModel(
         if (_accentRecordingActive.value) {
             stopAndScoreAccent()
         } else {
+            dismissWordLookup()
             player.stop()
             _accentError.value = null
             _accentScoreFailed.value = false
