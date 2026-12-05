@@ -9,6 +9,7 @@ import com.example.core.ApiKeyStore
 import com.example.data.ai.GeminiAiService
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
+import com.example.data.audio.SessionAudioStore
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
@@ -35,6 +36,7 @@ import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,11 +48,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.UUID
 
 private const val TAG = "VocaLabViewModel"
 const val USER_ACCENT_AUDIO_KEY = "user_accent_recording"
+
+fun sessionAudioPlaybackKey(sessionId: String): String = "history_session_$sessionId"
 
 enum class MainTab(val labelZh: String) {
     ACCENT("口音私教"),
@@ -102,8 +107,16 @@ class VocaLabViewModel(
     private val apiKeyStore: ApiKeyStore,
     private val aiService: GeminiAiService,
     private val recorder: AudioRecorderManager,
-    private val player: AudioPlayerManager
+    private val player: AudioPlayerManager,
+    private val sessionAudioStore: SessionAudioStore
 ) : ViewModel() {
+
+    private data class PendingAccentAttempt(
+        val wavBytes: ByteArray,
+        val durationSeconds: Double,
+        val targetText: String,
+        val title: String
+    )
 
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
 
@@ -260,10 +273,13 @@ class VocaLabViewModel(
     val accentError: StateFlow<String?> = _accentError.asStateFlow()
 
     private var latestAccentWavBytes: ByteArray? = null
+    private var pendingAccentAttempt: PendingAccentAttempt? = null
     private val _hasLatestAccentRecording = MutableStateFlow(false)
     val hasLatestAccentRecording: StateFlow<Boolean> = _hasLatestAccentRecording.asStateFlow()
     private val _latestAccentDurationSec = MutableStateFlow(0f)
     val latestAccentDurationSec: StateFlow<Float> = _latestAccentDurationSec.asStateFlow()
+    private val _accentScoreFailed = MutableStateFlow(false)
+    val accentScoreFailed: StateFlow<Boolean> = _accentScoreFailed.asStateFlow()
 
     // Dialogue Coach state
     private val dialogueUserAudioMap = LinkedHashMap<String, ByteArray>()
@@ -358,6 +374,7 @@ class VocaLabViewModel(
         _customSentence.value = ""
         clearLatestAccentPlayback()
         _latestReport.value = null
+        _accentError.value = null
     }
 
     private fun clearLatestAccentPlayback() {
@@ -365,8 +382,10 @@ class VocaLabViewModel(
             player.stop()
         }
         latestAccentWavBytes = null
+        pendingAccentAttempt = null
         _hasLatestAccentRecording.value = false
         _latestAccentDurationSec.value = 0f
+        _accentScoreFailed.value = false
     }
 
     fun playUserAccentRecording() {
@@ -410,6 +429,48 @@ class VocaLabViewModel(
         )
     }
 
+    fun hasSessionAudio(sessionId: String): Boolean {
+        if (sessionId.isBlank()) return false
+        return sessionAudioStore.exists(sessionId)
+    }
+
+    fun playSessionAudio(sessionId: String) {
+        val key = sessionAudioPlaybackKey(sessionId)
+        if (player.playingKey.value == key) {
+            player.stop()
+            return
+        }
+        if (sessionId.isBlank()) return
+        viewModelScope.launch {
+            val wavBytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = sessionAudioStore.file(sessionId)
+                    if (file.isFile && file.length() > 0L) file.readBytes() else null
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to read local session audio for $sessionId", err)
+                }.getOrNull()
+            }
+            if (wavBytes == null || wavBytes.isEmpty()) {
+                _toastMessage.value = "未找到该条记录的本地录音文件。"
+                return@launch
+            }
+            player.playPcmOrWav(
+                scope = viewModelScope,
+                key = key,
+                audioBytes = wavBytes,
+                mimeType = "audio/wav",
+                slowMode = false,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+        }
+    }
+
+    fun stopSessionAudioPlayback(sessionId: String) {
+        if (player.playingKey.value == sessionAudioPlaybackKey(sessionId)) {
+            player.stop()
+        }
+    }
+
     fun currentTargetSentence(): String =
         _customSentence.value.ifBlank { _selectedPhrase.value.englishText }
 
@@ -426,6 +487,7 @@ class VocaLabViewModel(
         } else {
             player.stop()
             _accentError.value = null
+            _accentScoreFailed.value = false
             val started = recorder.startRecording(
                 scope = viewModelScope,
                 onMaxDurationReached = { stopAndScoreAccent() },
@@ -450,53 +512,89 @@ class VocaLabViewModel(
             latestAccentWavBytes = recorded.wavBytes
             _hasLatestAccentRecording.value = true
             _latestAccentDurationSec.value = recorded.durationSeconds.toFloat()
-            _accentAnalyzing.value = true
-            _accentError.value = null
-            val settings = userSettings.value
-            val targetText = currentTargetSentence()
-            val title = currentTargetTitle()
-            try {
-                val report = aiService.scorePronunciation(
-                    audioWavBytes = recorded.wavBytes,
-                    audioSeconds = recorded.durationSeconds,
-                    targetText = targetText,
-                    phraseTitle = title,
-                    accent = settings.accentEnum,
-                    settings = settings
-                )
-                _latestReport.value = report
-                recordUsageAsync(report.usage)
-                val weakWords = report.wordFeedbacks
-                    .filter { it.rating != WordRating.GOOD }
-                    .map { it.word }
-                    .take(15)
-                repository.savePracticeSession(
-                    mode = "ACCENT",
-                    accent = settings.accentEnum.code,
-                    title = title,
-                    targetText = targetText,
-                    transcript = report.transcript,
-                    overallScore = report.overallScore,
-                    accuracyScore = report.accuracyScore,
-                    fluencyScore = report.fluencyScore,
-                    intonationScore = report.intonationScore,
-                    rhythmScore = report.rhythmScore,
-                    summaryFeedback = report.summaryFeedback,
-                    weakWords = weakWords
-                ).onFailure { err ->
-                    Log.w(TAG, "Failed to persist practice session", err)
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Pronunciation scoring timed out", e)
-                _accentError.value = "口音分析超时，请检查网络后重试。"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Pronunciation scoring failed", e)
-                _accentError.value = e.localizedMessage ?: "口音评分失败，请稍后重试。"
-            } finally {
-                _accentAnalyzing.value = false
+            pendingAccentAttempt = PendingAccentAttempt(
+                wavBytes = recorded.wavBytes,
+                durationSeconds = recorded.durationSeconds,
+                targetText = currentTargetSentence(),
+                title = currentTargetTitle()
+            )
+            scoreLatestAccentRecording()
+        }
+    }
+
+    fun retryAccentScoring() {
+        if (_accentAnalyzing.value || _accentRecordingActive.value) return
+        if (!_accentScoreFailed.value || pendingAccentAttempt == null) return
+        viewModelScope.launch {
+            scoreLatestAccentRecording()
+        }
+    }
+
+    private suspend fun scoreLatestAccentRecording() {
+        val attempt = pendingAccentAttempt ?: return
+        _accentAnalyzing.value = true
+        _accentError.value = null
+        val settings = userSettings.value
+        try {
+            val report = aiService.scorePronunciation(
+                audioWavBytes = attempt.wavBytes,
+                audioSeconds = attempt.durationSeconds,
+                targetText = attempt.targetText,
+                phraseTitle = attempt.title,
+                accent = settings.accentEnum,
+                settings = settings
+            )
+            _latestReport.value = report
+            _accentScoreFailed.value = false
+            pendingAccentAttempt = null
+            recordUsageAsync(report.usage)
+            val weakWords = report.wordFeedbacks
+                .filter { it.rating != WordRating.GOOD }
+                .map { it.word }
+                .take(15)
+            repository.savePracticeSession(
+                mode = "ACCENT",
+                accent = settings.accentEnum.code,
+                title = attempt.title,
+                targetText = attempt.targetText,
+                transcript = report.transcript,
+                overallScore = report.overallScore,
+                accuracyScore = report.accuracyScore,
+                fluencyScore = report.fluencyScore,
+                intonationScore = report.intonationScore,
+                rhythmScore = report.rhythmScore,
+                summaryFeedback = report.summaryFeedback,
+                weakWords = weakWords
+            ).onSuccess { sessionId ->
+                saveAccentSessionAudioQuietly(sessionId, attempt.wavBytes)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to persist practice session", err)
             }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Pronunciation scoring timed out", e)
+            _accentScoreFailed.value = true
+            _accentError.value = "口音分析超时，请检查网络后重试。"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Pronunciation scoring failed", e)
+            _accentScoreFailed.value = true
+            _accentError.value = e.localizedMessage ?: "口音评分失败，请稍后重试。"
+        } finally {
+            _accentAnalyzing.value = false
+        }
+    }
+
+    private suspend fun saveAccentSessionAudioQuietly(sessionId: String, wavBytes: ByteArray) {
+        if (sessionId.isBlank() || wavBytes.isEmpty()) return
+        try {
+            withContext(Dispatchers.IO) {
+                sessionAudioStore.save(sessionId, wavBytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist local accent audio for session $sessionId", e)
         }
     }
 
@@ -621,7 +719,9 @@ class VocaLabViewModel(
                     rhythmScore = result.rhythmScore,
                     summaryFeedback = result.pronunciationTip,
                     weakWords = result.weakWords
-                )
+                ).onFailure { err ->
+                    Log.w(TAG, "Failed to persist dialogue practice session", err)
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Dialogue evaluation timed out", e)
                 _dialogueError.value = "对话响应超时，请稍后再试。"
@@ -737,6 +837,20 @@ class VocaLabViewModel(
     fun deleteSession(sessionId: String) {
         viewModelScope.launch {
             repository.deletePracticeSession(sessionId)
+                .onSuccess {
+                    if (player.playingKey.value == sessionAudioPlaybackKey(sessionId)) {
+                        player.stop()
+                    }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            sessionAudioStore.delete(sessionId)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to delete local audio for session $sessionId", e)
+                    }
+                }
                 .onFailure { e ->
                     _toastMessage.value = "删除记录失败：${e.localizedMessage ?: "未知错误"}"
                 }
