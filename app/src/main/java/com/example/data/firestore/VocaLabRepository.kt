@@ -172,7 +172,7 @@ class VocaLabRepository(
         rhythmScore: Int,
         summaryFeedback: String,
         weakWords: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/practice_sessions"
         return try {
             val uid = requireUserId()
@@ -209,7 +209,7 @@ class VocaLabRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
-            Result.success(Unit)
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

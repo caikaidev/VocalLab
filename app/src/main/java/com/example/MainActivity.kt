@@ -65,6 +65,7 @@ import com.example.core.signOutUser
 import com.example.data.ai.GeminiAiService
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
+import com.example.data.audio.SessionAudioStore
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
@@ -159,7 +160,8 @@ private fun VocaLabAuthenticatedShell(
                     apiKeyStore = apiKeyStore,
                     aiService = GeminiAiService(apiKeyStore),
                     recorder = AudioRecorderManager(),
-                    player = AudioPlayerManager(appContext)
+                    player = AudioPlayerManager(appContext),
+                    sessionAudioStore = SessionAudioStore(appContext)
                 )
             }
         }

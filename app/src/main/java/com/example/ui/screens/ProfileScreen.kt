@@ -29,9 +29,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +67,7 @@ import com.example.data.model.PracticeSession
 import com.example.data.model.TtsEngineMode
 import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
+import com.example.ui.sessionAudioPlaybackKey
 import com.example.ui.components.AccentTrendChart
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ApiChannelStatusCard
@@ -90,6 +95,7 @@ fun ProfileScreen(
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
+    val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
 
     var showKeyBindingSheet by remember { mutableStateOf(false) }
@@ -111,9 +117,24 @@ fun ProfileScreen(
     }
 
     selectedSession?.let { session ->
+        val hasLocalAudio = remember(session.id, session.mode) {
+            session.mode == "ACCENT" && viewModel.hasSessionAudio(session.id)
+        }
+        val playbackKey = sessionAudioPlaybackKey(session.id)
+        DisposableEffect(session.id) {
+            onDispose {
+                viewModel.stopSessionAudioPlayback(session.id)
+            }
+        }
         PracticeSessionDetailBottomSheet(
             session = session,
-            onDismiss = { selectedSession = null }
+            hasLocalAudio = hasLocalAudio,
+            isPlayingAudio = playingKey == playbackKey,
+            onTogglePlayAudio = { viewModel.playSessionAudio(session.id) },
+            onDismiss = {
+                viewModel.stopSessionAudioPlayback(session.id)
+                selectedSession = null
+            }
         )
     }
 
@@ -588,6 +609,9 @@ private fun PracticeHistoryCard(
 @Composable
 private fun PracticeSessionDetailBottomSheet(
     session: PracticeSession,
+    hasLocalAudio: Boolean,
+    isPlayingAudio: Boolean,
+    onTogglePlayAudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
@@ -719,6 +743,28 @@ private fun PracticeSessionDetailBottomSheet(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+
+            // 2.5 Local recording playback (ACCENT sessions with saved WAV only)
+            if (hasLocalAudio) {
+                FilledTonalButton(
+                    onClick = onTogglePlayAudio,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("history_replay_audio_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingAudio) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlayingAudio) "停止回放" else "回放当时的录音",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isPlayingAudio) "停止回放" else "回放当时的录音",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
 
