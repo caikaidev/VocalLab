@@ -117,8 +117,8 @@ fun AnimatedScoreRing(
     )
 
     val ringColor = when {
-        clamped >= 85 -> semantic.good
-        clamped >= 68 -> semantic.fair
+        clamped >= PASS_LINE -> semantic.good
+        clamped >= FLOOR_LINE -> semantic.fair
         else -> semantic.needsWork
     }
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -158,12 +158,7 @@ fun AnimatedScoreRing(
                 color = ringColor
             )
             Text(
-                text = when {
-                    clamped >= 90 -> "地道自然"
-                    clamped >= 80 -> "清晰流畅"
-                    clamped >= 65 -> "继续打磨"
-                    else -> "重点纠音"
-                },
+                text = scoreBand(clamped).labelZh,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -24,6 +24,11 @@ import com.example.data.model.UsageLog
 import com.example.data.model.UsageOperation
 import com.example.data.model.UserSettings
 import com.example.data.model.WordRating
+import com.example.ui.components.MasteryStatus
+import com.example.ui.components.PhraseMastery
+import com.example.ui.components.ScoreBand
+import com.example.ui.components.computeMastery
+import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -182,6 +187,52 @@ class VocaLabViewModel(
 
     private val _customSentence = MutableStateFlow("")
     val customSentence: StateFlow<String> = _customSentence.asStateFlow()
+
+    val phraseMastery: StateFlow<PhraseMastery> = combine(
+        sessionsState,
+        selectedPhrase,
+        customSentence
+    ) { state, phrase, custom ->
+        val sessions = (state as? SyncState.Ready)?.data ?: return@combine PhraseMastery(MasteryStatus.NONE)
+        val targetText = custom.ifBlank { phrase.englishText }
+        val attempts = sessions.filter { it.mode == "ACCENT" && it.targetText == targetText }
+        computeMastery(attempts)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = PhraseMastery(MasteryStatus.NONE)
+    )
+
+    val masteredTargetTexts: StateFlow<Set<String>> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            sessions
+                .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
+                .groupBy { it.targetText }
+                .filterValues { attempts -> computeMastery(attempts).status == MasteryStatus.MASTERED }
+                .keys
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptySet()
+        )
+
+    val bestBandByText: StateFlow<Map<String, ScoreBand>> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            sessions
+                .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
+                .groupBy { it.targetText }
+                .mapValues { (_, attempts) ->
+                    scoreBand(attempts.maxOf { it.overallScore })
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyMap()
+        )
 
     private val _accentRecordingActive = MutableStateFlow(false)
     val accentRecordingActive: StateFlow<Boolean> = _accentRecordingActive.asStateFlow()
