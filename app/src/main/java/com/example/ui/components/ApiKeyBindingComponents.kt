@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
@@ -118,7 +119,10 @@ fun ApiChannelStatusCard(
                     Text(
                         text = if (isDirectActive) "AI Studio Key 已生效" else "绑定 AI Studio Key",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isDirectActive) {
                         Surface(
@@ -129,6 +133,8 @@ fun ApiChannelStatusCard(
                                 text = "AI Pro 赠金",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.good,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -214,7 +220,13 @@ fun ApiKeyBindingBottomSheet(
                                 count = AiRouteMode.entries.size
                             )
                         ) {
-                            Text(mode.badgeLabel, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = mode.badgeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
