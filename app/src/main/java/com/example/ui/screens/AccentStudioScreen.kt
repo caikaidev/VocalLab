@@ -26,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
@@ -83,14 +86,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AccentType
@@ -103,6 +122,7 @@ import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
+import com.example.ui.WordLookupState
 import com.example.ui.components.AnalyzingSketchWaveform
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.BandTier
@@ -115,18 +135,28 @@ import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
 import com.example.ui.components.ScoreBand
+import com.example.ui.components.WordHit
 import com.example.ui.components.colorFor
 import com.example.ui.components.containerColorFor
 import com.example.ui.components.formatCompactTokens
 import com.example.ui.components.groupPhrasesByLearningState
+import com.example.ui.components.hitTestWordAtPosition
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+private const val REPORT_ENTRANCE_DELAY_MS = 120L
+private const val SCORE_RING_REVEAL_DELAY_MS = 280L
+
+@OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class
+)
 @Composable
 fun AccentStudioScreen(
     viewModel: VocaLabViewModel,
@@ -153,6 +183,11 @@ fun AccentStudioScreen(
     val masteredTexts by viewModel.masteredTargetTexts.collectAsStateWithLifecycle()
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
+    val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
+
+    val haptic = LocalHapticFeedback.current
+    var studioBottomInWindowPx by remember { mutableStateOf<Int?>(null) }
+    var phraseCardWidthPx by remember { mutableStateOf(0) }
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -164,6 +199,45 @@ fun AccentStudioScreen(
     var showCustomDialog by remember { mutableStateOf(false) }
     var customInputDraft by remember { mutableStateOf(customSentence) }
     var selectedWordTip by remember(report) { mutableStateOf<WordFeedback?>(null) }
+
+    val motionScheme = MaterialTheme.motionScheme
+    val reportSlideOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val activeReport = report?.takeIf { !isAnalyzing && !isRecording && !accentScoreFailed }
+    var sawAnalyzing by remember { mutableStateOf(false) }
+    var displayedReport by remember { mutableStateOf(activeReport) }
+    var reportCardVisible by remember { mutableStateOf(activeReport != null) }
+    var lastSettledReport by remember { mutableStateOf(activeReport) }
+    var scoreRingAnimateReveal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isAnalyzing, accentScoreFailed) {
+        if (isAnalyzing) {
+            sawAnalyzing = true
+        } else if (accentScoreFailed) {
+            sawAnalyzing = false
+        }
+    }
+
+    LaunchedEffect(activeReport) {
+        if (activeReport == null) {
+            reportCardVisible = false
+        } else if (activeReport === lastSettledReport && reportCardVisible) {
+            sawAnalyzing = false
+        } else {
+            val isFreshScore = sawAnalyzing || activeReport !== lastSettledReport
+            sawAnalyzing = false
+            if (isFreshScore) {
+                delay(REPORT_ENTRANCE_DELAY_MS)
+                displayedReport = activeReport
+                lastSettledReport = activeReport
+                scoreRingAnimateReveal = true
+                reportCardVisible = true
+            } else {
+                displayedReport = activeReport
+                scoreRingAnimateReveal = false
+                reportCardVisible = true
+            }
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -181,6 +255,20 @@ fun AccentStudioScreen(
     val targetSentence = customSentence.ifBlank { selectedPhrase.englishText }
     val targetTitle = if (customSentence.isNotBlank()) "自定义句" else selectedPhrase.titleZh
     val demoAudioKey = "accent_demo_${targetSentence.hashCode()}"
+    var highlightedWordHit by remember(targetSentence) { mutableStateOf<WordHit?>(null) }
+    var sentenceTextLayout by remember(targetSentence) { mutableStateOf<TextLayoutResult?>(null) }
+    val activeLookupWord = when (val state = wordLookupState) {
+        WordLookupState.Idle -> null
+        is WordLookupState.Loading -> state.word
+        is WordLookupState.Success -> state.result.word
+        is WordLookupState.Error -> state.word
+    }
+
+    LaunchedEffect(wordLookupState) {
+        if (wordLookupState is WordLookupState.Idle) {
+            highlightedWordHit = null
+        }
+    }
 
     if (showPhraseSheet) {
         PhraseLibraryBottomSheet(
@@ -241,7 +329,13 @@ fun AccentStudioScreen(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                studioBottomInWindowPx = coords.boundsInWindow().bottom.roundToInt()
+            }
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 150.dp),
@@ -336,12 +430,19 @@ fun AccentStudioScreen(
 
             // 2. Hero Minimalist Practice Card (with 1-tap prev/next cycling & inline TTS)
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            phraseCardWidthPx = coords.size.width
+                        }
                 ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -413,10 +514,64 @@ fun AccentStudioScreen(
                             }
                         }
 
+                        val highlightBg = MaterialTheme.colorScheme.primaryContainer
+                        val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+                        val hitTolerancePx = with(LocalDensity.current) { 8.dp.toPx() }
+                        val annotatedSentence = remember(
+                            targetSentence,
+                            highlightedWordHit,
+                            highlightBg,
+                            highlightFg
+                        ) {
+                            buildAnnotatedString {
+                                append(targetSentence)
+                                val hit = highlightedWordHit
+                                if (
+                                    hit != null &&
+                                    hit.start >= 0 &&
+                                    hit.endExclusive <= targetSentence.length &&
+                                    hit.start < hit.endExclusive
+                                ) {
+                                    addStyle(
+                                        style = SpanStyle(
+                                            background = highlightBg,
+                                            color = highlightFg,
+                                            textDecoration = TextDecoration.Underline
+                                        ),
+                                        start = hit.start,
+                                        end = hit.endExclusive
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
-                            text = targetSentence,
+                            text = annotatedSentence,
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            onTextLayout = { sentenceTextLayout = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(targetSentence) {
+                                    detectTapGestures(
+                                        onLongPress = { offset ->
+                                            val layout = sentenceTextLayout ?: return@detectTapGestures
+                                            val hit = hitTestWordAtPosition(
+                                                text = targetSentence,
+                                                layoutResult = layout,
+                                                position = offset,
+                                                horizontalTolerancePx = hitTolerancePx
+                                            ) ?: return@detectTapGestures
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            highlightedWordHit = hit
+                                            viewModel.lookupWord(
+                                                word = hit.word,
+                                                sentenceText = targetSentence
+                                            )
+                                        }
+                                    )
+                                }
+                                .testTag("practice_sentence_text")
                         )
 
                         if (customSentence.isBlank()) {
@@ -572,6 +727,74 @@ fun AccentStudioScreen(
                             }
                         }
                     }
+                    }
+
+                    if (activeLookupWord != null) {
+                        val density = LocalDensity.current
+                        val popupGapPx = with(density) { 8.dp.roundToPx() }
+                        val horizontalMarginPx = with(density) { 16.dp.roundToPx() }
+                        val topMarginPx = with(density) { 12.dp.roundToPx() }
+                        val dockSafeReservePx = with(density) { 112.dp.roundToPx() }
+                        val cardWidthDp = with(density) { phraseCardWidthPx.toDp() }
+                        val popupPositionProvider = remember(
+                            popupGapPx,
+                            horizontalMarginPx,
+                            topMarginPx,
+                            dockSafeReservePx,
+                            studioBottomInWindowPx
+                        ) {
+                            BelowCardPopupPositionProvider(
+                                verticalGapPx = popupGapPx,
+                                horizontalMarginPx = horizontalMarginPx,
+                                topSafeMarginPx = topMarginPx,
+                                dockSafeReservePx = dockSafeReservePx,
+                                studioBottomInWindowPx = studioBottomInWindowPx
+                            )
+                        }
+                        val wordAudioKey = "word_${activeLookupWord.lowercase()}"
+
+                        Popup(
+                            popupPositionProvider = popupPositionProvider,
+                            onDismissRequest = {
+                                highlightedWordHit = null
+                                viewModel.dismissWordLookup()
+                            },
+                            properties = PopupProperties(
+                                focusable = true,
+                                dismissOnBackPress = true,
+                                dismissOnClickOutside = true
+                            )
+                        ) {
+                            WordLookupPopupCard(
+                                word = activeLookupWord,
+                                state = wordLookupState,
+                                isPlayingAudio = playingKey == wordAudioKey,
+                                isLoadingAudio = ttsLoadingKey == wordAudioKey,
+                                onPlayAudio = {
+                                    viewModel.playSpeech(
+                                        audioKey = wordAudioKey,
+                                        text = activeLookupWord,
+                                        label = "单词 · $activeLookupWord"
+                                    )
+                                },
+                                onRetry = {
+                                    viewModel.lookupWord(
+                                        word = activeLookupWord,
+                                        sentenceText = targetSentence
+                                    )
+                                },
+                                onDismiss = {
+                                    highlightedWordHit = null
+                                    viewModel.dismissWordLookup()
+                                },
+                                modifier = if (phraseCardWidthPx > 0) {
+                                    Modifier.width(cardWidthDp)
+                                } else {
+                                    Modifier.widthIn(min = 260.dp, max = 360.dp)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -605,16 +828,27 @@ fun AccentStudioScreen(
             }
 
             // 6. Detailed Minimalist Pronunciation Report
-            if (report != null) {
-                val currentReport = report!!
-                val playDemoAction: () -> Unit = {
-                    viewModel.playSpeech(
-                        audioKey = demoAudioKey,
-                        text = targetSentence,
-                        label = targetTitle
-                    )
-                }
-                item {
+            item(key = "pronunciation_report_item") {
+                AnimatedVisibility(
+                    visible = reportCardVisible && displayedReport != null,
+                    enter = slideInVertically(
+                        animationSpec = motionScheme.defaultSpatialSpec()
+                    ) { reportSlideOffsetPx } + fadeIn(
+                        animationSpec = motionScheme.defaultEffectsSpec()
+                    ),
+                    exit = fadeOut(
+                        animationSpec = motionScheme.fastEffectsSpec()
+                    ),
+                    label = "pronunciation_report_visibility"
+                ) {
+                    val currentReport = displayedReport ?: return@AnimatedVisibility
+                    val playDemoAction: () -> Unit = {
+                        viewModel.playSpeech(
+                            audioKey = demoAudioKey,
+                            text = targetSentence,
+                            label = targetTitle
+                        )
+                    }
                     PronunciationReportCard(
                         report = currentReport,
                         settings = settings,
@@ -655,7 +889,10 @@ fun AccentStudioScreen(
                             } else {
                                 playDemoAction()
                             }
-                        }
+                        },
+                        animateScoreReveal = scoreRingAnimateReveal,
+                        scoreRevealDelayMillis = if (scoreRingAnimateReveal) SCORE_RING_REVEAL_DELAY_MS else 0L,
+                        onScoreRevealComplete = { scoreRingAnimateReveal = false }
                     )
                 }
             }
@@ -795,13 +1032,26 @@ private fun FloatingRecordingDock(
                 targetState = dockState,
                 contentAlignment = Alignment.BottomCenter,
                 transitionSpec = {
+                    val isExitingAnalyzing = initialState == RecordingDockState.ANALYZING
                     (fadeIn(animationSpec = motionScheme.defaultEffectsSpec()) +
                         slideInVertically(animationSpec = motionScheme.defaultSpatialSpec()) {
                             slideOffsetPx
                         })
                         .togetherWith(
-                            fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
-                                slideOutVertically(animationSpec = motionScheme.fastSpatialSpec()) {
+                            fadeOut(
+                                animationSpec = if (isExitingAnalyzing) {
+                                    motionScheme.slowEffectsSpec()
+                                } else {
+                                    motionScheme.fastEffectsSpec()
+                                }
+                            ) +
+                                slideOutVertically(
+                                    animationSpec = if (isExitingAnalyzing) {
+                                        motionScheme.defaultSpatialSpec()
+                                    } else {
+                                        motionScheme.fastSpatialSpec()
+                                    }
+                                ) {
                                     -slideOffsetPx / 2
                                 }
                         )
@@ -849,7 +1099,11 @@ private fun FloatingRecordingDock(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            AnalyzingSketchWaveform(waveHeight = 26.dp)
+                            AnalyzingSketchWaveform(
+                                waveHeight = 26.dp,
+                                isActive = dockState == RecordingDockState.ANALYZING,
+                                fadeOutWhenInactive = false
+                            )
                             AnalyzingStatusText()
                         }
                     }
@@ -1373,7 +1627,10 @@ private fun PronunciationReportCard(
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
     onSlowPractice: () -> Unit,
-    onFocusWeakestWord: () -> Unit
+    onFocusWeakestWord: () -> Unit,
+    animateScoreReveal: Boolean = false,
+    scoreRevealDelayMillis: Long = 0L,
+    onScoreRevealComplete: (() -> Unit)? = null
 ) {
     val semantic = LocalSemanticScoreColors.current
     val overallBand = scoreBand(report.overallScore)
@@ -1419,7 +1676,12 @@ private fun PronunciationReportCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                AnimatedScoreRing(score = report.overallScore)
+                AnimatedScoreRing(
+                    score = report.overallScore,
+                    animateFromZero = animateScoreReveal,
+                    startDelayMillis = scoreRevealDelayMillis,
+                    onRevealAnimationComplete = onScoreRevealComplete
+                )
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1792,6 +2054,252 @@ private fun RetryScoringPill(
                 style = MaterialTheme.typography.labelMedium,
                 color = contentColor
             )
+        }
+    }
+}
+
+private class BelowCardPopupPositionProvider(
+    private val verticalGapPx: Int,
+    private val horizontalMarginPx: Int,
+    private val topSafeMarginPx: Int,
+    private val dockSafeReservePx: Int,
+    private val studioBottomInWindowPx: Int?
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val desiredX = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+        val maxX = (windowSize.width - popupContentSize.width - horizontalMarginPx).coerceAtLeast(0)
+        val minX = horizontalMarginPx.coerceAtMost(maxX)
+        val x = desiredX.coerceIn(minX, maxX)
+
+        val safeBottom = (studioBottomInWindowPx ?: windowSize.height) - dockSafeReservePx
+        val maxY = (safeBottom - popupContentSize.height).coerceAtLeast(topSafeMarginPx)
+        val desiredY = anchorBounds.bottom + verticalGapPx
+        val y = desiredY.coerceIn(topSafeMarginPx, maxY)
+
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun WordLookupPopupCard(
+    word: String,
+    state: WordLookupState,
+    isPlayingAudio: Boolean,
+    isLoadingAudio: Boolean,
+    onPlayAudio: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ipaText = (state as? WordLookupState.Success)?.result?.ipa.orEmpty()
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 8.dp,
+        modifier = modifier.testTag("word_lookup_popup")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = word,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("word_lookup_title")
+                    )
+                    if (ipaText.isNotBlank()) {
+                        Text(
+                            text = ipaText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("word_lookup_ipa")
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("word_lookup_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭单词卡片",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            when (state) {
+                WordLookupState.Idle -> Unit
+                is WordLookupState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .testTag("word_lookup_loading")
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "正在结合本句查询释义…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                is WordLookupState.Success -> {
+                    Text(
+                        text = state.result.meaningZh,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("word_lookup_meaning")
+                    )
+                    if (state.result.tipZh.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 3.dp)
+                                    .width(2.dp)
+                                    .height(12.dp)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                            )
+                            Text(
+                                text = state.result.tipZh,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("word_lookup_tip")
+                            )
+                        }
+                    }
+                }
+                is WordLookupState.Error -> {
+                    Text(
+                        text = state.message.ifBlank { "释义获取失败" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("word_lookup_error")
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (isPlayingAudio) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isPlayingAudio) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(enabled = !isLoadingAudio, onClick = onPlayAudio)
+                        .testTag("word_lookup_play_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isLoadingAudio) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "合成中…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlayingAudio) {
+                                    Icons.Rounded.Stop
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
+                                contentDescription = if (isPlayingAudio) "停止发音" else "听发音",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isPlayingAudio) "停止发音" else "听发音",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                if (state is WordLookupState.Error) {
+                    TextButton(
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("word_lookup_retry_button")
+                    ) {
+                        Text(
+                            text = "重试",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
         }
     }
 }
