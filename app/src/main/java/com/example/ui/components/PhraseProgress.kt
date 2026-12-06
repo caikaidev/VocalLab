@@ -3,17 +3,22 @@ package com.example.ui.components
 import com.example.data.model.PracticePhrase
 import com.example.data.model.PracticeSession
 
+const val PROGRESS_SCORE_DELTA = 10
+
 enum class PhraseLearningState(val labelZh: String) {
     UNLEARNED("未学习"),
     PRACTICED("练习过"),
+    PROGRESSED("已进步"),
     MASTERED("已达标")
 }
 
 data class PhraseProgress(
     val state: PhraseLearningState = PhraseLearningState.UNLEARNED,
     val bestScore: Int? = null,
+    val firstScore: Int? = null,
     val attemptCount: Int = 0,
     val lastPracticedAt: Long? = null,
+    val progressedAt: Long? = null,
     val masteredAt: Long? = null
 )
 
@@ -58,9 +63,23 @@ private fun computeSinglePhraseProgress(attempts: List<PracticeSession>): Phrase
     val ordered = attempts.sortedWith(SessionCreatedAtAscending)
     val mastery = computeMastery(ordered)
     val isMastered = mastery.status == MasteryStatus.MASTERED
-    val state = if (isMastered) PhraseLearningState.MASTERED else PhraseLearningState.PRACTICED
+    val firstScore = ordered.first().overallScore
     val bestScore = ordered.maxOf { it.overallScore }
+    val isProgressed = !isMastered && (bestScore - firstScore >= PROGRESS_SCORE_DELTA)
+    val state = when {
+        isMastered -> PhraseLearningState.MASTERED
+        isProgressed -> PhraseLearningState.PROGRESSED
+        else -> PhraseLearningState.PRACTICED
+    }
     val lastPracticedAt = ordered.last().createdAt?.toDate()?.time
+    val progressedAt = if (isProgressed) {
+        val firstProgressedIdx = ordered.indices.firstOrNull { idx ->
+            ordered[idx].overallScore - firstScore >= PROGRESS_SCORE_DELTA
+        } ?: ordered.lastIndex
+        ordered[firstProgressedIdx].createdAt?.toDate()?.time
+    } else {
+        null
+    }
     val masteredAt = if (isMastered) {
         val firstMasteredIdx = ordered.indices.firstOrNull { idx ->
             computeMastery(ordered.subList(0, idx + 1)).status == MasteryStatus.MASTERED
@@ -73,8 +92,10 @@ private fun computeSinglePhraseProgress(attempts: List<PracticeSession>): Phrase
     return PhraseProgress(
         state = state,
         bestScore = bestScore,
+        firstScore = firstScore,
         attemptCount = ordered.size,
         lastPracticedAt = lastPracticedAt,
+        progressedAt = progressedAt,
         masteredAt = masteredAt
     )
 }
@@ -100,6 +121,16 @@ fun pickContinueLearningPhrase(
     }
     if (firstUnlearned != null) {
         return firstUnlearned
+    }
+
+    val progressed = phrases.filter { phrase ->
+        progressByText[phrase.englishText]?.state == PhraseLearningState.PROGRESSED
+    }
+    if (progressed.isNotEmpty()) {
+        return progressed.minBy { phrase ->
+            val progress = progressByText[phrase.englishText]
+            progress?.progressedAt ?: progress?.lastPracticedAt ?: Long.MAX_VALUE
+        }
     }
 
     return phrases.minBy { phrase ->

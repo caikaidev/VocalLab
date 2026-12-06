@@ -88,6 +88,7 @@ fun AnimatedScoreRing(
     strokeWidth: Dp = 10.dp,
     modifier: Modifier = Modifier,
     animateFromZero: Boolean = false,
+    revealReady: Boolean = true,
     startDelayMillis: Long = 0L,
     useHandwrittenDigits: Boolean = false,
     skipRevealSignal: Int = 0,
@@ -122,6 +123,7 @@ fun AnimatedScoreRing(
     LaunchedEffect(
         clamped,
         animateFromZero,
+        revealReady,
         startDelayMillis,
         useHandwrittenDigits,
         skipRevealSignal,
@@ -152,6 +154,9 @@ fun AnimatedScoreRing(
             }
             if (useHandwrittenDigits && handwrittenProgress.value != 0f) {
                 handwrittenProgress.snapTo(0f)
+            }
+            if (!revealReady) {
+                return@LaunchedEffect
             }
             if (startDelayMillis > 0L) {
                 delay(startDelayMillis)

@@ -52,7 +52,7 @@ service cloud.firestore {
 
     function isValidPracticeSession(data, userId) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId == userId &&
-             data.mode is string && data.mode in ['ACCENT', 'DIALOGUE'] &&
+             data.mode is string && data.mode in ['ACCENT', 'DIALOGUE', 'TYPING'] &&
              data.accent is string && data.accent in ['US', 'UK'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.targetText is string && data.targetText.size() >= 1 && data.targetText.size() <= 1000 &&
