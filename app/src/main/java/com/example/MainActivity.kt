@@ -70,7 +70,6 @@ import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
 import com.example.ui.VocaLabViewModel
-import com.example.ui.components.LiveCostPill
 import com.example.ui.screens.AccentStudioScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DialogueCoachScreen
@@ -168,8 +167,6 @@ private fun VocaLabAuthenticatedShell(
     )
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
-    val settings by viewModel.userSettings.collectAsStateWithLifecycle()
-    val usageSummary by viewModel.usageSummary.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -199,15 +196,6 @@ private fun VocaLabAuthenticatedShell(
                                 MainTab.PROFILE -> "成长档案"
                             },
                             style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    actions = {
-                        LiveCostPill(
-                            todayTokens = usageSummary.todayTokens,
-                            todayCostUsd = usageSummary.todayCostUsd,
-                            settings = settings,
-                            onClick = { viewModel.selectTab(MainTab.QUOTA) },
-                            modifier = Modifier.padding(end = 12.dp)
                         )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(

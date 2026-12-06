@@ -38,6 +38,7 @@ import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -128,6 +130,30 @@ class VocaLabViewModel(
         val title: String
     )
 
+    private data class PendingSessionSave(
+        val mode: String,
+        val accent: String,
+        val title: String,
+        val targetText: String,
+        val transcript: String,
+        val overallScore: Int,
+        val accuracyScore: Int,
+        val fluencyScore: Int,
+        val intonationScore: Int,
+        val rhythmScore: Int,
+        val summaryFeedback: String,
+        val weakWords: List<String>,
+        val wavBytes: ByteArray? = null
+    )
+
+    private val syncRetryTrigger = MutableStateFlow(0)
+    private val pendingSessionSaves = mutableListOf<PendingSessionSave>()
+    private var pendingSettingsSave: UserSettings? = null
+    private val _syncSaveError = MutableStateFlow<String?>(null)
+    val syncSaveError: StateFlow<String?> = _syncSaveError.asStateFlow()
+    private val _syncRetrying = MutableStateFlow(false)
+    val syncRetrying: StateFlow<Boolean> = _syncRetrying.asStateFlow()
+
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
 
     private val _apiKeyTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
@@ -152,15 +178,19 @@ class VocaLabViewModel(
             initialValue = UserSettings(userId = userId)
         )
 
-    val sessionsState: StateFlow<SyncState<List<PracticeSession>>> = repository.observePracticeSessions()
-        .map<List<PracticeSession>, SyncState<List<PracticeSession>>> { SyncState.Ready(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val root = firestoreError ?: error
-            emit(SyncState.Error(root.message ?: "无法同步练习记录"))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val sessionsState: StateFlow<SyncState<List<PracticeSession>>> = syncRetryTrigger
+        .flatMapLatest {
+            repository.observePracticeSessions()
+                .map<List<PracticeSession>, SyncState<List<PracticeSession>>> { SyncState.Ready(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: error
+                    emit(SyncState.Error(root.message ?: "无法同步练习记录"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -582,6 +612,18 @@ class VocaLabViewModel(
         }
     }
 
+    fun cancelRecording() {
+        if (!_accentRecordingActive.value) return
+        _accentRecordingActive.value = false
+        recorder.cancelRecording()
+        pendingAccentAttempt = null
+        _accentScoreFailed.value = false
+        _accentError.value = null
+        if (_latestReport.value == null) {
+            clearLatestAccentPlayback()
+        }
+    }
+
     private fun stopAndScoreAccent() {
         if (!_accentRecordingActive.value) return
         _accentRecordingActive.value = false
@@ -649,8 +691,26 @@ class VocaLabViewModel(
                 weakWords = weakWords
             ).onSuccess { sessionId ->
                 saveAccentSessionAudioQuietly(sessionId, attempt.wavBytes)
+                refreshSyncSaveError()
             }.onFailure { err ->
                 Log.w(TAG, "Failed to persist practice session", err)
+                enqueuePendingSessionSave(
+                    PendingSessionSave(
+                        mode = "ACCENT",
+                        accent = settings.accentEnum.code,
+                        title = attempt.title,
+                        targetText = attempt.targetText,
+                        transcript = report.transcript,
+                        overallScore = report.overallScore,
+                        accuracyScore = report.accuracyScore,
+                        fluencyScore = report.fluencyScore,
+                        intonationScore = report.intonationScore,
+                        rhythmScore = report.rhythmScore,
+                        summaryFeedback = report.summaryFeedback,
+                        weakWords = weakWords,
+                        wavBytes = attempt.wavBytes
+                    )
+                )
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Pronunciation scoring timed out", e)
@@ -801,8 +861,26 @@ class VocaLabViewModel(
                     rhythmScore = result.rhythmScore,
                     summaryFeedback = result.pronunciationTip,
                     weakWords = result.weakWords
-                ).onFailure { err ->
+                ).onSuccess {
+                    refreshSyncSaveError()
+                }.onFailure { err ->
                     Log.w(TAG, "Failed to persist dialogue practice session", err)
+                    enqueuePendingSessionSave(
+                        PendingSessionSave(
+                            mode = "DIALOGUE",
+                            accent = settings.accentEnum.code,
+                            title = scenario.titleZh,
+                            targetText = result.naturalAlternative.ifBlank { result.userTranscript },
+                            transcript = result.userTranscript,
+                            overallScore = result.accentScore,
+                            accuracyScore = result.accuracyScore,
+                            fluencyScore = result.fluencyScore,
+                            intonationScore = result.intonationScore,
+                            rhythmScore = result.rhythmScore,
+                            summaryFeedback = result.pronunciationTip,
+                            weakWords = result.weakWords
+                        )
+                    )
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Dialogue evaluation timed out", e)
@@ -891,13 +969,87 @@ class VocaLabViewModel(
 
     // --- Settings & Persistence ---
 
+    private fun enqueuePendingSessionSave(item: PendingSessionSave) {
+        if (pendingSessionSaves.size >= 10) {
+            pendingSessionSaves.removeAt(0)
+        }
+        pendingSessionSaves.add(item)
+        _syncSaveError.value = "练习记录云端保存失败"
+    }
+
+    private fun refreshSyncSaveError() {
+        _syncSaveError.value = when {
+            pendingSessionSaves.isNotEmpty() -> "练习记录云端保存失败"
+            pendingSettingsSave != null -> "偏好设置云端保存失败"
+            else -> null
+        }
+    }
+
+    fun retryCloudSync() {
+        if (_syncRetrying.value) return
+        viewModelScope.launch {
+            _syncRetrying.value = true
+            try {
+                val pendingSettings = pendingSettingsSave
+                if (pendingSettings != null) {
+                    repository.saveUserSettings(pendingSettings)
+                        .onSuccess {
+                            if (pendingSettingsSave === pendingSettings) {
+                                pendingSettingsSave = null
+                            }
+                        }
+                }
+
+                if (pendingSessionSaves.isNotEmpty()) {
+                    val remaining = mutableListOf<PendingSessionSave>()
+                    val snapshot = pendingSessionSaves.toList()
+                    for (item in snapshot) {
+                        repository.savePracticeSession(
+                            mode = item.mode,
+                            accent = item.accent,
+                            title = item.title,
+                            targetText = item.targetText,
+                            transcript = item.transcript,
+                            overallScore = item.overallScore,
+                            accuracyScore = item.accuracyScore,
+                            fluencyScore = item.fluencyScore,
+                            intonationScore = item.intonationScore,
+                            rhythmScore = item.rhythmScore,
+                            summaryFeedback = item.summaryFeedback,
+                            weakWords = item.weakWords
+                        ).onSuccess { sessionId ->
+                            item.wavBytes?.let { wav ->
+                                saveAccentSessionAudioQuietly(sessionId, wav)
+                            }
+                        }.onFailure {
+                            remaining.add(item)
+                        }
+                    }
+                    pendingSessionSaves.clear()
+                    pendingSessionSaves.addAll(remaining)
+                }
+
+                if (sessionsState.value is SyncState.Error) {
+                    syncRetryTrigger.value += 1
+                }
+
+                refreshSyncSaveError()
+            } finally {
+                _syncRetrying.value = false
+            }
+        }
+    }
+
     fun updateSettings(updated: UserSettings) {
         viewModelScope.launch {
             repository.saveUserSettings(updated)
                 .onSuccess {
-                    _toastMessage.value = "偏好与计费配置已云端同步"
+                    pendingSettingsSave = null
+                    refreshSyncSaveError()
                 }
                 .onFailure { e ->
+                    pendingSettingsSave = updated
+                    _syncSaveError.value = "偏好设置云端保存失败"
                     _toastMessage.value = "保存配置失败：${e.localizedMessage ?: "未知错误"}"
                 }
         }
