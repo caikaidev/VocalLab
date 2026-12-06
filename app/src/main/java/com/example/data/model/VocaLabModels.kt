@@ -199,8 +199,12 @@ data class PracticePhrase(
     val chineseMeaning: String,
     val ipaUs: String,
     val ipaUk: String,
-    val focusHintZh: String
-)
+    val focusHintZh: String,
+    val chunks: List<String> = listOf(englishText)
+) {
+    val effectiveChunks: List<String>
+        get() = chunks.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(englishText) }
+}
 
 enum class PhraseLevel(val labelZh: String) {
     ANCHOR("每日锚点"),

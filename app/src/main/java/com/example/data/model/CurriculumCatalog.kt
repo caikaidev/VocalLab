@@ -19,7 +19,15 @@ object CurriculumCatalog {
             chineseMeaning = "我们建议开发者先直接使用大模型 API：很多模式只需几行代码就能实现。",
             ipaUs = "/wi səɡˈdʒest ðət dɪˈveləpərz stɑːrt baɪ ˈjuːzɪŋ ˌel el ˈem ˌeɪ piː ˈaɪz dəˈrektli ˈmeni ˈpætərnz kən bi ˈɪmplɪmentɪd ɪn ə fjuː laɪnz əv koʊd/",
             ipaUk = "/wiː səˈdʒest ðət dɪˈveləpəz stɑːt baɪ ˈjuːzɪŋ ˌel el ˈem ˌeɪ piː ˈaɪz daɪˈrektli ˈmeni ˈpætənz kən bi ˈɪmplɪmentɪd ɪn ə fjuː laɪnz əv kəʊd/",
-            focusHintZh = "注意 developers 重音在第二音节 /dɪˈveləpərz/，LLM APIs 字母缩写读清晰，冒号处做自然意群停顿，lines of 连读为 /laɪnzəv/。"
+            focusHintZh = "注意 developers 重音在第二音节 /dɪˈveləpərz/，LLM APIs 字母缩写读清晰，冒号处做自然意群停顿，lines of 连读为 /laɪnzəv/。",
+            chunks = listOf(
+                "We suggest",
+                "that developers start",
+                "by using LLM APIs directly:",
+                "many patterns",
+                "can be implemented",
+                "in a few lines of code."
+            )
         ),
         PracticePhrase(
             id = "work_standup_update",
@@ -29,7 +37,14 @@ object CurriculumCatalog {
             chineseMeaning = "昨天我完成了结果文件的结构化输出，今天正在把它接入主流程。",
             ipaUs = "/ˈjestərdeɪ aɪ ˈfɪnɪʃt ðə ˈstrʌktʃərd ˈaʊtpʊt fər ðə rɪˈzʌlt faɪl ənd təˈdeɪ aɪm ˈwaɪərɪŋ ɪt ˈɪntə ðə meɪn floʊ/",
             ipaUk = "/ˈjestədeɪ aɪ ˈfɪnɪʃt ðə ˈstrʌktʃəd ˈaʊtpʊt fə ðə rɪˈzʌlt faɪl ənd təˈdeɪ aɪm ˈwaɪərɪŋ ɪt ˈɪntə ðə meɪn fləʊ/",
-            focusHintZh = "Yesterday 与 today 形成时间对比重读；finished 尾音是清辅音 /t/，wiring it into 注意自然连读 /ˈwaɪərɪŋ ɪt ˈɪntə/。"
+            focusHintZh = "Yesterday 与 today 形成时间对比重读；finished 尾音是清辅音 /t/，wiring it into 注意自然连读 /ˈwaɪərɪŋ ɪt ˈɪntə/。",
+            chunks = listOf(
+                "Yesterday I finished",
+                "the structured output",
+                "for the result file,",
+                "and today I'm wiring it",
+                "into the main flow."
+            )
         )
     )
 
@@ -72,7 +87,7 @@ object CurriculumCatalog {
         }
     }
 
-    private fun parsePhrases(array: JSONArray?): List<PracticePhrase> {
+    internal fun parsePhrases(array: JSONArray?): List<PracticePhrase> {
         if (array == null) return emptyList()
         return buildList {
             for (i in 0 until array.length()) {
@@ -82,6 +97,15 @@ object CurriculumCatalog {
                 val level = PhraseLevel.entries.firstOrNull { it.name == levelName } ?: continue
                 val englishText = item.optString("englishText").trim()
                 if (id.isEmpty() || englishText.isEmpty()) continue
+                val chunksArray = item.optJSONArray("chunks")
+                val parsedChunks = buildList {
+                    if (chunksArray != null) {
+                        for (j in 0 until chunksArray.length()) {
+                            val chunk = chunksArray.optString(j).trim()
+                            if (chunk.isNotEmpty()) add(chunk)
+                        }
+                    }
+                }.ifEmpty { listOf(englishText) }
                 add(
                     PracticePhrase(
                         id = id,
@@ -91,7 +115,8 @@ object CurriculumCatalog {
                         chineseMeaning = item.optString("chineseMeaning"),
                         ipaUs = item.optString("ipaUs"),
                         ipaUk = item.optString("ipaUk"),
-                        focusHintZh = item.optString("focusHintZh")
+                        focusHintZh = item.optString("focusHintZh"),
+                        chunks = parsedChunks
                     )
                 )
             }

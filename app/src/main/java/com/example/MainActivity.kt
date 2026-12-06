@@ -60,6 +60,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.ApiKeyStore
+import com.example.core.FluencyDrillStore
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
 import com.example.data.ai.GeminiAiService
@@ -160,13 +161,16 @@ private fun VocaLabAuthenticatedShell(
                     aiService = GeminiAiService(apiKeyStore),
                     recorder = AudioRecorderManager(),
                     player = AudioPlayerManager(appContext),
-                    sessionAudioStore = SessionAudioStore(appContext)
+                    sessionAudioStore = SessionAudioStore(appContext),
+                    fluencyDrillStore = FluencyDrillStore(appContext)
                 )
             }
         }
     )
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
+    val isFluencyDrillOpen = fluencyDrillSession != null && selectedTab == MainTab.ACCENT
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -186,26 +190,28 @@ private fun VocaLabAuthenticatedShell(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = when (selectedTab) {
-                                MainTab.ACCENT -> "VocaLab"
-                                MainTab.DIALOGUE -> "情景对话"
-                                MainTab.QUOTA -> "额度与费用"
-                                MainTab.PROFILE -> "成长档案"
-                            },
-                            style = MaterialTheme.typography.headlineSmall
+                if (!isFluencyDrillOpen) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = when (selectedTab) {
+                                    MainTab.ACCENT -> "VocaLab"
+                                    MainTab.DIALOGUE -> "情景对话"
+                                    MainTab.QUOTA -> "额度与费用"
+                                    MainTab.PROFILE -> "成长档案"
+                                },
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground
                         )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground
                     )
-                )
+                }
             },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isFluencyDrillOpen) {
                     Column {
                         HorizontalDivider(
                             thickness = 0.5.dp,
@@ -252,7 +258,7 @@ private fun VocaLabAuthenticatedShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (useNavRail && !isFluencyDrillOpen) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.background,
                         modifier = Modifier.fillMaxHeight()

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+
+    <!-- Legacy (API 25) circular background (#141918) -->
+    <path
+        android:fillColor="#141918"
+        android:pathData="M36,2 A34,34 0 1,1 36,70 A34,34 0 1,1 36,2 Z" />
+
+    <!-- V-dot mark aligned with the central 72dp visible area of the 108dp adaptive icon -->
+    <group
+        android:translateX="-18"
+        android:translateY="-18">
+        <path
+            android:fillColor="#115E59"
+            android:pathData="M80,36.5 L71.6,36.5 Q67.6,36.5 65.88,40.11 L54,65.13 L55.88,75.5 Q61.48,75.5 63.88,70.44 L80,36.5 Z" />
+        <path
+            android:fillColor="#F2E9D8"
+            android:pathData="M28,36.5 L36.4,36.5 Q40.4,36.5 42.12,40.11 L58.74,75.11 Q57.43,75.5 55.88,75.5 L52.13,75.5 Q46.53,75.5 44.12,70.44 L28,36.5 Z" />
+        <path
+            android:fillColor="#FF5A3C"
+            android:pathData="M54,40 A4.5,4.5 0 1,1 54,49 A4.5,4.5 0 1,1 54,40 Z" />
+    </group>
+</vector>
