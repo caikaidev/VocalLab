@@ -27,6 +27,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -146,6 +148,7 @@ import com.example.ui.components.containerColorFor
 import com.example.ui.components.formatCompactTokens
 import com.example.ui.components.groupPhrasesByLearningState
 import com.example.ui.components.hitTestWordAtPosition
+import com.example.ui.components.isSystemReducedMotionEnabled
 import com.example.ui.components.scoreBand
 import com.example.ui.components.weakestScoreDimension
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -190,6 +193,7 @@ fun AccentStudioScreen(
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
+    val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
 
     val haptic = LocalHapticFeedback.current
     var studioBottomInWindowPx by remember { mutableStateOf<Int?>(null) }
@@ -924,6 +928,27 @@ fun AccentStudioScreen(
                             label = targetTitle
                         )
                     }
+                    val startFluencyDrillAction: () -> Unit = {
+                        val drillPhrase = if (customSentence.isNotBlank()) {
+                            PracticePhrase(
+                                id = "custom_${customSentence.hashCode()}",
+                                level = selectedPhrase.level,
+                                titleZh = "自定义句",
+                                englishText = customSentence,
+                                chineseMeaning = "",
+                                ipaUs = "",
+                                ipaUk = "",
+                                focusHintZh = "",
+                                chunks = listOf(customSentence)
+                            )
+                        } else {
+                            selectedPhrase
+                        }
+                        viewModel.startFluencyDrill(
+                            phrase = drillPhrase,
+                            entryFluencyScore = currentReport.fluencyScore
+                        )
+                    }
                     PronunciationReportCard(
                         report = currentReport,
                         settings = settings,
@@ -948,11 +973,7 @@ fun AccentStudioScreen(
                             viewModel.selectPhrase(allPhrases[next])
                         },
                         onPlayDemo = playDemoAction,
-                        onSlowPractice = {
-                            if (!slowMode) {
-                                viewModel.toggleSlowSpeech()
-                            }
-                        },
+                        onStartFluencyDrill = startFluencyDrillAction,
                         onFocusWeakestWord = {
                             val weakestWord = currentReport.wordFeedbacks.maxByOrNull { wf ->
                                 when (wf.rating) {
@@ -1006,6 +1027,15 @@ fun AccentStudioScreen(
             onRetryScoring = { viewModel.retryAccentScoring() },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+
+        fluencyDrillSession?.let { drillSession ->
+            FluencyDrillOverlay(
+                session = drillSession,
+                viewModel = viewModel,
+                onExit = { viewModel.exitFluencyDrill() },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -1755,20 +1785,27 @@ private fun PronunciationReportCard(
     onPlayWord: (String) -> Unit,
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
-    onSlowPractice: () -> Unit,
+    onStartFluencyDrill: () -> Unit,
     onFocusWeakestWord: () -> Unit,
     animateScoreReveal: Boolean = false,
     scoreRevealDelayMillis: Long = 0L,
     onScoreRevealComplete: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val semantic = LocalSemanticScoreColors.current
     val overallBand = scoreBand(report.overallScore)
     val weakestDimension = weakestScoreDimension(report)
     val focusSentence = remember(report) { buildReportFocusSentence(report) }
+    val reducedMotion = isSystemReducedMotionEnabled(context)
+    var skipRevealSignal by remember { mutableIntStateOf(0) }
+    val skipScoreReveal: () -> Unit = {
+        skipRevealSignal += 1
+        onScoreRevealComplete?.invoke()
+    }
 
     fun actionForDimension(dim: ScoreDimension): Pair<String, () -> Unit> = when (dim) {
         ScoreDimension.ACCURACY -> "逐词纠错" to onFocusWeakestWord
-        ScoreDimension.FLUENCY -> "慢速跟读" to onSlowPractice
+        ScoreDimension.FLUENCY -> "流利度专练" to onStartFluencyDrill
         ScoreDimension.INTONATION, ScoreDimension.RHYTHM -> "影子跟读（听示范）" to onPlayDemo
     }
 
@@ -1792,10 +1829,11 @@ private fun PronunciationReportCard(
             .fillMaxWidth()
             .testTag("pronunciation_report_card")
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             // Pinned top focus section: weakest word + weakest dimension + A/B audio comparison
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1962,6 +2000,8 @@ private fun PronunciationReportCard(
                     score = report.overallScore,
                     animateFromZero = animateScoreReveal,
                     startDelayMillis = scoreRevealDelayMillis,
+                    useHandwrittenDigits = true,
+                    skipRevealSignal = skipRevealSignal,
                     onRevealAnimationComplete = onScoreRevealComplete
                 )
 
@@ -1977,7 +2017,9 @@ private fun PronunciationReportCard(
                     DimensionScoreBar(
                         label = "语流连贯",
                         score = report.fluencyScore,
-                        isWeakest = weakestDimension == ScoreDimension.FLUENCY
+                        isWeakest = weakestDimension == ScoreDimension.FLUENCY,
+                        onClick = onStartFluencyDrill,
+                        modifier = Modifier.testTag("fluency_dimension_row")
                     )
                     DimensionScoreBar(
                         label = "语调自然",
@@ -2055,7 +2097,9 @@ private fun PronunciationReportCard(
 
             Button(
                 onClick = primaryActionClick,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("report_primary_action_button")
             ) {
                 Text(text = primaryActionLabel)
             }
@@ -2229,6 +2273,21 @@ private fun PronunciationReportCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )
+            }
+
+            if (animateScoreReveal && !reducedMotion) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = "跳过分数揭晓动画",
+                            onClick = skipScoreReveal
+                        )
+                        .testTag("score_reveal_skip_overlay")
+                )
+            }
         }
     }
 }

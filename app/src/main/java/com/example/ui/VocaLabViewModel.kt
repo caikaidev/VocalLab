@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.ApiKeyStore
+import com.example.core.FluencyDrillStore
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
@@ -26,13 +27,18 @@ import com.example.data.model.UsageLog
 import com.example.data.model.UsageOperation
 import com.example.data.model.UserSettings
 import com.example.data.model.WordRating
+import com.example.ui.components.FluencyDrillSession
+import com.example.ui.components.FluencyDrillStage
+import com.example.ui.components.FluencyDrillSubStep
 import com.example.ui.components.MasteryStatus
 import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
 import com.example.ui.components.ScoreBand
+import com.example.ui.components.SpeedLadderStep
 import com.example.ui.components.computeMastery
 import com.example.ui.components.computePhraseProgressMap
+import com.example.ui.components.computeRecentFluencyAverage
 import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -59,6 +65,8 @@ import java.util.UUID
 
 private const val TAG = "VocaLabViewModel"
 const val USER_ACCENT_AUDIO_KEY = "user_accent_recording"
+const val FLUENCY_ENTRY_AUDIO_KEY = "fluency_entry_recording"
+const val FLUENCY_DRILL_TEMP_AUDIO_KEY = "fluency_drill_temp_recording"
 
 fun sessionAudioPlaybackKey(sessionId: String): String = "history_session_$sessionId"
 
@@ -120,7 +128,8 @@ class VocaLabViewModel(
     private val aiService: GeminiAiService,
     private val recorder: AudioRecorderManager,
     private val player: AudioPlayerManager,
-    private val sessionAudioStore: SessionAudioStore
+    private val sessionAudioStore: SessionAudioStore,
+    private val fluencyDrillStore: FluencyDrillStore
 ) : ViewModel() {
 
     private data class PendingAccentAttempt(
@@ -314,12 +323,46 @@ class VocaLabViewModel(
 
     private var latestAccentWavBytes: ByteArray? = null
     private var pendingAccentAttempt: PendingAccentAttempt? = null
+    private var accentScoringJob: Job? = null
     private val _hasLatestAccentRecording = MutableStateFlow(false)
     val hasLatestAccentRecording: StateFlow<Boolean> = _hasLatestAccentRecording.asStateFlow()
     private val _latestAccentDurationSec = MutableStateFlow(0f)
     val latestAccentDurationSec: StateFlow<Float> = _latestAccentDurationSec.asStateFlow()
     private val _accentScoreFailed = MutableStateFlow(false)
     val accentScoreFailed: StateFlow<Boolean> = _accentScoreFailed.asStateFlow()
+
+    // Fluency Drill state & unscored temporary audio channel (in-memory, discarded on exit)
+    val fluencyDrillCount: StateFlow<Int> = fluencyDrillStore.drillCount
+    val recentFluencyAverage: StateFlow<Int?> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            computeRecentFluencyAverage(sessions, limit = 10)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
+        )
+
+    private val _fluencyDrillSession = MutableStateFlow<FluencyDrillSession?>(null)
+    val fluencyDrillSession: StateFlow<FluencyDrillSession?> = _fluencyDrillSession.asStateFlow()
+
+    private var fluencyEntryWavBytes: ByteArray? = null
+    private var fluencyEntrySessionId: String? = null
+    private var drillTempWavBytes: ByteArray? = null
+    private var drillStopJob: Job? = null
+
+    private val _drillRecordingActive = MutableStateFlow(false)
+    val drillRecordingActive: StateFlow<Boolean> = _drillRecordingActive.asStateFlow()
+
+    private val _hasDrillTempRecording = MutableStateFlow(false)
+    val hasDrillTempRecording: StateFlow<Boolean> = _hasDrillTempRecording.asStateFlow()
+
+    private val _drillTempDurationSec = MutableStateFlow(0f)
+    val drillTempDurationSec: StateFlow<Float> = _drillTempDurationSec.asStateFlow()
+
+    private val _drillError = MutableStateFlow<String?>(null)
+    val drillError: StateFlow<String?> = _drillError.asStateFlow()
 
     // In-memory contextual word lookup cache keyed by (phraseId + word.lowercase)
     private val wordLookupCache = LinkedHashMap<String, WordLookupResult>()
@@ -377,6 +420,9 @@ class VocaLabViewModel(
     fun selectTab(tab: MainTab) {
         if (tab != MainTab.ACCENT) {
             dismissWordLookup()
+            if (_fluencyDrillSession.value != null) {
+                exitFluencyDrill()
+            }
         }
         _selectedTab.value = tab
     }
@@ -399,6 +445,9 @@ class VocaLabViewModel(
     }
 
     fun selectPhrase(phrase: PracticePhrase) {
+        if (_fluencyDrillSession.value != null) {
+            exitFluencyDrill()
+        }
         initialPhraseInitialized = true
         _selectedLevel.value = phrase.level
         _selectedPhrase.value = phrase
@@ -412,6 +461,9 @@ class VocaLabViewModel(
     fun applyCustomSentence(sentence: String) {
         val cleaned = sentence.trim().take(320)
         if (cleaned.isNotEmpty()) {
+            if (_fluencyDrillSession.value != null) {
+                exitFluencyDrill()
+            }
             initialPhraseInitialized = true
             _customSentence.value = cleaned
             dismissWordLookup()
@@ -422,6 +474,9 @@ class VocaLabViewModel(
     }
 
     fun clearCustomSentence() {
+        if (_fluencyDrillSession.value != null) {
+            exitFluencyDrill()
+        }
         _customSentence.value = ""
         dismissWordLookup()
         clearLatestAccentPlayback()
@@ -591,7 +646,7 @@ class VocaLabViewModel(
     // --- Accent Studio Recording & Scoring ---
 
     fun toggleAccentRecording() {
-        if (_accentAnalyzing.value || _dialogueRecordingActive.value) return
+        if (_accentAnalyzing.value || _dialogueRecordingActive.value || _drillRecordingActive.value) return
         initialPhraseInitialized = true
         if (_accentRecordingActive.value) {
             stopAndScoreAccent()
@@ -627,7 +682,7 @@ class VocaLabViewModel(
     private fun stopAndScoreAccent() {
         if (!_accentRecordingActive.value) return
         _accentRecordingActive.value = false
-        viewModelScope.launch {
+        accentScoringJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
             if (recorded == null) {
                 _accentError.value = "录音时间太短，请清晰朗读完整句子后再结束录音。"
@@ -647,9 +702,9 @@ class VocaLabViewModel(
     }
 
     fun retryAccentScoring() {
-        if (_accentAnalyzing.value || _accentRecordingActive.value) return
+        if (_accentAnalyzing.value || _accentRecordingActive.value || _drillRecordingActive.value) return
         if (!_accentScoreFailed.value || pendingAccentAttempt == null) return
-        viewModelScope.launch {
+        accentScoringJob = viewModelScope.launch {
             scoreLatestAccentRecording()
         }
     }
@@ -671,6 +726,14 @@ class VocaLabViewModel(
             _latestReport.value = report
             _accentScoreFailed.value = false
             pendingAccentAttempt = null
+            val activeDrill = _fluencyDrillSession.value
+            if (activeDrill != null && activeDrill.stage == FluencyDrillStage.RETEST) {
+                val isFirstRetest = activeDrill.retestReport == null
+                _fluencyDrillSession.value = activeDrill.copy(retestReport = report)
+                if (isFirstRetest) {
+                    fluencyDrillStore.incrementDrillCount()
+                }
+            }
             recordUsageAsync(report.usage)
             val weakWords = report.wordFeedbacks
                 .filter { it.rating != WordRating.GOOD }
@@ -740,6 +803,264 @@ class VocaLabViewModel(
         }
     }
 
+    // --- Fluency Drill Session & Unscored Recording Channel ---
+
+    fun startFluencyDrill(phrase: PracticePhrase, entryFluencyScore: Int) {
+        dismissWordLookup()
+        player.stop()
+        cancelDrillRecording()
+        clearDrillTempRecording()
+        _drillError.value = null
+        _accentError.value = null
+
+        val inMemoryBytes = latestAccentWavBytes?.takeIf { it.isNotEmpty() }
+        val fallbackSessionId = if (inMemoryBytes == null) {
+            val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+            sessions
+                .firstOrNull {
+                    it.mode == "ACCENT" &&
+                        it.targetText == phrase.englishText &&
+                        sessionAudioStore.exists(it.id)
+                }
+                ?.id
+        } else {
+            null
+        }
+        fluencyEntryWavBytes = inMemoryBytes?.copyOf()
+        fluencyEntrySessionId = fallbackSessionId
+        val hasEntryAudio = fluencyEntryWavBytes != null || fallbackSessionId != null
+
+        _fluencyDrillSession.value = FluencyDrillSession(
+            phrase = phrase,
+            entryFluencyScore = entryFluencyScore.coerceIn(0, 100),
+            hasEntryRecording = hasEntryAudio
+        )
+    }
+
+    fun exitFluencyDrill() {
+        val active = _fluencyDrillSession.value
+        player.stop()
+        cancelDrillRecording()
+        if (active != null && active.stage == FluencyDrillStage.RETEST) {
+            if (_accentRecordingActive.value) {
+                cancelRecording()
+            }
+            if (_accentAnalyzing.value) {
+                accentScoringJob?.cancel()
+                accentScoringJob = null
+                pendingAccentAttempt = null
+                _accentAnalyzing.value = false
+                _accentScoreFailed.value = false
+                _accentError.value = null
+            }
+        }
+        clearDrillTempRecording()
+        fluencyEntryWavBytes = null
+        fluencyEntrySessionId = null
+        _drillError.value = null
+        _fluencyDrillSession.value = null
+    }
+
+    fun advanceFluencyToDrill() {
+        val session = _fluencyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        _fluencyDrillSession.value = session.copy(
+            stage = FluencyDrillStage.DRILL,
+            drillSubStep = FluencyDrillSubStep.CHUNK_SHADOWING,
+            chunkIndex = 0,
+            isChunkFullSentencePass = false
+        )
+    }
+
+    fun advanceFluencyChunk() {
+        val session = _fluencyDrillSession.value ?: return
+        if (session.stage != FluencyDrillStage.DRILL || session.drillSubStep != FluencyDrillSubStep.CHUNK_SHADOWING) return
+        stopDrillPlaybackAndClearTemp()
+        _fluencyDrillSession.value = if (!session.isChunkFullSentencePass) {
+            if (session.chunkIndex < session.chunks.lastIndex) {
+                session.copy(chunkIndex = session.chunkIndex + 1)
+            } else {
+                session.copy(isChunkFullSentencePass = true)
+            }
+        } else {
+            session.copy(
+                drillSubStep = FluencyDrillSubStep.SPEED_LADDER,
+                speedLadderStep = SpeedLadderStep.SLOW_08X
+            )
+        }
+    }
+
+    fun skipFluencyChunkDrill() {
+        val session = _fluencyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        _fluencyDrillSession.value = session.copy(
+            stage = FluencyDrillStage.DRILL,
+            drillSubStep = FluencyDrillSubStep.SPEED_LADDER,
+            speedLadderStep = SpeedLadderStep.SLOW_08X
+        )
+    }
+
+    fun advanceFluencySpeedLadder() {
+        val session = _fluencyDrillSession.value ?: return
+        if (session.stage != FluencyDrillStage.DRILL || session.drillSubStep != FluencyDrillSubStep.SPEED_LADDER) return
+        stopDrillPlaybackAndClearTemp()
+        if (session.speedLadderStep == SpeedLadderStep.SLOW_08X) {
+            _fluencyDrillSession.value = session.copy(speedLadderStep = SpeedLadderStep.NORMAL_10X)
+        } else {
+            _accentError.value = null
+            _accentScoreFailed.value = false
+            _fluencyDrillSession.value = session.copy(stage = FluencyDrillStage.RETEST)
+        }
+    }
+
+    fun skipFluencySpeedLadder() {
+        val session = _fluencyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        _accentError.value = null
+        _accentScoreFailed.value = false
+        _fluencyDrillSession.value = session.copy(stage = FluencyDrillStage.RETEST)
+    }
+
+    fun playFluencyEntryRecording() {
+        if (player.playingKey.value == FLUENCY_ENTRY_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        val inMemory = fluencyEntryWavBytes
+        if (inMemory != null && inMemory.isNotEmpty()) {
+            player.playPcmOrWav(
+                scope = viewModelScope,
+                key = FLUENCY_ENTRY_AUDIO_KEY,
+                audioBytes = inMemory,
+                mimeType = "audio/wav",
+                slowMode = false,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+            return
+        }
+        val sessionId = fluencyEntrySessionId
+        if (sessionId.isNullOrBlank()) {
+            _toastMessage.value = "暂无进入前的本地录音可回放。"
+            return
+        }
+        viewModelScope.launch {
+            val wavBytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = sessionAudioStore.file(sessionId)
+                    if (file.isFile && file.length() > 0L) file.readBytes() else null
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to read fluency entry audio for $sessionId", err)
+                }.getOrNull()
+            }
+            if (wavBytes == null || wavBytes.isEmpty()) {
+                _toastMessage.value = "未找到进入前的本地录音文件。"
+                return@launch
+            }
+            if (_fluencyDrillSession.value == null) return@launch
+            fluencyEntryWavBytes = wavBytes
+            player.playPcmOrWav(
+                scope = viewModelScope,
+                key = FLUENCY_ENTRY_AUDIO_KEY,
+                audioBytes = wavBytes,
+                mimeType = "audio/wav",
+                slowMode = false,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+        }
+    }
+
+    fun toggleDrillRecording() {
+        if (_accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value || _dialogueProcessing.value) {
+            return
+        }
+        if (_drillRecordingActive.value) {
+            stopDrillRecording()
+        } else {
+            startDrillRecording()
+        }
+    }
+
+    fun startDrillRecording() {
+        if (_drillRecordingActive.value || _accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value) {
+            return
+        }
+        player.stop()
+        _drillError.value = null
+        val started = recorder.startRecording(
+            scope = viewModelScope,
+            onMaxDurationReached = { stopDrillRecording() },
+            onError = { msg ->
+                _drillRecordingActive.value = false
+                _drillError.value = msg
+            }
+        )
+        _drillRecordingActive.value = started
+    }
+
+    fun stopDrillRecording() {
+        if (!_drillRecordingActive.value) return
+        _drillRecordingActive.value = false
+        drillStopJob?.cancel()
+        drillStopJob = viewModelScope.launch {
+            val recorded = recorder.stopRecording()
+            if (_fluencyDrillSession.value == null) return@launch
+            if (recorded == null) {
+                _drillError.value = "录音时间太短，请清晰朗读后再结束录音。"
+                return@launch
+            }
+            drillTempWavBytes = recorded.wavBytes
+            _hasDrillTempRecording.value = true
+            _drillTempDurationSec.value = recorded.durationSeconds.toFloat()
+        }
+    }
+
+    fun cancelDrillRecording() {
+        drillStopJob?.cancel()
+        drillStopJob = null
+        if (!_drillRecordingActive.value) return
+        _drillRecordingActive.value = false
+        recorder.cancelRecording()
+        _drillError.value = null
+    }
+
+    fun playDrillTempRecording() {
+        if (player.playingKey.value == FLUENCY_DRILL_TEMP_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        val wav = drillTempWavBytes
+        if (wav == null || wav.isEmpty()) {
+            _toastMessage.value = "暂无练习录音，请先录制一段。"
+            return
+        }
+        player.playPcmOrWav(
+            scope = viewModelScope,
+            key = FLUENCY_DRILL_TEMP_AUDIO_KEY,
+            audioBytes = wav,
+            mimeType = "audio/wav",
+            slowMode = false,
+            onError = { msg -> _toastMessage.value = msg }
+        )
+    }
+
+    fun clearDrillTempRecording() {
+        drillStopJob?.cancel()
+        drillStopJob = null
+        if (player.playingKey.value == FLUENCY_DRILL_TEMP_AUDIO_KEY) {
+            player.stop()
+        }
+        drillTempWavBytes = null
+        _hasDrillTempRecording.value = false
+        _drillTempDurationSec.value = 0f
+    }
+
+    private fun stopDrillPlaybackAndClearTemp() {
+        player.stop()
+        cancelDrillRecording()
+        clearDrillTempRecording()
+        _drillError.value = null
+    }
+
     // --- Dialogue Coach ---
 
     fun startScenario(scenario: DialogueScenario) {
@@ -775,7 +1096,7 @@ class VocaLabViewModel(
 
     fun toggleDialogueRecording() {
         val scenario = _activeScenario.value ?: return
-        if (_dialogueProcessing.value || _accentRecordingActive.value) return
+        if (_dialogueProcessing.value || _accentRecordingActive.value || _drillRecordingActive.value) return
         if (_dialogueRecordingActive.value) {
             stopAndSubmitDialogueTurn(scenario)
         } else {
@@ -898,7 +1219,12 @@ class VocaLabViewModel(
 
     // --- TTS Speech Playback (Persistent Cache + Streaming Gemini TTS + Local Slow Speed) ---
 
-    fun playSpeech(audioKey: String, text: String, label: String) {
+    fun playSpeech(
+        audioKey: String,
+        text: String,
+        label: String,
+        slowOverride: Boolean? = null
+    ) {
         if (text.isBlank()) return
         if (audioKey.startsWith("accent_demo_")) {
             initialPhraseInitialized = true
@@ -908,7 +1234,7 @@ class VocaLabViewModel(
             return
         }
         val settings = userSettings.value
-        val slow = _slowSpeechMode.value
+        val slow = slowOverride ?: _slowSpeechMode.value
 
         if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
             player.speakWithDeviceTts(
@@ -1244,6 +1570,9 @@ class VocaLabViewModel(
     }
 
     override fun onCleared() {
+        drillTempWavBytes = null
+        fluencyEntryWavBytes = null
+        fluencyEntrySessionId = null
         recorder.cancelRecording()
         player.release()
         super.onCleared()

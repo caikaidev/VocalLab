@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,10 +37,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -50,7 +55,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,7 +70,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000_000L -> "${"%.2f".format(tokens / 1_000_000.0)}M"
@@ -80,47 +89,117 @@ fun AnimatedScoreRing(
     modifier: Modifier = Modifier,
     animateFromZero: Boolean = false,
     startDelayMillis: Long = 0L,
+    useHandwrittenDigits: Boolean = false,
+    skipRevealSignal: Int = 0,
     onRevealAnimationComplete: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val semantic = LocalSemanticScoreColors.current
     val motionScheme = MaterialTheme.motionScheme
     val clamped = score.coerceIn(0, 100)
+    val band = scoreBand(clamped)
     val targetProgress = clamped / 100f
+    val handwrittenTimeline = remember(clamped, useHandwrittenDigits) {
+        if (useHandwrittenDigits) buildHandwrittenScoreTimeline(clamped) else null
+    }
+    val systemReducedMotion = isSystemReducedMotionEnabled(context)
 
     val progress = remember {
         Animatable(
-            initialValue = if (animateFromZero) 0f else targetProgress,
+            initialValue = if (animateFromZero && !systemReducedMotion) 0f else targetProgress,
             visibilityThreshold = 0.001f
         )
     }
+    val handwrittenProgress = remember {
+        Animatable(
+            initialValue = if (useHandwrittenDigits && animateFromZero && !systemReducedMotion) 0f else 1f,
+            visibilityThreshold = 0.001f
+        )
+    }
+    var lastHandledSkipSignal by remember { mutableIntStateOf(skipRevealSignal) }
     val latestOnComplete by rememberUpdatedState(onRevealAnimationComplete)
 
-    LaunchedEffect(clamped, animateFromZero, startDelayMillis) {
+    LaunchedEffect(
+        clamped,
+        animateFromZero,
+        startDelayMillis,
+        useHandwrittenDigits,
+        skipRevealSignal,
+        systemReducedMotion
+    ) {
+        val motionScale = coroutineContext[MotionDurationScale]?.scaleFactor
+        val reducedMotion = systemReducedMotion || (motionScale != null && motionScale <= 0f)
+        val skipRequested = skipRevealSignal != lastHandledSkipSignal
+        if (skipRequested) {
+            lastHandledSkipSignal = skipRevealSignal
+            progress.snapTo(targetProgress)
+            handwrittenProgress.snapTo(1f)
+            if (animateFromZero) {
+                latestOnComplete?.invoke()
+            }
+            return@LaunchedEffect
+        }
+
         if (animateFromZero) {
+            if (reducedMotion) {
+                progress.snapTo(targetProgress)
+                handwrittenProgress.snapTo(1f)
+                latestOnComplete?.invoke()
+                return@LaunchedEffect
+            }
             if (progress.value != 0f) {
                 progress.snapTo(0f)
+            }
+            if (useHandwrittenDigits && handwrittenProgress.value != 0f) {
+                handwrittenProgress.snapTo(0f)
             }
             if (startDelayMillis > 0L) {
                 delay(startDelayMillis)
             }
-            progress.animateTo(
-                targetValue = targetProgress,
-                animationSpec = motionScheme.defaultSpatialSpec()
-            )
+            if (useHandwrittenDigits && handwrittenTimeline != null) {
+                coroutineScope {
+                    launch {
+                        progress.animateTo(
+                            targetValue = targetProgress,
+                            animationSpec = motionScheme.defaultSpatialSpec()
+                        )
+                    }
+                    launch {
+                        delay(HANDWRITTEN_REVEAL_START_OFFSET_MS)
+                        handwrittenProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = handwrittenTimeline.totalDurationMs.toInt().coerceAtLeast(1),
+                                easing = LinearEasing
+                            )
+                        )
+                    }
+                }
+            } else {
+                progress.animateTo(
+                    targetValue = targetProgress,
+                    animationSpec = motionScheme.defaultSpatialSpec()
+                )
+            }
             latestOnComplete?.invoke()
-        } else if (progress.value != targetProgress) {
-            progress.animateTo(
-                targetValue = targetProgress,
-                animationSpec = motionScheme.defaultSpatialSpec()
-            )
+        } else {
+            if (useHandwrittenDigits && handwrittenProgress.value != 1f) {
+                handwrittenProgress.snapTo(1f)
+            }
+            if (progress.value != targetProgress) {
+                if (reducedMotion) {
+                    progress.snapTo(targetProgress)
+                } else {
+                    progress.animateTo(
+                        targetValue = targetProgress,
+                        animationSpec = motionScheme.defaultSpatialSpec()
+                    )
+                }
+            }
         }
     }
 
-    val ringColor = when {
-        clamped >= PASS_LINE -> semantic.good
-        clamped >= FLOOR_LINE -> semantic.fair
-        else -> semantic.needsWork
-    }
+    val ringColor = semantic.colorFor(band.tier)
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val renderedProgress = progress.value.coerceIn(0f, 1f)
     val displayedScore = if (animateFromZero) {
@@ -158,13 +237,31 @@ fun AnimatedScoreRing(
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (useHandwrittenDigits) {
+                val digitCount = handwrittenTimeline?.glyphs?.size ?: clamped.toString().length
+                val digitHeight = if (digitCount >= 3) size * 0.25f else size * 0.29f
+                val digitStrokeWidth = if (digitCount >= 3) {
+                    (strokeWidth * 0.28f).coerceIn(2.2.dp, 3.4.dp)
+                } else {
+                    (strokeWidth * 0.32f).coerceIn(2.4.dp, 4.dp)
+                }
+                HandwrittenScoreDigits(
+                    score = clamped,
+                    progress = handwrittenProgress.value,
+                    color = ringColor,
+                    digitHeight = digitHeight,
+                    strokeWidth = digitStrokeWidth
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            } else {
+                Text(
+                    text = "$displayedScore",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = ringColor
+                )
+            }
             Text(
-                text = "$displayedScore",
-                style = MaterialTheme.typography.displaySmall,
-                color = ringColor
-            )
-            Text(
-                text = scoreBand(clamped).labelZh,
+                text = band.labelZh,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -573,14 +670,24 @@ fun DimensionScoreBar(
     label: String,
     score: Int,
     isWeakest: Boolean = false,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticScoreColors.current
     val clamped = score.coerceIn(0, 100)
     val band = scoreBand(clamped)
     val barColor = semantic.colorFor(band.tier)
+    val rowModifier = if (onClick != null) {
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 3.dp)
+    } else {
+        modifier.fillMaxWidth()
+    }
     Column(
-        modifier = modifier,
+        modifier = rowModifier,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
@@ -609,15 +716,28 @@ fun DimensionScoreBar(
                 }
             }
             Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "$clamped · ${band.labelZh}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = barColor,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "$clamped · ${band.labelZh}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = barColor,
+                    maxLines = 1
+                )
+                if (onClick != null) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "进入$label 专项训练",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
         }
         Box(
             modifier = Modifier
