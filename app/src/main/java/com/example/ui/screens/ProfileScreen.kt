@@ -79,7 +79,10 @@ import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
 import com.example.ui.components.DimensionScoreBar
+import com.example.ui.components.TYPING_MODE
 import com.example.ui.components.colorFor
+import com.example.ui.components.computeProfileVoiceStats
+import com.example.ui.components.computeWordMastery
 import com.example.ui.components.containerColorFor
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -148,25 +151,19 @@ fun ProfileScreen(
         )
     }
 
-    val avgScore = remember(sessions) {
-        if (sessions.isEmpty()) 0 else sessions.map { it.overallScore }.average().toInt()
+    val voiceStats = remember(sessions) {
+        computeProfileVoiceStats(sessions)
     }
-    val bestScore = remember(sessions) {
-        sessions.maxOfOrNull { it.overallScore } ?: 0
+    val avgScore = voiceStats.avgScore
+    val bestScore = voiceStats.bestScore
+    val recentTrendScores = voiceStats.recentTrendScores
+    val wordMastery = remember(sessions) {
+        computeWordMastery(sessions)
     }
-    val recentTrendScores = remember(sessions) {
-        sessions.take(12).reversed().map { it.overallScore }
-    }
-    val weakWordBank = remember(sessions) {
-        sessions.flatMap { it.weakWords }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .groupingBy { it.lowercase() }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
+    val weakWordBank = remember(wordMastery) {
+        wordMastery.activeWeakWords
             .take(12)
-            .map { it.key }
+            .map { it.word }
     }
 
     LazyColumn(
@@ -241,8 +238,8 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         MetricTile("累计练习", "${sessions.size} 次")
-                        MetricTile("平均口音", if (sessions.isEmpty()) "—" else "$avgScore 分")
-                        MetricTile("最高得分", if (sessions.isEmpty()) "—" else "$bestScore 分")
+                        MetricTile("平均口音", if (voiceStats.voiceSessionCount == 0) "—" else "$avgScore 分")
+                        MetricTile("最高得分", if (voiceStats.voiceSessionCount == 0) "—" else "$bestScore 分")
                     }
 
                     if (recentTrendScores.isNotEmpty()) {
@@ -264,7 +261,7 @@ fun ProfileScreen(
         }
 
         // 3. Weak Words Pronunciation Bank
-        if (weakWordBank.isNotEmpty()) {
+        if (wordMastery.hasData) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(
@@ -279,45 +276,57 @@ fun ProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "高频待精练词汇（点击听发音）",
+                            text = if (weakWordBank.isNotEmpty()) {
+                                "高频待精练词汇（点击听发音）"
+                            } else {
+                                "高频待精练词汇"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            weakWordBank.forEach { word ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            viewModel.playSpeech(
-                                                audioKey = "weak_$word",
+                        Text(
+                            text = "已毕业 ${wordMastery.graduatedCount} 词 · 当前薄弱 ${wordMastery.activeWeakCount} 词",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("profile_word_mastery_summary")
+                        )
+                        if (weakWordBank.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                weakWordBank.forEach { word ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                viewModel.playSpeech(
+                                                    audioKey = "weak_$word",
+                                                    text = word,
+                                                    label = "薄弱词 · $word"
+                                                )
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
                                                 text = word,
-                                                label = "薄弱词 · $word"
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = "听 $word 发音",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = word,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = "听 $word 发音",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
                                     }
                                 }
                             }
@@ -712,13 +721,26 @@ private fun PracticeHistoryCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = if (session.mode == TYPING_MODE) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
                         shape = RoundedCornerShape(6.dp)
                     ) {
+                        val badgeText = when (session.mode) {
+                            TYPING_MODE -> "打字"
+                            "DIALOGUE" -> "对话 · ${session.accent}"
+                            else -> "跟读 · ${session.accent}"
+                        }
                         Text(
-                            text = "${if (session.mode == "DIALOGUE") "对话" else "跟读"} · ${session.accent}",
+                            text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (session.mode == TYPING_MODE) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -766,9 +788,14 @@ private fun PracticeSessionDetailBottomSheet(
     onDismiss: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
+    val isTypingSession = session.mode == TYPING_MODE
     val overallBand = scoreBand(session.overallScore)
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
-    val modeLabel = if (session.mode == "DIALOGUE") "情景对话" else "口音跟读"
+    val modeLabel = when (session.mode) {
+        TYPING_MODE -> "打字练习"
+        "DIALOGUE" -> "情景对话"
+        else -> "口音跟读"
+    }
     val accentLabel = remember(session.accent) {
         AccentType.entries.firstOrNull { it.code == session.accent }?.shortLabel
             ?: session.accent.ifBlank { AccentType.US.code }
@@ -817,18 +844,20 @@ private fun PracticeSessionDetailBottomSheet(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = accentLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                    if (!isTypingSession) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = accentLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
@@ -841,58 +870,107 @@ private fun PracticeSessionDetailBottomSheet(
                 }
             }
 
-            // 2. Overall score + ScoreBand badge + 4 dimension score bars
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shape = MaterialTheme.shapes.large,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+            // 2. Score summary: Typing result card vs Pronunciation score ring + 4 dimensions
+            if (isTypingSession) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("typing_session_detail_summary")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        AnimatedScoreRing(score = session.overallScore)
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            DimensionScoreBar(label = "音素准确", score = session.accuracyScore)
-                            DimensionScoreBar(label = "语流连贯", score = session.fluencyScore)
-                            DimensionScoreBar(label = "语调自然", score = session.intonationScore)
-                            DimensionScoreBar(label = "重音节奏", score = session.rhythmScore)
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            color = semantic.containerColorFor(overallBand.tier),
-                            shape = RoundedCornerShape(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = overallBand.labelZh,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = semantic.colorFor(overallBand.tier),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = "拼句与填空结果",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = session.summaryFeedback.ifBlank { "打字练习已完成" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Text(
-                            text = overallBand.interpretationZh,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Surface(
+                            color = semantic.containerColorFor(overallBand.tier),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${session.overallScore} / 100",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = semantic.colorFor(overallBand.tier),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            AnimatedScoreRing(score = session.overallScore)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DimensionScoreBar(label = "音素准确", score = session.accuracyScore)
+                                DimensionScoreBar(label = "语流连贯", score = session.fluencyScore)
+                                DimensionScoreBar(label = "语调自然", score = session.intonationScore)
+                                DimensionScoreBar(label = "重音节奏", score = session.rhythmScore)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = semantic.containerColorFor(overallBand.tier),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = overallBand.labelZh,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = semantic.colorFor(overallBand.tier),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = overallBand.interpretationZh,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -919,8 +997,8 @@ private fun PracticeSessionDetailBottomSheet(
                 }
             }
 
-            // 3. Complete summary feedback
-            if (session.summaryFeedback.isNotBlank()) {
+            // 3. Complete summary feedback (shown for pronunciation/dialogue; typing already shows it above)
+            if (!isTypingSession && session.summaryFeedback.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "综合点评",
@@ -977,12 +1055,12 @@ private fun PracticeSessionDetailBottomSheet(
                         if (session.transcript.isNotBlank()) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "识别转写",
+                                    text = if (isTypingSession) "拼句作答" else "识别转写",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline
                                 )
                                 Text(
-                                    text = "“${session.transcript}”",
+                                    text = if (isTypingSession) session.transcript else "“${session.transcript}”",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -996,7 +1074,7 @@ private fun PracticeSessionDetailBottomSheet(
             if (cleanWeakWords.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "薄弱词",
+                        text = if (isTypingSession) "答错词汇" else "薄弱词",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

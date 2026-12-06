@@ -36,9 +36,18 @@ import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.SpeedLadderStep
+import com.example.ui.components.StudioPracticeMode
+import com.example.ui.components.TYPING_MODE
+import com.example.ui.components.TypingPracticeUiState
+import com.example.ui.components.TypingStep
 import com.example.ui.components.computeMastery
 import com.example.ui.components.computePhraseProgressMap
 import com.example.ui.components.computeRecentFluencyAverage
+import com.example.ui.components.computeTypingSessionResult
+import com.example.ui.components.computeWordMastery
+import com.example.ui.components.generateTypingExercise
+import com.example.ui.components.gradeFillBlank
+import com.example.ui.components.gradeWordAssembly
 import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -331,6 +340,13 @@ class VocaLabViewModel(
     private val _accentScoreFailed = MutableStateFlow(false)
     val accentScoreFailed: StateFlow<Boolean> = _accentScoreFailed.asStateFlow()
 
+    // Typing Mode (silent practice) state
+    private val _studioPracticeMode = MutableStateFlow(StudioPracticeMode.ACCENT)
+    val studioPracticeMode: StateFlow<StudioPracticeMode> = _studioPracticeMode.asStateFlow()
+
+    private val _typingState = MutableStateFlow<TypingPracticeUiState?>(null)
+    val typingState: StateFlow<TypingPracticeUiState?> = _typingState.asStateFlow()
+
     // Fluency Drill state & unscored temporary audio channel (in-memory, discarded on exit)
     val fluencyDrillCount: StateFlow<Int> = fluencyDrillStore.drillCount
     val recentFluencyAverage: StateFlow<Int?> = sessionsState
@@ -456,6 +472,9 @@ class VocaLabViewModel(
         clearLatestAccentPlayback()
         _latestReport.value = null
         _accentError.value = null
+        if (_studioPracticeMode.value == StudioPracticeMode.TYPING) {
+            resetTypingExercise()
+        }
     }
 
     fun applyCustomSentence(sentence: String) {
@@ -470,6 +489,9 @@ class VocaLabViewModel(
             clearLatestAccentPlayback()
             _latestReport.value = null
             _accentError.value = null
+            if (_studioPracticeMode.value == StudioPracticeMode.TYPING) {
+                resetTypingExercise()
+            }
         }
     }
 
@@ -482,6 +504,179 @@ class VocaLabViewModel(
         clearLatestAccentPlayback()
         _latestReport.value = null
         _accentError.value = null
+        if (_studioPracticeMode.value == StudioPracticeMode.TYPING) {
+            resetTypingExercise()
+        }
+    }
+
+    // --- Typing Mode (Silent Practice) ---
+
+    fun switchStudioPracticeMode(mode: StudioPracticeMode) {
+        if (_studioPracticeMode.value == mode) return
+        initialPhraseInitialized = true
+        if (mode == StudioPracticeMode.TYPING) {
+            dismissWordLookup()
+            player.stop()
+            if (_accentRecordingActive.value) {
+                cancelRecording()
+            }
+            if (_fluencyDrillSession.value != null) {
+                exitFluencyDrill()
+            }
+            _studioPracticeMode.value = StudioPracticeMode.TYPING
+            resetTypingExercise()
+        } else {
+            _studioPracticeMode.value = StudioPracticeMode.ACCENT
+            _typingState.value = null
+        }
+    }
+
+    fun resetTypingExercise() {
+        val isCustom = _customSentence.value.isNotBlank()
+        val phrase = _selectedPhrase.value
+        val targetText = currentTargetSentence()
+        val chineseMeaning = if (isCustom) "" else phrase.chineseMeaning
+        val chunks = if (isCustom) emptyList() else phrase.effectiveChunks
+        val corpusSentences = CurriculumCatalog.phrases.map { it.englishText }
+        val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+        val activeWeakWords = computeWordMastery(sessions).activeWeakWords.map { it.word }
+
+        val exercise = generateTypingExercise(
+            englishText = targetText,
+            chineseMeaning = chineseMeaning,
+            chunks = chunks,
+            corpusSentences = corpusSentences,
+            activeWeakWords = activeWeakWords
+        )
+        _typingState.value = TypingPracticeUiState(exercise = exercise)
+    }
+
+    fun toggleTypingTile(tileId: Int) {
+        val current = _typingState.value ?: return
+        if (current.step != TypingStep.ASSEMBLY) return
+        val existing = current.selectedTileIds
+        val updated = if (tileId in existing) {
+            existing - tileId
+        } else if (existing.size < current.exercise.expectedWords.size) {
+            existing + tileId
+        } else {
+            existing
+        }
+        if (updated == existing) return
+        _typingState.value = current.copy(
+            selectedTileIds = updated,
+            assemblyGrade = null
+        )
+    }
+
+    fun clearTypingAssemblySelection() {
+        val current = _typingState.value ?: return
+        if (current.step != TypingStep.ASSEMBLY) return
+        _typingState.value = current.copy(
+            selectedTileIds = emptyList(),
+            assemblyGrade = null
+        )
+    }
+
+    fun checkTypingAssembly() {
+        val current = _typingState.value ?: return
+        if (!current.canCheckAssembly) return
+        val selectedWords = current.selectedTiles.map { it.text }
+        val grade = gradeWordAssembly(
+            expectedWords = current.exercise.expectedWords,
+            selectedWords = selectedWords
+        )
+        _typingState.value = current.copy(assemblyGrade = grade)
+    }
+
+    fun proceedToTypingFillBlank() {
+        val current = _typingState.value ?: return
+        if (current.step != TypingStep.ASSEMBLY) return
+        val assemblyGrade = current.assemblyGrade ?: return
+        if (current.exercise.blankSelection == null) {
+            val result = computeTypingSessionResult(
+                targetText = current.exercise.targetText,
+                assembledWords = current.selectedTiles.map { it.text },
+                assemblyGrade = assemblyGrade,
+                fillBlankGrade = null
+            )
+            _typingState.value = current.copy(
+                step = TypingStep.COMPLETED,
+                sessionResult = result,
+                sessionSaved = true
+            )
+            persistTypingSession(result)
+            return
+        }
+        _typingState.value = current.copy(step = TypingStep.FILL_BLANK)
+    }
+
+    fun selectTypingBlankOption(option: String) {
+        val current = _typingState.value ?: return
+        if (current.step != TypingStep.FILL_BLANK || current.fillBlankGrade != null) return
+        val blank = current.exercise.blankSelection ?: return
+        val assemblyGrade = current.assemblyGrade ?: return
+        val blankGrade = gradeFillBlank(
+            correctWord = blank.word,
+            selectedOption = option
+        )
+        val result = computeTypingSessionResult(
+            targetText = current.exercise.targetText,
+            assembledWords = current.selectedTiles.map { it.text },
+            assemblyGrade = assemblyGrade,
+            fillBlankGrade = blankGrade
+        )
+        _typingState.value = current.copy(
+            step = TypingStep.COMPLETED,
+            fillBlankGrade = blankGrade,
+            sessionResult = result,
+            sessionSaved = true
+        )
+        persistTypingSession(result)
+    }
+
+    private fun currentTypingTitle(): String =
+        if (_customSentence.value.isNotBlank()) "自定义句打字" else _selectedPhrase.value.titleZh
+
+    private fun persistTypingSession(result: com.example.ui.components.TypingSessionResult) {
+        val settings = userSettings.value
+        val title = currentTypingTitle()
+        viewModelScope.launch {
+            repository.savePracticeSession(
+                mode = TYPING_MODE,
+                accent = settings.accentEnum.code,
+                title = title,
+                targetText = result.targetText,
+                transcript = result.transcript,
+                overallScore = result.overallScore,
+                accuracyScore = 0,
+                fluencyScore = 0,
+                intonationScore = 0,
+                rhythmScore = 0,
+                summaryFeedback = result.summaryFeedback,
+                weakWords = result.weakWords
+            ).onSuccess {
+                refreshSyncSaveError()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to persist typing practice session", err)
+                enqueuePendingSessionSave(
+                    PendingSessionSave(
+                        mode = TYPING_MODE,
+                        accent = settings.accentEnum.code,
+                        title = title,
+                        targetText = result.targetText,
+                        transcript = result.transcript,
+                        overallScore = result.overallScore,
+                        accuracyScore = 0,
+                        fluencyScore = 0,
+                        intonationScore = 0,
+                        rhythmScore = 0,
+                        summaryFeedback = result.summaryFeedback,
+                        weakWords = result.weakWords
+                    )
+                )
+            }
+        }
     }
 
     // --- Accent Studio Contextual Word Lookup ---
@@ -646,6 +841,7 @@ class VocaLabViewModel(
     // --- Accent Studio Recording & Scoring ---
 
     fun toggleAccentRecording() {
+        if (_studioPracticeMode.value == StudioPracticeMode.TYPING) return
         if (_accentAnalyzing.value || _dialogueRecordingActive.value || _drillRecordingActive.value) return
         initialPhraseInitialized = true
         if (_accentRecordingActive.value) {

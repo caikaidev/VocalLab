@@ -180,7 +180,11 @@ class VocaLabRepository(
                 .collection("practice_sessions").document()
             docPath = docRef.path
 
-            val safeMode = if (mode == "DIALOGUE") "DIALOGUE" else "ACCENT"
+            val safeMode = when (mode) {
+                "DIALOGUE" -> "DIALOGUE"
+                "TYPING" -> "TYPING"
+                else -> "ACCENT"
+            }
             val safeAccent = if (accent == "UK") "UK" else "US"
             val safeTitle = title.trim().ifBlank { "English Practice" }.take(120)
             val safeTarget = targetText.trim().ifBlank { safeTitle }.take(1000)

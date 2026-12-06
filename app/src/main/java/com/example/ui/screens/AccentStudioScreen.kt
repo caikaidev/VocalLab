@@ -27,7 +27,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,7 +81,6 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -131,24 +129,36 @@ import com.example.ui.WordLookupState
 import com.example.ui.components.AnalyzingSketchWaveform
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.BandTier
-import com.example.ui.components.DimensionScoreBar
-import com.example.ui.components.FLOOR_LINE
 import com.example.ui.components.LiveWaveformBars
-import com.example.ui.components.MasteryStatus
 import com.example.ui.components.MicPermissionCard
+import com.example.ui.components.PROGRESS_SCORE_DELTA
 import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
+import com.example.ui.components.PronunciationReportBottomSheet
+import com.example.ui.components.ReportAudioComparisonRow
+import com.example.ui.components.ReportBandAndInterpretation
+import com.example.ui.components.ReportDimensionBarsColumn
+import com.example.ui.components.ReportFocusPointSection
+import com.example.ui.components.ReportIntelligibilityRow
+import com.example.ui.components.ReportMasteryStatusText
+import com.example.ui.components.ReportPrimaryActionKind
+import com.example.ui.components.ReportSummaryFeedbackSection
+import com.example.ui.components.ReportTranscriptSection
+import com.example.ui.components.ReportUsageFooter
+import com.example.ui.components.ReportWordFeedbackSection
 import com.example.ui.components.ScoreBand
-import com.example.ui.components.ScoreDimension
+import com.example.ui.components.StudioPracticeMode
+import com.example.ui.components.StudioPracticeModeSwitcher
+import com.example.ui.components.TypingPracticeCardContent
 import com.example.ui.components.WordHit
 import com.example.ui.components.buildReportFocusSentence
 import com.example.ui.components.colorFor
+import com.example.ui.components.computeIntelligibility
 import com.example.ui.components.containerColorFor
-import com.example.ui.components.formatCompactTokens
 import com.example.ui.components.groupPhrasesByLearningState
 import com.example.ui.components.hitTestWordAtPosition
-import com.example.ui.components.isSystemReducedMotionEnabled
+import com.example.ui.components.resolveReportPrimaryAction
 import com.example.ui.components.scoreBand
 import com.example.ui.components.weakestScoreDimension
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -194,6 +204,9 @@ fun AccentStudioScreen(
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
+    val studioPracticeMode by viewModel.studioPracticeMode.collectAsStateWithLifecycle()
+    val typingState by viewModel.typingState.collectAsStateWithLifecycle()
+    val isTypingMode = studioPracticeMode == StudioPracticeMode.TYPING
 
     val haptic = LocalHapticFeedback.current
     var studioBottomInWindowPx by remember { mutableStateOf<Int?>(null) }
@@ -218,7 +231,16 @@ fun AccentStudioScreen(
     var displayedReport by remember { mutableStateOf(activeReport) }
     var reportCardVisible by remember { mutableStateOf(activeReport != null) }
     var lastSettledReport by remember { mutableStateOf(activeReport) }
-    var scoreRingAnimateReveal by remember { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
+    var sheetReport by remember { mutableStateOf<PronunciationReport?>(null) }
+    var sheetRevealPending by remember { mutableStateOf(false) }
+    var revealedReportRef by remember { mutableStateOf<PronunciationReport?>(activeReport) }
+
+    val dismissReportSheet: () -> Unit = {
+        sheetReport?.let { revealedReportRef = it }
+        sheetRevealPending = false
+        showReportSheet = false
+    }
 
     LaunchedEffect(isAnalyzing, accentScoreFailed) {
         if (isAnalyzing) {
@@ -228,9 +250,15 @@ fun AccentStudioScreen(
         }
     }
 
-    LaunchedEffect(activeReport) {
+    LaunchedEffect(activeReport, fluencyDrillSession) {
         if (activeReport == null) {
             reportCardVisible = false
+            showReportSheet = false
+            sheetRevealPending = false
+        } else if (fluencyDrillSession != null) {
+            displayedReport = activeReport
+            reportCardVisible = true
+            showReportSheet = false
         } else if (activeReport === lastSettledReport && reportCardVisible) {
             sawAnalyzing = false
         } else {
@@ -240,11 +268,12 @@ fun AccentStudioScreen(
                 delay(REPORT_ENTRANCE_DELAY_MS)
                 displayedReport = activeReport
                 lastSettledReport = activeReport
-                scoreRingAnimateReveal = true
                 reportCardVisible = true
+                sheetReport = activeReport
+                sheetRevealPending = activeReport !== revealedReportRef
+                showReportSheet = true
             } else {
                 displayedReport = activeReport
-                scoreRingAnimateReveal = false
                 reportCardVisible = true
             }
         }
@@ -279,6 +308,94 @@ fun AccentStudioScreen(
         if (wordLookupState is WordLookupState.Idle) {
             highlightedWordHit = null
         }
+    }
+
+    val playDemoAction: () -> Unit = {
+        viewModel.playSpeech(
+            audioKey = demoAudioKey,
+            text = targetSentence,
+            label = targetTitle
+        )
+    }
+    val playWordAction: (String) -> Unit = { word ->
+        viewModel.playSpeech(
+            audioKey = "word_${word.lowercase()}",
+            text = word,
+            label = "单词 · $word"
+        )
+    }
+    val nextPhraseAction: () -> Unit = {
+        val next = (currentIndex + 1) % allPhrases.size
+        viewModel.selectPhrase(allPhrases[next])
+    }
+    val startFluencyDrillForReport: (PronunciationReport) -> Unit = { targetReport ->
+        val drillPhrase = if (customSentence.isNotBlank()) {
+            PracticePhrase(
+                id = "custom_${customSentence.hashCode()}",
+                level = selectedPhrase.level,
+                titleZh = "自定义句",
+                englishText = customSentence,
+                chineseMeaning = "",
+                ipaUs = "",
+                ipaUk = "",
+                focusHintZh = "",
+                chunks = listOf(customSentence)
+            )
+        } else {
+            selectedPhrase
+        }
+        viewModel.startFluencyDrill(
+            phrase = drillPhrase,
+            entryFluencyScore = targetReport.fluencyScore
+        )
+    }
+    val focusWeakestWordForReport: (PronunciationReport) -> Unit = { targetReport ->
+        val weakestWord = targetReport.wordFeedbacks.maxByOrNull { wf ->
+            when (wf.rating) {
+                WordRating.NEEDS_WORK -> 2
+                WordRating.FAIR -> 1
+                WordRating.GOOD -> 0
+            }
+        }
+        if (weakestWord != null) {
+            selectedWordTip = weakestWord
+        } else {
+            playDemoAction()
+        }
+    }
+
+    val activeSheetReport = sheetReport
+    if (!isTypingMode && showReportSheet && activeSheetReport != null && fluencyDrillSession == null) {
+        PronunciationReportBottomSheet(
+            report = activeSheetReport,
+            settings = settings,
+            mastery = phraseMastery,
+            hasUserRecording = hasUserRecording,
+            isPlayingDemo = playingKey == demoAudioKey,
+            isLoadingDemoTts = ttsLoadingKey == demoAudioKey,
+            isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+            onReplayUserRecording = { viewModel.playUserAccentRecording() },
+            selectedWord = selectedWordTip,
+            onSelectWord = { selectedWordTip = it },
+            onPlayWord = playWordAction,
+            onNextPhrase = {
+                dismissReportSheet()
+                nextPhraseAction()
+            },
+            onPlayDemo = playDemoAction,
+            onStartFluencyDrill = {
+                dismissReportSheet()
+                startFluencyDrillForReport(activeSheetReport)
+            },
+            onFocusWeakestWord = { focusWeakestWordForReport(activeSheetReport) },
+            animateScoreReveal = sheetRevealPending,
+            scoreRevealDelayMillis = if (sheetRevealPending) SCORE_RING_REVEAL_DELAY_MS else 0L,
+            onScoreRevealComplete = {
+                revealedReportRef = activeSheetReport
+                sheetRevealPending = false
+            },
+            onDismiss = dismissReportSheet
+        )
     }
 
     if (showPhraseSheet) {
@@ -349,7 +466,12 @@ fun AccentStudioScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 150.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 12.dp,
+                end = 16.dp,
+                bottom = if (isTypingMode) 28.dp else 150.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
@@ -525,6 +647,26 @@ fun AccentStudioScreen(
                             }
                         }
 
+                        // Mode switcher: 跟读 / 打字
+                        StudioPracticeModeSwitcher(
+                            selected = studioPracticeMode,
+                            onSelect = { viewModel.switchStudioPracticeMode(it) }
+                        )
+
+                        if (isTypingMode) {
+                            typingState?.let { currentTypingState ->
+                                TypingPracticeCardContent(
+                                    state = currentTypingState,
+                                    onToggleTile = { viewModel.toggleTypingTile(it) },
+                                    onClearSelection = { viewModel.clearTypingAssemblySelection() },
+                                    onCheckAssembly = { viewModel.checkTypingAssembly() },
+                                    onProceedToFillBlank = { viewModel.proceedToTypingFillBlank() },
+                                    onSelectBlankOption = { viewModel.selectTypingBlankOption(it) },
+                                    onResetTyping = { viewModel.resetTypingExercise() },
+                                    onNextPhrase = nextPhraseAction
+                                )
+                            }
+                        } else {
                         val highlightBg = MaterialTheme.colorScheme.primaryContainer
                         val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
                         val hitTolerancePx = with(LocalDensity.current) { 8.dp.toPx() }
@@ -805,10 +947,11 @@ fun AccentStudioScreen(
                                 }
                             }
                         }
+                        }
                     }
                     }
 
-                    if (activeLookupWord != null) {
+                    if (!isTypingMode && activeLookupWord != null) {
                         val density = LocalDensity.current
                         val popupGapPx = with(density) { 8.dp.roundToPx() }
                         val horizontalMarginPx = with(density) { 16.dp.roundToPx() }
@@ -877,8 +1020,8 @@ fun AccentStudioScreen(
                 }
             }
 
-            // 3. Mic Permission Notice (only if denied)
-            if (!hasMicPermission) {
+            // 3. Mic Permission Notice (only if denied and in speaking mode)
+            if (!isTypingMode && !hasMicPermission) {
                 item {
                     MicPermissionCard(
                         onRequestPermission = {
@@ -888,8 +1031,8 @@ fun AccentStudioScreen(
                 }
             }
 
-            // 5. Transparent Error State
-            if (errorMsg != null) {
+            // 5. Transparent Error State (speaking mode)
+            if (!isTypingMode && errorMsg != null) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -906,92 +1049,41 @@ fun AccentStudioScreen(
                 }
             }
 
-            // 6. Detailed Minimalist Pronunciation Report
-            item(key = "pronunciation_report_item") {
-                AnimatedVisibility(
-                    visible = reportCardVisible && displayedReport != null,
-                    enter = slideInVertically(
-                        animationSpec = motionScheme.defaultSpatialSpec()
-                    ) { reportSlideOffsetPx } + fadeIn(
-                        animationSpec = motionScheme.defaultEffectsSpec()
-                    ),
-                    exit = fadeOut(
-                        animationSpec = motionScheme.fastEffectsSpec()
-                    ),
-                    label = "pronunciation_report_visibility"
-                ) {
-                    val currentReport = displayedReport ?: return@AnimatedVisibility
-                    val playDemoAction: () -> Unit = {
-                        viewModel.playSpeech(
-                            audioKey = demoAudioKey,
-                            text = targetSentence,
-                            label = targetTitle
+            // 6. Detailed Minimalist Pronunciation Report (speaking mode only)
+            if (!isTypingMode) {
+                item(key = "pronunciation_report_item") {
+                    AnimatedVisibility(
+                        visible = reportCardVisible && displayedReport != null,
+                        enter = slideInVertically(
+                            animationSpec = motionScheme.defaultSpatialSpec()
+                        ) { reportSlideOffsetPx } + fadeIn(
+                            animationSpec = motionScheme.defaultEffectsSpec()
+                        ),
+                        exit = fadeOut(
+                            animationSpec = motionScheme.fastEffectsSpec()
+                        ),
+                        label = "pronunciation_report_visibility"
+                    ) {
+                        val currentReport = displayedReport ?: return@AnimatedVisibility
+                        PronunciationReportCard(
+                            report = currentReport,
+                            settings = settings,
+                            mastery = phraseMastery,
+                            hasUserRecording = hasUserRecording,
+                            userRecordingSec = userRecordingSec,
+                            isPlayingDemo = playingKey == demoAudioKey,
+                            isLoadingDemoTts = ttsLoadingKey == demoAudioKey,
+                            isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+                            onReplayUserRecording = { viewModel.playUserAccentRecording() },
+                            selectedWord = selectedWordTip,
+                            onSelectWord = { selectedWordTip = it },
+                            onPlayWord = playWordAction,
+                            onNextPhrase = nextPhraseAction,
+                            onPlayDemo = playDemoAction,
+                            onStartFluencyDrill = { startFluencyDrillForReport(currentReport) },
+                            onFocusWeakestWord = { focusWeakestWordForReport(currentReport) }
                         )
                     }
-                    val startFluencyDrillAction: () -> Unit = {
-                        val drillPhrase = if (customSentence.isNotBlank()) {
-                            PracticePhrase(
-                                id = "custom_${customSentence.hashCode()}",
-                                level = selectedPhrase.level,
-                                titleZh = "自定义句",
-                                englishText = customSentence,
-                                chineseMeaning = "",
-                                ipaUs = "",
-                                ipaUk = "",
-                                focusHintZh = "",
-                                chunks = listOf(customSentence)
-                            )
-                        } else {
-                            selectedPhrase
-                        }
-                        viewModel.startFluencyDrill(
-                            phrase = drillPhrase,
-                            entryFluencyScore = currentReport.fluencyScore
-                        )
-                    }
-                    PronunciationReportCard(
-                        report = currentReport,
-                        settings = settings,
-                        mastery = phraseMastery,
-                        hasUserRecording = hasUserRecording,
-                        userRecordingSec = userRecordingSec,
-                        isPlayingDemo = playingKey == demoAudioKey,
-                        isLoadingDemoTts = ttsLoadingKey == demoAudioKey,
-                        isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
-                        onReplayUserRecording = { viewModel.playUserAccentRecording() },
-                        selectedWord = selectedWordTip,
-                        onSelectWord = { selectedWordTip = it },
-                        onPlayWord = { word ->
-                            viewModel.playSpeech(
-                                audioKey = "word_${word.lowercase()}",
-                                text = word,
-                                label = "单词 · $word"
-                            )
-                        },
-                        onNextPhrase = {
-                            val next = (currentIndex + 1) % allPhrases.size
-                            viewModel.selectPhrase(allPhrases[next])
-                        },
-                        onPlayDemo = playDemoAction,
-                        onStartFluencyDrill = startFluencyDrillAction,
-                        onFocusWeakestWord = {
-                            val weakestWord = currentReport.wordFeedbacks.maxByOrNull { wf ->
-                                when (wf.rating) {
-                                    WordRating.NEEDS_WORK -> 2
-                                    WordRating.FAIR -> 1
-                                    WordRating.GOOD -> 0
-                                }
-                            }
-                            if (weakestWord != null) {
-                                selectedWordTip = weakestWord
-                            } else {
-                                playDemoAction()
-                            }
-                        },
-                        animateScoreReveal = scoreRingAnimateReveal,
-                        scoreRevealDelayMillis = if (scoreRingAnimateReveal) SCORE_RING_REVEAL_DELAY_MS else 0L,
-                        onScoreRevealComplete = { scoreRingAnimateReveal = false }
-                    )
                 }
             }
 
@@ -1012,21 +1104,23 @@ fun AccentStudioScreen(
             else -> RecordingDockState.IDLE
         }
 
-        // 4. Clean Floating Bottom Recording Action Dock
-        FloatingRecordingDock(
-            dockState = dockState,
-            amplitude = amplitude,
-            recordingSec = recordingSec,
-            userRecordingSec = userRecordingSec,
-            isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
-            accentScoreFailed = accentScoreFailed,
-            isAnalyzing = isAnalyzing,
-            onRecordButtonClick = onRecordButtonClick,
-            onCancelRecording = { viewModel.cancelRecording() },
-            onReplayUserRecording = { viewModel.playUserAccentRecording() },
-            onRetryScoring = { viewModel.retryAccentScoring() },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        // 4. Clean Floating Bottom Recording Action Dock (hidden in silent typing mode)
+        if (!isTypingMode) {
+            FloatingRecordingDock(
+                dockState = dockState,
+                amplitude = amplitude,
+                recordingSec = recordingSec,
+                userRecordingSec = userRecordingSec,
+                isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+                accentScoreFailed = accentScoreFailed,
+                isAnalyzing = isAnalyzing,
+                onRecordButtonClick = onRecordButtonClick,
+                onCancelRecording = { viewModel.cancelRecording() },
+                onReplayUserRecording = { viewModel.playUserAccentRecording() },
+                onRetryScoring = { viewModel.retryAccentScoring() },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
 
         fluencyDrillSession?.let { drillSession ->
             FluencyDrillOverlay(
@@ -1662,6 +1756,7 @@ private fun PhraseLibraryBottomSheet(
                         val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
                         val progress = phraseProgressByText[phrase.englishText]
                         val isMastered = phrase.englishText in masteredTexts
+                        val isProgressed = !isMastered && progress?.state == PhraseLearningState.PROGRESSED
                         val bestBand = bestBands[phrase.englishText]
                         Surface(
                             color = if (isCurrent) {
@@ -1699,7 +1794,7 @@ private fun PhraseLibraryBottomSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (!isMastered && bestBand != null) {
+                                        if (!isMastered && !isProgressed && bestBand != null) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(8.dp)
@@ -1727,6 +1822,19 @@ private fun PhraseLibraryBottomSheet(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
+                                        } else if (isProgressed) {
+                                            Surface(
+                                                color = semantic.containerColorFor(BandTier.FAIR),
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.testTag("phrase_progressed_chip_${phrase.id}")
+                                            ) {
+                                                Text(
+                                                    text = "已进步",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = semantic.colorFor(BandTier.FAIR),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Text(
@@ -1738,12 +1846,23 @@ private fun PhraseLibraryBottomSheet(
                                     )
                                     if (
                                         progress != null &&
-                                        progress.state == PhraseLearningState.PRACTICED &&
+                                        (progress.state == PhraseLearningState.PRACTICED ||
+                                            progress.state == PhraseLearningState.PROGRESSED) &&
                                         progress.bestScore != null &&
                                         progress.attemptCount > 0
                                     ) {
+                                        val delta = progress.firstScore?.let { progress.bestScore - it }
+                                        val progressMetaText = if (
+                                            progress.state == PhraseLearningState.PROGRESSED &&
+                                            delta != null &&
+                                            delta >= PROGRESS_SCORE_DELTA
+                                        ) {
+                                            "较首次 +${delta} 分 · 最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
+                                        } else {
+                                            "最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
+                                        }
                                         Text(
-                                            text = "最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次",
+                                            text = progressMetaText,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = JetBrainsMonoFontFamily
                                             ),
@@ -1768,7 +1887,6 @@ private fun PhraseLibraryBottomSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PronunciationReportCard(
     report: PronunciationReport,
@@ -1786,39 +1904,22 @@ private fun PronunciationReportCard(
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
     onStartFluencyDrill: () -> Unit,
-    onFocusWeakestWord: () -> Unit,
-    animateScoreReveal: Boolean = false,
-    scoreRevealDelayMillis: Long = 0L,
-    onScoreRevealComplete: (() -> Unit)? = null
+    onFocusWeakestWord: () -> Unit
 ) {
-    val context = LocalContext.current
-    val semantic = LocalSemanticScoreColors.current
     val overallBand = scoreBand(report.overallScore)
     val weakestDimension = weakestScoreDimension(report)
     val focusSentence = remember(report) { buildReportFocusSentence(report) }
-    val reducedMotion = isSystemReducedMotionEnabled(context)
-    var skipRevealSignal by remember { mutableIntStateOf(0) }
-    val skipScoreReveal: () -> Unit = {
-        skipRevealSignal += 1
-        onScoreRevealComplete?.invoke()
+    val intelligibility = remember(report.targetText, report.transcript) {
+        computeIntelligibility(report.targetText, report.transcript)
     }
-
-    fun actionForDimension(dim: ScoreDimension): Pair<String, () -> Unit> = when (dim) {
-        ScoreDimension.ACCURACY -> "逐词纠错" to onFocusWeakestWord
-        ScoreDimension.FLUENCY -> "流利度专练" to onStartFluencyDrill
-        ScoreDimension.INTONATION, ScoreDimension.RHYTHM -> "影子跟读（听示范）" to onPlayDemo
+    val primaryAction = remember(report, mastery) {
+        resolveReportPrimaryAction(report, mastery)
     }
-
-    val (primaryActionLabel, primaryActionClick) = when {
-        mastery.status == MasteryStatus.MASTERED -> "下一句" to onNextPhrase
-        mastery.status == MasteryStatus.BLOCKED -> {
-            val blockedDim = ScoreDimension.entries
-                .firstOrNull { it.labelZh == mastery.blockedLabel }
-                ?: weakestDimension
-            actionForDimension(blockedDim)
-        }
-        report.overallScore < FLOOR_LINE -> "先听示范" to onPlayDemo
-        else -> actionForDimension(weakestDimension)
+    val primaryActionClick: () -> Unit = when (primaryAction.kind) {
+        ReportPrimaryActionKind.NEXT_PHRASE -> onNextPhrase
+        ReportPrimaryActionKind.PLAY_DEMO -> onPlayDemo
+        ReportPrimaryActionKind.FOCUS_WEAKEST_WORD -> onFocusWeakestWord
+        ReportPrimaryActionKind.FLUENCY_DRILL -> onStartFluencyDrill
     }
 
     Surface(
@@ -1829,167 +1930,23 @@ private fun PronunciationReportCard(
             .fillMaxWidth()
             .testTag("pronunciation_report_card")
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-            // Pinned top focus section: weakest word + weakest dimension + A/B audio comparison
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("report_focus_section")
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "值得重练的点",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.primary
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            ReportFocusPointSection(
+                focusSentence = focusSentence,
+                footerContent = {
+                    ReportAudioComparisonRow(
+                        isPlayingDemo = isPlayingDemo,
+                        isLoadingDemoTts = isLoadingDemoTts,
+                        hasUserRecording = hasUserRecording,
+                        isReplayingUser = isReplayingUser,
+                        onPlayDemo = onPlayDemo,
+                        onReplayUserRecording = onReplayUserRecording
                     )
-                    Text(
-                        text = focusSentence,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("report_focus_text")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = if (isPlayingDemo) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isPlayingDemo) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(50))
-                                .clickable(
-                                    enabled = !isLoadingDemoTts,
-                                    role = Role.Button,
-                                    onClick = onPlayDemo
-                                )
-                                .testTag("report_focus_play_demo_button")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                            ) {
-                                if (isLoadingDemoTts) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "合成中…",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (isPlayingDemo) {
-                                            Icons.Rounded.Stop
-                                        } else {
-                                            Icons.AutoMirrored.Rounded.VolumeUp
-                                        },
-                                        contentDescription = if (isPlayingDemo) "停止示范" else "听示范",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (isPlayingDemo) "停止示范" else "听示范",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isPlayingDemo) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        Surface(
-                            color = if (isReplayingUser) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isReplayingUser) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(50))
-                                .clickable(
-                                    enabled = hasUserRecording,
-                                    role = Role.Button,
-                                    onClick = onReplayUserRecording
-                                )
-                                .testTag("report_focus_play_mine_button")
-                        ) {
-                            val mineContentColor = when {
-                                !hasUserRecording -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                isReplayingUser -> MaterialTheme.colorScheme.onPrimaryContainer
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                            ) {
-                                Icon(
-                                    imageVector = if (isReplayingUser) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isReplayingUser) "停止回放我的录音" else "听我的",
-                                    tint = if (hasUserRecording) MaterialTheme.colorScheme.primary else mineContentColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (isReplayingUser) "停止回放" else "听我的",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = mineContentColor,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
                 }
-            }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1998,102 +1955,31 @@ private fun PronunciationReportCard(
             ) {
                 AnimatedScoreRing(
                     score = report.overallScore,
-                    animateFromZero = animateScoreReveal,
-                    startDelayMillis = scoreRevealDelayMillis,
-                    useHandwrittenDigits = true,
-                    skipRevealSignal = skipRevealSignal,
-                    onRevealAnimationComplete = onScoreRevealComplete
+                    animateFromZero = false,
+                    useHandwrittenDigits = true
                 )
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DimensionScoreBar(
-                        label = "音素准确",
-                        score = report.accuracyScore,
-                        isWeakest = weakestDimension == ScoreDimension.ACCURACY
-                    )
-                    DimensionScoreBar(
-                        label = "语流连贯",
-                        score = report.fluencyScore,
-                        isWeakest = weakestDimension == ScoreDimension.FLUENCY,
-                        onClick = onStartFluencyDrill,
-                        modifier = Modifier.testTag("fluency_dimension_row")
-                    )
-                    DimensionScoreBar(
-                        label = "语调自然",
-                        score = report.intonationScore,
-                        isWeakest = weakestDimension == ScoreDimension.INTONATION
-                    )
-                    DimensionScoreBar(
-                        label = "重音节奏",
-                        score = report.rhythmScore,
-                        isWeakest = weakestDimension == ScoreDimension.RHYTHM
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    color = semantic.containerColorFor(overallBand.tier),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = overallBand.labelZh,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = semantic.colorFor(overallBand.tier),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Text(
-                    text = overallBand.interpretationZh,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ReportDimensionBarsColumn(
+                    report = report,
+                    weakestDimension = weakestDimension,
+                    onStartFluencyDrill = onStartFluencyDrill,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            when (mastery.status) {
-                MasteryStatus.MASTERED -> {
-                    val statusText = if (mastery.viaStreak) {
-                        "✓ 已达标，这句可以过关了，连续两次达标，稳了"
-                    } else {
-                        "✓ 已达标，这句可以过关了"
-                    }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = semantic.colorFor(BandTier.GOOD)
-                    )
-                }
-                MasteryStatus.ONE_MORE -> {
-                    Text(
-                        text = "还差一次 ≥80 就能过关",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = semantic.colorFor(BandTier.FAIR)
-                    )
-                }
-                MasteryStatus.BLOCKED -> {
-                    val blocked = mastery.blockedLabel ?: weakestDimension.labelZh
-                    Text(
-                        text = "总分够了，但『$blocked』还没过 60 的线",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = semantic.colorFor(BandTier.NEEDS_WORK)
-                    )
-                }
-                MasteryStatus.NONE -> {
-                    Text(
-                        text = "达标标准：总分 ≥80，且四项都 ≥60",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
+            intelligibility?.let { intel ->
+                ReportIntelligibilityRow(intelligibility = intel)
             }
+
+            ReportBandAndInterpretation(
+                overallBand = overallBand,
+                stacked = false
+            )
+
+            ReportMasteryStatusText(
+                mastery = mastery,
+                weakestDimension = weakestDimension
+            )
 
             Button(
                 onClick = primaryActionClick,
@@ -2101,35 +1987,15 @@ private fun PronunciationReportCard(
                     .fillMaxWidth()
                     .testTag("report_primary_action_button")
             ) {
-                Text(text = primaryActionLabel)
+                Text(text = primaryAction.label)
             }
 
-            if (report.transcript.isNotBlank() || hasUserRecording) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "你的发音",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        if (report.transcript.isNotBlank()) {
-                            Text(
-                                text = "“${report.transcript}”",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    if (hasUserRecording) {
-                        Spacer(modifier = Modifier.width(10.dp))
+            ReportTranscriptSection(
+                targetText = report.targetText,
+                transcript = report.transcript,
+                showTargetText = false,
+                trailingAction = if (hasUserRecording) {
+                    {
                         ReplayRecordingPill(
                             isPlaying = isReplayingUser,
                             durationSec = userRecordingSec,
@@ -2137,157 +2003,27 @@ private fun PronunciationReportCard(
                             modifier = Modifier.testTag("replay_user_recording_button")
                         )
                     }
+                } else {
+                    null
                 }
-            }
-
-            if (report.summaryFeedback.isNotBlank()) {
-                Text(
-                    text = report.summaryFeedback,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (report.wordFeedbacks.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "逐词音标诊断 · 点击查音",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        report.wordFeedbacks.forEach { wf ->
-                            val (bg, fg) = when (wf.rating) {
-                                WordRating.GOOD -> semantic.goodContainer to semantic.good
-                                WordRating.FAIR -> semantic.fairContainer to semantic.fair
-                                WordRating.NEEDS_WORK -> semantic.needsWorkContainer to semantic.needsWork
-                            }
-                            Surface(
-                                color = bg,
-                                shape = RoundedCornerShape(8.dp),
-                                border = if (selectedWord == wf) BorderStroke(1.dp, fg) else null,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSelectWord(wf) }
-                            ) {
-                                Text(
-                                    text = wf.word,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = fg,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = selectedWord != null) {
-                        selectedWord?.let { wf ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = MaterialTheme.shapes.medium,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = wf.word,
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            if (wf.expectedIpa.isNotBlank()) {
-                                                Text(
-                                                    text = wf.expectedIpa,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontFamily = JetBrainsMonoFontFamily
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = wf.tip.ifBlank { "发音清晰自然。" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onPlayWord(wf.word) },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = "朗读单词 ${wf.word}",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
             )
 
-            // Quiet hairline usage footer
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${report.usage.modelName} · ${formatCompactTokens(report.usage.totalTokens)} tok",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = MaterialTheme.colorScheme.outline
-                )
-                Text(
-                    text = settings.formatCost(report.usage.costUsd),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Text(
-                text = "本分数为 AI 单句跟读评分，只看发音四项，与雅思等考试成绩无关。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
+            ReportSummaryFeedbackSection(
+                summaryFeedback = report.summaryFeedback,
+                showHeader = false
             )
-            }
 
-            if (animateScoreReveal && !reducedMotion) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClickLabel = "跳过分数揭晓动画",
-                            onClick = skipScoreReveal
-                        )
-                        .testTag("score_reveal_skip_overlay")
-                )
-            }
+            ReportWordFeedbackSection(
+                wordFeedbacks = report.wordFeedbacks,
+                selectedWord = selectedWord,
+                onSelectWord = onSelectWord,
+                onPlayWord = onPlayWord
+            )
+
+            ReportUsageFooter(
+                report = report,
+                settings = settings
+            )
         }
     }
 }
