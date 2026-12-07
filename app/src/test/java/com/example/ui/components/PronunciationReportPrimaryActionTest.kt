@@ -17,6 +17,17 @@ class PronunciationReportPrimaryActionTest {
     }
 
     @Test
+    fun `blocked accuracy maps to accuracy drill`() {
+        val report = sampleReport(overall = 81, accuracy = 55, fluency = 88, intonation = 86, rhythm = 84)
+        val action = resolveReportPrimaryAction(
+            report,
+            PhraseMastery(MasteryStatus.BLOCKED, blockedLabel = ScoreDimension.ACCURACY.labelZh)
+        )
+        assertEquals("准确度专练", action.label)
+        assertEquals(ReportPrimaryActionKind.ACCURACY_DRILL, action.kind)
+    }
+
+    @Test
     fun `blocked fluency maps to fluency drill`() {
         val report = sampleReport(overall = 81, accuracy = 88, fluency = 55, intonation = 86, rhythm = 84)
         val action = resolveReportPrimaryAction(
@@ -36,11 +47,11 @@ class PronunciationReportPrimaryActionTest {
     }
 
     @Test
-    fun `weakest accuracy maps to focus weakest word`() {
+    fun `weakest accuracy maps to accuracy drill`() {
         val report = sampleReport(overall = 74, accuracy = 63, fluency = 78, intonation = 79, rhythm = 76)
         val action = resolveReportPrimaryAction(report, PhraseMastery(MasteryStatus.NONE))
-        assertEquals("逐词纠错", action.label)
-        assertEquals(ReportPrimaryActionKind.FOCUS_WEAKEST_WORD, action.kind)
+        assertEquals("准确度专练", action.label)
+        assertEquals(ReportPrimaryActionKind.ACCURACY_DRILL, action.kind)
     }
 
     @Test

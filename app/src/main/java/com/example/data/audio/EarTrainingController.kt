@@ -1,0 +1,817 @@
+package com.example.data.audio
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.PlaybackParams
+import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import com.example.core.ApiKeyStore
+import com.example.core.EarTrainingStore
+import com.example.data.ai.GeminiAiService
+import com.example.data.firestore.VocaLabRepository
+import com.example.data.model.AccentType
+import com.example.data.model.CurriculumCatalog
+import com.example.data.model.PracticePhrase
+import com.example.data.model.TtsEngineMode
+import com.example.data.model.UserSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
+
+private const val TAG = "EarTrainingController"
+
+sealed interface ResolvedPhraseAudio {
+    data class Pcm(val bytes: ByteArray, val mimeType: String) : ResolvedPhraseAudio
+    data class DeviceSpeech(val text: String, val accent: AccentType) : ResolvedPhraseAudio
+}
+
+interface EarTrainingSpeechBackend {
+    suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio
+    suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float)
+    fun stopActiveAudio()
+    fun clearSessionCache()
+}
+
+class EarTrainingPlaybackCoordinator(
+    private val scope: CoroutineScope,
+    private val backend: EarTrainingSpeechBackend,
+    private val phraseProvider: () -> List<PracticePhrase>,
+    private val onListeningSecondsElapsed: (Long) -> Unit,
+    private val rhythm: EarTrainingRhythmConfig = EarTrainingRhythmConfig(),
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val random: Random = Random.Default
+) {
+    private val _state = MutableStateFlow(EarTrainingState())
+    val state: StateFlow<EarTrainingState> = _state.asStateFlow()
+
+    @Volatile
+    var onSessionEnded: (() -> Unit)? = null
+
+    private var playbackJob: Job? = null
+    private var playSessionStartedAtMs: Long? = null
+
+    fun ensurePlaylistLoaded() {
+        val current = _state.value
+        val available = phraseProvider()
+        if (current.playlist.isEmpty() && available.isNotEmpty()) {
+            val playlist = buildEarTrainingPlaylist(
+                allPhrases = available,
+                category = current.category,
+                shuffle = current.shuffleEnabled,
+                random = random
+            )
+            _state.value = current.copy(playlist = playlist, currentIndex = 0)
+        }
+    }
+
+    fun selectCategory(category: EarTrainingCategory) {
+        val current = _state.value
+        if (current.category == category && current.playlist.isNotEmpty()) return
+        val wasPlaying = current.isPlaying
+        val rebuilt = buildEarTrainingPlaylist(
+            allPhrases = phraseProvider(),
+            category = category,
+            shuffle = current.shuffleEnabled,
+            random = random
+        )
+        cancelActivePlaybackOnly()
+        _state.value = current.copy(
+            category = category,
+            playlist = rebuilt,
+            currentIndex = 0,
+            status = if (wasPlaying && rebuilt.isNotEmpty()) {
+                EarTrainingPlaybackStatus.PLAYING
+            } else if (current.isPaused && rebuilt.isNotEmpty()) {
+                EarTrainingPlaybackStatus.PAUSED
+            } else {
+                EarTrainingPlaybackStatus.IDLE
+            },
+            phase = EarTrainingPhase.IDLE,
+            skippedCount = 0,
+            lastSkipMessage = null,
+            statusMessage = null
+        )
+        if (wasPlaying && rebuilt.isNotEmpty()) {
+            launchPlaybackLoop()
+        } else if (rebuilt.isEmpty() && current.isActive) {
+            finishSession(EarTrainingPlaybackStatus.IDLE, null)
+        }
+    }
+
+    fun setShuffleEnabled(enabled: Boolean) {
+        val current = _state.value
+        if (current.shuffleEnabled == enabled) return
+        val wasPlaying = current.isPlaying
+        val currentPhraseId = current.currentPhrase?.id
+        var rebuilt = buildEarTrainingPlaylist(
+            allPhrases = phraseProvider(),
+            category = current.category,
+            shuffle = enabled,
+            random = random
+        )
+        var nextIndex = 0
+        if (current.isActive && currentPhraseId != null) {
+            val foundIdx = rebuilt.indexOfFirst { it.id == currentPhraseId }
+            if (foundIdx >= 0) {
+                if (enabled && foundIdx > 0) {
+                    val mutable = rebuilt.toMutableList()
+                    val active = mutable.removeAt(foundIdx)
+                    mutable.add(0, active)
+                    rebuilt = mutable
+                    nextIndex = 0
+                } else {
+                    nextIndex = foundIdx
+                }
+            }
+        }
+        cancelActivePlaybackOnly()
+        _state.value = current.copy(
+            shuffleEnabled = enabled,
+            playlist = rebuilt,
+            currentIndex = nextIndex,
+            phase = EarTrainingPhase.IDLE,
+            statusMessage = null
+        )
+        if (wasPlaying && rebuilt.isNotEmpty()) {
+            launchPlaybackLoop()
+        }
+    }
+
+    fun play() {
+        ensurePlaylistLoaded()
+        val current = _state.value
+        if (current.playlist.isEmpty()) return
+        if (current.isPlaying && playbackJob?.isActive == true) return
+
+        val startIndex = if (current.status == EarTrainingPlaybackStatus.COMPLETED) {
+            0
+        } else {
+            current.currentIndex.coerceIn(0, current.playlist.lastIndex)
+        }
+        val resetCounters = current.status == EarTrainingPlaybackStatus.IDLE ||
+            current.status == EarTrainingPlaybackStatus.COMPLETED
+
+        _state.value = current.copy(
+            currentIndex = startIndex,
+            status = EarTrainingPlaybackStatus.PLAYING,
+            phase = EarTrainingPhase.IDLE,
+            skippedCount = if (resetCounters) 0 else current.skippedCount,
+            lastSkipMessage = if (resetCounters) null else current.lastSkipMessage,
+            statusMessage = null
+        )
+        markListeningClockStart()
+        launchPlaybackLoop()
+    }
+
+    fun pause() {
+        val current = _state.value
+        if (!current.isPlaying) return
+        flushListeningClock()
+        cancelActivePlaybackOnly()
+        _state.value = current.copy(
+            status = EarTrainingPlaybackStatus.PAUSED,
+            phase = EarTrainingPhase.IDLE
+        )
+    }
+
+    fun togglePlayPause() {
+        if (_state.value.isPlaying) {
+            pause()
+        } else {
+            play()
+        }
+    }
+
+    fun next() {
+        ensurePlaylistLoaded()
+        val current = _state.value
+        if (current.playlist.isEmpty()) return
+        if (current.currentIndex >= current.playlist.lastIndex) return
+
+        val wasPlaying = current.isPlaying
+        cancelActivePlaybackOnly()
+        _state.value = current.copy(
+            currentIndex = current.currentIndex + 1,
+            phase = EarTrainingPhase.IDLE,
+            statusMessage = null
+        )
+        if (wasPlaying) {
+            launchPlaybackLoop()
+        }
+    }
+
+    fun previous() {
+        ensurePlaylistLoaded()
+        val current = _state.value
+        if (current.playlist.isEmpty()) return
+
+        val wasPlaying = current.isPlaying
+        val targetIndex = (current.currentIndex - 1).coerceAtLeast(0)
+        cancelActivePlaybackOnly()
+        _state.value = current.copy(
+            currentIndex = targetIndex,
+            phase = EarTrainingPhase.IDLE,
+            statusMessage = null
+        )
+        if (wasPlaying) {
+            launchPlaybackLoop()
+        }
+    }
+
+    fun stop() {
+        flushListeningClock()
+        cancelActivePlaybackOnly()
+        backend.clearSessionCache()
+        _state.update { current ->
+            current.copy(
+                currentIndex = 0,
+                status = EarTrainingPlaybackStatus.IDLE,
+                phase = EarTrainingPhase.IDLE,
+                skippedCount = 0,
+                lastSkipMessage = null,
+                statusMessage = null
+            )
+        }
+        onSessionEnded?.invoke()
+    }
+
+    private fun launchPlaybackLoop() {
+        playbackJob?.cancel()
+        playbackJob = scope.launch {
+            try {
+                while (isActive) {
+                    val snapshot = _state.value
+                    if (!snapshot.isPlaying) break
+                    val phrase = snapshot.currentPhrase ?: break
+
+                    _state.update { it.copy(phase = EarTrainingPhase.LOADING_TTS) }
+
+                    val audioResult = runCatching {
+                        backend.resolvePhraseAudio(phrase)
+                    }
+                    if (!isActive) break
+
+                    val resolvedAudio = audioResult.getOrElse { err ->
+                        if (err is CancellationException) throw err
+                        Log.w(TAG, "TTS failed for phrase ${phrase.id}, skipping", err)
+                        val newSkipped = _state.value.skippedCount + 1
+                        val skipMsg = "已跳过 $newSkipped 句（语音加载失败）"
+                        val hasMore = snapshot.currentIndex < snapshot.playlist.lastIndex
+                        if (hasMore) {
+                            _state.update {
+                                it.copy(
+                                    currentIndex = snapshot.currentIndex + 1,
+                                    phase = EarTrainingPhase.IDLE,
+                                    skippedCount = newSkipped,
+                                    lastSkipMessage = skipMsg
+                                )
+                            }
+                            continue
+                        } else {
+                            _state.update {
+                                it.copy(
+                                    skippedCount = newSkipped,
+                                    lastSkipMessage = skipMsg
+                                )
+                            }
+                            val endMsg = if (newSkipped >= snapshot.playlist.size) {
+                                "语音加载失败，本轮已结束（共跳过 $newSkipped 句）"
+                            } else {
+                                "本轮磨耳朵已完成（已跳过 $newSkipped 句）"
+                            }
+                            finishSession(EarTrainingPlaybackStatus.COMPLETED, endMsg)
+                            return@launch
+                        }
+                    }
+
+                    // 1) Slow 0.8x pass (1 time)
+                    _state.update { it.copy(phase = EarTrainingPhase.SLOW_PASS) }
+                    val slowOk = runCatching {
+                        backend.playResolvedAudio(resolvedAudio, rhythm.slowSpeed)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                    }.isSuccess
+                    if (!isActive) break
+                    if (!slowOk) {
+                        if (!skipCurrentAfterPlaybackError(snapshot)) return@launch
+                        continue
+                    }
+
+                    // 2) Follow-along pause (3s fixed perceptible window)
+                    _state.update { it.copy(phase = EarTrainingPhase.FOLLOW_PAUSE) }
+                    if (rhythm.followAlongPauseMs > 0L) {
+                        delayFn(rhythm.followAlongPauseMs)
+                    }
+                    if (!isActive) break
+
+                    // 3) Normal 1.0x pass #1
+                    _state.update { it.copy(phase = EarTrainingPhase.NORMAL_PASS_1) }
+                    val normal1Ok = runCatching {
+                        backend.playResolvedAudio(resolvedAudio, rhythm.normalSpeed)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                    }.isSuccess
+                    if (!isActive) break
+                    if (!normal1Ok) {
+                        if (!skipCurrentAfterPlaybackError(snapshot)) return@launch
+                        continue
+                    }
+
+                    if (rhythm.repeatGapMs > 0L) {
+                        delayFn(rhythm.repeatGapMs)
+                    }
+                    if (!isActive) break
+
+                    // 4) Normal 1.0x pass #2
+                    _state.update { it.copy(phase = EarTrainingPhase.NORMAL_PASS_2) }
+                    val normal2Ok = runCatching {
+                        backend.playResolvedAudio(resolvedAudio, rhythm.normalSpeed)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                    }.isSuccess
+                    if (!isActive) break
+                    if (!normal2Ok) {
+                        if (!skipCurrentAfterPlaybackError(snapshot)) return@launch
+                        continue
+                    }
+
+                    // Persist elapsed listening time incrementally after each completed phrase
+                    flushListeningClock(keepRunning = true)
+
+                    // Advance to next phrase or complete the round
+                    if (snapshot.currentIndex < snapshot.playlist.lastIndex) {
+                        if (rhythm.nextPhraseGapMs > 0L) {
+                            delayFn(rhythm.nextPhraseGapMs)
+                        }
+                        if (!isActive) break
+                        _state.update {
+                            it.copy(
+                                currentIndex = snapshot.currentIndex + 1,
+                                phase = EarTrainingPhase.IDLE
+                            )
+                        }
+                    } else {
+                        val skipped = _state.value.skippedCount
+                        val doneMsg = if (skipped > 0) {
+                            "本轮磨耳朵已完成（共 ${snapshot.playlist.size} 句，跳过 $skipped 句）"
+                        } else {
+                            "本轮磨耳朵已完成（共 ${snapshot.playlist.size} 句）"
+                        }
+                        finishSession(EarTrainingPlaybackStatus.COMPLETED, doneMsg)
+                        return@launch
+                    }
+                }
+            } catch (_: CancellationException) {
+                // Expected on pause / next / previous / stop
+            }
+        }
+    }
+
+    private fun skipCurrentAfterPlaybackError(snapshot: EarTrainingState): Boolean {
+        val newSkipped = _state.value.skippedCount + 1
+        val skipMsg = "已跳过 $newSkipped 句（语音播放失败）"
+        val hasMore = snapshot.currentIndex < snapshot.playlist.lastIndex
+        return if (hasMore) {
+            _state.update {
+                it.copy(
+                    currentIndex = snapshot.currentIndex + 1,
+                    phase = EarTrainingPhase.IDLE,
+                    skippedCount = newSkipped,
+                    lastSkipMessage = skipMsg
+                )
+            }
+            true
+        } else {
+            _state.update {
+                it.copy(
+                    skippedCount = newSkipped,
+                    lastSkipMessage = skipMsg
+                )
+            }
+            finishSession(
+                EarTrainingPlaybackStatus.COMPLETED,
+                "本轮磨耳朵已完成（已跳过 $newSkipped 句）"
+            )
+            false
+        }
+    }
+
+    private fun finishSession(finalStatus: EarTrainingPlaybackStatus, message: String?) {
+        flushListeningClock()
+        backend.stopActiveAudio()
+        backend.clearSessionCache()
+        _state.update {
+            it.copy(
+                status = finalStatus,
+                phase = EarTrainingPhase.IDLE,
+                statusMessage = message
+            )
+        }
+        onSessionEnded?.invoke()
+    }
+
+    private fun cancelActivePlaybackOnly() {
+        playbackJob?.cancel()
+        playbackJob = null
+        backend.stopActiveAudio()
+    }
+
+    private fun markListeningClockStart() {
+        if (playSessionStartedAtMs == null) {
+            playSessionStartedAtMs = elapsedRealtimeMs()
+        }
+    }
+
+    private fun flushListeningClock(keepRunning: Boolean = false) {
+        val started = playSessionStartedAtMs ?: return
+        val now = elapsedRealtimeMs()
+        val deltaSec = ((now - started) / 1000L).coerceAtLeast(0L)
+        if (deltaSec > 0L) {
+            onListeningSecondsElapsed(deltaSec)
+            playSessionStartedAtMs = if (keepRunning) started + deltaSec * 1000L else null
+        } else if (!keepRunning) {
+            playSessionStartedAtMs = null
+        }
+    }
+}
+
+class AndroidEarTrainingSpeechBackend(
+    context: Context,
+    private val ttsCache: TtsAudioCache,
+    private val aiService: GeminiAiService,
+    private val repository: VocaLabRepository,
+    private val usageScope: CoroutineScope
+) : EarTrainingSpeechBackend {
+
+    private val appContext = context.applicationContext
+    private val sessionAudioCache = ConcurrentHashMap<String, CachedAudioEntry>()
+
+    @Volatile
+    private var currentSettings: UserSettings = UserSettings()
+
+    @Volatile
+    private var activeTrack: AudioTrack? = null
+
+    private var deviceTts: TextToSpeech? = null
+    @Volatile
+    private var deviceTtsReady = false
+    @Volatile
+    private var deviceTtsInitStarted = false
+    private val pendingUtterances = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    fun updateSettings(settings: UserSettings) {
+        currentSettings = settings
+    }
+
+    override suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio {
+        val settings = currentSettings
+        val accent = settings.accentEnum
+        if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+            ensureDeviceTtsInitialized()
+            return ResolvedPhraseAudio.DeviceSpeech(
+                text = phrase.englishText,
+                accent = accent
+            )
+        }
+
+        val cacheKey = earTrainingTtsCacheKey(accent.code, phrase.englishText)
+        sessionAudioCache[cacheKey]?.let { cached ->
+            return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
+        }
+        ttsCache.get(cacheKey)?.let { cached ->
+            sessionAudioCache[cacheKey] = cached
+            return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
+        }
+
+        val synthesized = aiService.synthesizeSpeech(
+            text = phrase.englishText,
+            accent = accent,
+            label = "磨耳朵 · ${phrase.titleZh}",
+            settings = settings,
+            onAudioChunk = null
+        )
+        if (synthesized.audioBytes.isEmpty()) {
+            throw IllegalStateException("TTS 返回空音频")
+        }
+        val entry = CachedAudioEntry(
+            bytes = synthesized.audioBytes,
+            mimeType = synthesized.mimeType
+        )
+        sessionAudioCache[cacheKey] = entry
+        ttsCache.put(cacheKey, entry.bytes, entry.mimeType)
+
+        // Record API token usage only; never writes PracticeSession
+        usageScope.launch {
+            repository.saveUsageLog(synthesized.usage).onFailure { err ->
+                Log.w(TAG, "Failed saving Ear Training TTS usage log", err)
+            }
+        }
+
+        return ResolvedPhraseAudio.Pcm(entry.bytes, entry.mimeType)
+    }
+
+    override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
+        when (audio) {
+            is ResolvedPhraseAudio.Pcm -> playPcmBlocking(audio.bytes, audio.mimeType, speed)
+            is ResolvedPhraseAudio.DeviceSpeech -> speakDeviceTtsBlocking(audio.text, audio.accent, speed)
+        }
+    }
+
+    override fun stopActiveAudio() {
+        try {
+            activeTrack?.pause()
+            activeTrack?.flush()
+            activeTrack?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            deviceTts?.stop()
+        } catch (_: Exception) {
+        }
+        for ((_, deferred) in pendingUtterances) {
+            deferred.complete(false)
+        }
+        pendingUtterances.clear()
+    }
+
+    override fun clearSessionCache() {
+        sessionAudioCache.clear()
+    }
+
+    private suspend fun playPcmBlocking(
+        audioBytes: ByteArray,
+        mimeType: String,
+        speed: Float
+    ) = withContext(Dispatchers.IO) {
+        var track: AudioTrack? = null
+        try {
+            val parsed = extractPcmPayload(audioBytes, mimeType)
+            val channelMask = if (parsed.channels >= 2) {
+                AudioFormat.CHANNEL_OUT_STEREO
+            } else {
+                AudioFormat.CHANNEL_OUT_MONO
+            }
+            val minBuf = AudioTrack.getMinBufferSize(
+                parsed.sampleRate,
+                channelMask,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+
+            val built = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(parsed.sampleRate)
+                        .setChannelMask(channelMask)
+                        .build()
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(minBuf * 2)
+                .build()
+
+            if (speed != 1.0f) {
+                runCatching {
+                    built.playbackParams = PlaybackParams()
+                        .setSpeed(speed)
+                        .setPitch(1.0f)
+                }.onFailure { err ->
+                    Log.w(TAG, "PlaybackParams speed=$speed unavailable; falling back to playbackRate", err)
+                    runCatching {
+                        built.playbackRate = (parsed.sampleRate * speed).toInt().coerceAtLeast(8000)
+                    }
+                }
+            }
+
+            built.play()
+            track = built
+            activeTrack = built
+
+            val pcm = parsed.pcmBytes
+            var offset = 0
+            while (offset < pcm.size && currentCoroutineContext().isActive) {
+                val toWrite = minOf(minBuf, pcm.size - offset)
+                val written = built.write(pcm, offset, toWrite)
+                if (written <= 0) break
+                offset += written
+            }
+            if (currentCoroutineContext().isActive) {
+                delay(200L)
+            }
+        } finally {
+            try {
+                track?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                track?.release()
+            } catch (_: Exception) {
+            }
+            if (activeTrack === track) {
+                activeTrack = null
+            }
+        }
+    }
+
+    private fun ensureDeviceTtsInitialized() {
+        if (deviceTtsInitStarted) return
+        synchronized(this) {
+            if (deviceTtsInitStarted) return
+            deviceTtsInitStarted = true
+            deviceTts = TextToSpeech(appContext) { status ->
+                deviceTtsReady = status == TextToSpeech.SUCCESS
+                deviceTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        utteranceId?.let { pendingUtterances.remove(it)?.complete(true) }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        utteranceId?.let { pendingUtterances.remove(it)?.complete(false) }
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        utteranceId?.let { pendingUtterances.remove(it)?.complete(false) }
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        utteranceId?.let { pendingUtterances.remove(it)?.complete(false) }
+                    }
+                })
+            }
+        }
+    }
+
+    private suspend fun speakDeviceTtsBlocking(
+        text: String,
+        accent: AccentType,
+        speed: Float
+    ) {
+        ensureDeviceTtsInitialized()
+        var waitMs = 0L
+        while (!deviceTtsReady && waitMs < 2000L) {
+            delay(100L)
+            waitMs += 100L
+        }
+        val engine = deviceTts
+        if (engine == null || !deviceTtsReady) {
+            throw IllegalStateException("系统本地语音引擎尚未就绪")
+        }
+        val utteranceId = "ear_${UUID.randomUUID()}"
+        val deferred = CompletableDeferred<Boolean>()
+        pendingUtterances[utteranceId] = deferred
+
+        engine.language = if (accent == AccentType.UK) Locale.UK else Locale.US
+        engine.setSpeechRate(speed)
+        val speakResult = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (speakResult == TextToSpeech.ERROR) {
+            pendingUtterances.remove(utteranceId)
+            throw IllegalStateException("系统本地朗读启动失败")
+        }
+
+        try {
+            val completed = withTimeoutOrNull(30_000L) { deferred.await() } ?: false
+            if (!completed) {
+                throw IllegalStateException("系统本地朗读失败")
+            }
+        } catch (e: CancellationException) {
+            pendingUtterances.remove(utteranceId)
+            runCatching { engine.stop() }
+            throw e
+        }
+    }
+
+    private data class ParsedPcm(
+        val pcmBytes: ByteArray,
+        val sampleRate: Int,
+        val channels: Int
+    )
+
+    private fun extractPcmPayload(bytes: ByteArray, mimeType: String): ParsedPcm {
+        if (bytes.size > 44 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte()
+        ) {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val channels = buf.getShort(22).toInt().coerceIn(1, 2)
+            val sampleRate = buf.getInt(24).coerceIn(8000, 48000)
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val id = String(bytes, pos, 4, Charsets.US_ASCII)
+                val size = buf.getInt(pos + 4)
+                pos += 8
+                if (id == "data") {
+                    val end = (pos + size).coerceAtMost(bytes.size)
+                    return ParsedPcm(bytes.copyOfRange(pos, end), sampleRate, channels)
+                }
+                if (size < 0) break
+                pos += size
+            }
+            return ParsedPcm(bytes.copyOfRange(44, bytes.size), sampleRate, channels)
+        }
+
+        val rateRegex = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
+        val rate = rateRegex.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.coerceIn(8000, 48000) ?: 24_000
+        return ParsedPcm(bytes, rate, 1)
+    }
+}
+
+/**
+ * Process-scoped holder bridging VocaLabViewModel UI and EarTrainingPlaybackService
+ * so both always observe the exact same StateFlow and share the app-wide TtsAudioCache.
+ */
+object EarTrainingRuntime {
+    private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    private var sharedTtsCache: TtsAudioCache? = null
+
+    @Volatile
+    private var sharedStore: EarTrainingStore? = null
+
+    @Volatile
+    private var sharedBackend: AndroidEarTrainingSpeechBackend? = null
+
+    @Volatile
+    private var sharedCoordinator: EarTrainingPlaybackCoordinator? = null
+
+    fun ttsCache(context: Context): TtsAudioCache {
+        return sharedTtsCache ?: synchronized(this) {
+            sharedTtsCache ?: TtsAudioCache(context.applicationContext).also { sharedTtsCache = it }
+        }
+    }
+
+    fun store(context: Context): EarTrainingStore {
+        return sharedStore ?: synchronized(this) {
+            sharedStore ?: EarTrainingStore(context.applicationContext).also { sharedStore = it }
+        }
+    }
+
+    fun coordinator(context: Context): EarTrainingPlaybackCoordinator {
+        return sharedCoordinator ?: synchronized(this) {
+            sharedCoordinator ?: run {
+                val appContext = context.applicationContext
+                CurriculumCatalog.load(appContext)
+                val cache = ttsCache(appContext)
+                val earStore = store(appContext)
+                val apiKeyStore = ApiKeyStore(appContext)
+                val backend = AndroidEarTrainingSpeechBackend(
+                    context = appContext,
+                    ttsCache = cache,
+                    aiService = GeminiAiService(apiKeyStore),
+                    repository = VocaLabRepository(appContext),
+                    usageScope = runtimeScope
+                ).also { sharedBackend = it }
+                EarTrainingPlaybackCoordinator(
+                    scope = runtimeScope,
+                    backend = backend,
+                    phraseProvider = { CurriculumCatalog.phrases },
+                    onListeningSecondsElapsed = { deltaSec ->
+                        earStore.addListeningSeconds(deltaSec)
+                    }
+                ).also {
+                    it.ensurePlaylistLoaded()
+                    sharedCoordinator = it
+                }
+            }
+        }
+    }
+
+    fun updateSpeechConfig(context: Context, settings: UserSettings) {
+        coordinator(context)
+        sharedBackend?.updateSettings(settings)
+    }
+}

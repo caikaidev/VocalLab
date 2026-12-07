@@ -1,8 +1,10 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AccuracyDrillStore
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.ApiKeyStore
@@ -11,6 +13,10 @@ import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
+import com.example.data.audio.EarTrainingCategory
+import com.example.data.audio.EarTrainingPlaybackService
+import com.example.data.audio.EarTrainingRuntime
+import com.example.data.audio.EarTrainingState
 import com.example.data.audio.SessionAudioStore
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
@@ -28,6 +34,10 @@ import com.example.data.model.UsageLog
 import com.example.data.model.UsageOperation
 import com.example.data.model.UserSettings
 import com.example.data.model.WordRating
+import com.example.ui.components.AccuracyDrillItem
+import com.example.ui.components.AccuracyDrillSession
+import com.example.ui.components.AccuracyDrillStage
+import com.example.ui.components.ArchiveStatsSummary
 import com.example.ui.components.FluencyDrillSession
 import com.example.ui.components.FluencyDrillStage
 import com.example.ui.components.FluencyDrillSubStep
@@ -39,11 +49,17 @@ import com.example.ui.components.ScoreBand
 import com.example.ui.components.SpeedLadderStep
 import com.example.ui.components.StudioPracticeMode
 import com.example.ui.components.TYPING_MODE
+import com.example.ui.components.TodayReviewItem
 import com.example.ui.components.TypingPracticeUiState
 import com.example.ui.components.TypingStep
+import com.example.ui.components.advanceAccuracyDrillStep
+import com.example.ui.components.advanceAccuracyFromListen
+import com.example.ui.components.computeArchiveStats
 import com.example.ui.components.computeMastery
 import com.example.ui.components.computePhraseProgressMap
+import com.example.ui.components.computeRecentAccuracyAverage
 import com.example.ui.components.computeRecentFluencyAverage
+import com.example.ui.components.computeTodayReviewRecommendations
 import com.example.ui.components.computeTypingSessionResult
 import com.example.ui.components.computeWordMastery
 import com.example.ui.components.generateTypingExercise
@@ -51,6 +67,8 @@ import com.example.ui.components.gradeFillBlank
 import com.example.ui.components.gradeWordAssembly
 import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
+import com.example.ui.components.selectAccuracyDrillItems
+import com.example.ui.components.skipAccuracyDrillWord
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -77,14 +95,15 @@ private const val TAG = "VocaLabViewModel"
 const val USER_ACCENT_AUDIO_KEY = "user_accent_recording"
 const val FLUENCY_ENTRY_AUDIO_KEY = "fluency_entry_recording"
 const val FLUENCY_DRILL_TEMP_AUDIO_KEY = "fluency_drill_temp_recording"
+const val ACCURACY_ITEM_LOCAL_AUDIO_KEY = "accuracy_item_local_recording"
 
 fun sessionAudioPlaybackKey(sessionId: String): String = "history_session_$sessionId"
 
 enum class MainTab(val labelZh: String) {
     ACCENT("口音私教"),
     DIALOGUE("情景对话"),
-    QUOTA("额度费用"),
-    PROFILE("成长档案")
+    EAR_TRAINING("磨耳朵"),
+    PROFILE("复习")
 }
 
 data class DailyUsagePoint(
@@ -132,6 +151,7 @@ sealed interface WordLookupState {
 }
 
 class VocaLabViewModel(
+    private val appContext: Context,
     private val userId: String,
     private val repository: VocaLabRepository,
     private val apiKeyStore: ApiKeyStore,
@@ -139,7 +159,8 @@ class VocaLabViewModel(
     private val recorder: AudioRecorderManager,
     private val player: AudioPlayerManager,
     private val sessionAudioStore: SessionAudioStore,
-    private val fluencyDrillStore: FluencyDrillStore
+    private val fluencyDrillStore: FluencyDrillStore,
+    private val accuracyDrillStore: AccuracyDrillStore
 ) : ViewModel() {
 
     private data class PendingAccentAttempt(
@@ -180,6 +201,15 @@ class VocaLabViewModel(
 
     private val _selectedTab = MutableStateFlow(MainTab.ACCENT)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _showQuotaLedger = MutableStateFlow(false)
+    val showQuotaLedger: StateFlow<Boolean> = _showQuotaLedger.asStateFlow()
+
+    // Ear Training (background audio service-backed) state
+    private val earTrainingCoordinator = EarTrainingRuntime.coordinator(appContext)
+    private val earTrainingStore = EarTrainingRuntime.store(appContext)
+    val earTrainingState: StateFlow<EarTrainingState> = earTrainingCoordinator.state
+    val earTrainingTotalMinutes: StateFlow<Int> = earTrainingStore.totalMinutes
 
     // Firestore-backed streams with two-tier Flow error unwrapping
     val userSettings: StateFlow<UserSettings> = repository.observeUserSettings()
@@ -283,6 +313,34 @@ class VocaLabViewModel(
             initialValue = computePhraseProgressMap(CurriculumCatalog.phrases, emptyList())
         )
 
+    val todayReviewItems: StateFlow<List<TodayReviewItem>> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            computeTodayReviewRecommendations(
+                phrases = CurriculumCatalog.phrases,
+                sessions = sessions
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val archiveStats: StateFlow<ArchiveStatsSummary> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            computeArchiveStats(
+                phrases = CurriculumCatalog.phrases,
+                sessions = sessions
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = computeArchiveStats(CurriculumCatalog.phrases, emptyList())
+        )
+
     val phraseMastery: StateFlow<PhraseMastery> = combine(
         sessionsState,
         selectedPhrase,
@@ -384,6 +442,24 @@ class VocaLabViewModel(
     private val _drillError = MutableStateFlow<String?>(null)
     val drillError: StateFlow<String?> = _drillError.asStateFlow()
 
+    // Accuracy Drill state (reuses unscored temporary drill recording channel)
+    val accuracyDrillCount: StateFlow<Int> = accuracyDrillStore.drillCount
+    val recentAccuracyAverage: StateFlow<Int?> = sessionsState
+        .map { state ->
+            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+            computeRecentAccuracyAverage(sessions, limit = 10)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
+        )
+
+    private val _accuracyDrillSession = MutableStateFlow<AccuracyDrillSession?>(null)
+    val accuracyDrillSession: StateFlow<AccuracyDrillSession?> = _accuracyDrillSession.asStateFlow()
+
+    private var accuracyEntryWavBytes: ByteArray? = null
+
     // In-memory contextual word lookup cache keyed by (phraseId + word.lowercase)
     private val wordLookupCache = LinkedHashMap<String, WordLookupResult>()
     private var wordLookupJob: Job? = null
@@ -422,6 +498,11 @@ class VocaLabViewModel(
 
     init {
         initializeDefaultPhraseFromSessions()
+        viewModelScope.launch {
+            userSettings.collect { settings ->
+                EarTrainingRuntime.updateSpeechConfig(appContext, settings)
+            }
+        }
     }
 
     private fun initializeDefaultPhraseFromSessions() {
@@ -446,15 +527,59 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        _showQuotaLedger.value = false
         if (tab != MainTab.ACCENT) {
             dismissWordLookup()
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else if (_accuracyDrillSession.value != null) {
+                exitAccuracyDrill()
             } else if (_drillRecordingActive.value) {
                 cancelDrillRecording()
             }
         }
+        if (tab == MainTab.EAR_TRAINING) {
+            earTrainingCoordinator.ensurePlaylistLoaded()
+        }
         _selectedTab.value = tab
+    }
+
+    fun openQuotaLedger() {
+        _showQuotaLedger.value = true
+    }
+
+    fun closeQuotaLedger() {
+        _showQuotaLedger.value = false
+    }
+
+    // --- Ear Training (磨耳朵) Controls ---
+
+    fun selectEarTrainingCategory(category: EarTrainingCategory) {
+        earTrainingCoordinator.selectCategory(category)
+    }
+
+    fun setEarTrainingShuffle(enabled: Boolean) {
+        earTrainingCoordinator.setShuffleEnabled(enabled)
+    }
+
+    fun toggleEarTrainingPlayPause() {
+        if (!earTrainingState.value.isPlaying) {
+            player.stop()
+            EarTrainingRuntime.updateSpeechConfig(appContext, userSettings.value)
+        }
+        EarTrainingPlaybackService.togglePlayPause(appContext)
+    }
+
+    fun nextEarTrainingPhrase() {
+        earTrainingCoordinator.next()
+    }
+
+    fun previousEarTrainingPhrase() {
+        earTrainingCoordinator.previous()
+    }
+
+    fun stopEarTraining() {
+        EarTrainingPlaybackService.stopPlayback(appContext)
     }
 
     fun clearToast() {
@@ -477,6 +602,8 @@ class VocaLabViewModel(
     fun selectPhrase(phrase: PracticePhrase) {
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
+        } else if (_accuracyDrillSession.value != null) {
+            exitAccuracyDrill()
         } else {
             stopDrillPlaybackAndClearTemp()
         }
@@ -491,6 +618,19 @@ class VocaLabViewModel(
         _accentError.value = null
         if (_studioPracticeMode.value == StudioPracticeMode.TYPING) {
             resetTypingExercise()
+        }
+    }
+
+    fun startReviewPractice(item: TodayReviewItem) {
+        selectTab(MainTab.ACCENT)
+        if (_studioPracticeMode.value != StudioPracticeMode.ACCENT) {
+            switchStudioPracticeMode(StudioPracticeMode.ACCENT)
+        }
+        val phrase = item.phrase
+        if (phrase != null) {
+            selectPhrase(phrase)
+        } else {
+            applyCustomSentence(item.targetText)
         }
     }
 
@@ -511,6 +651,8 @@ class VocaLabViewModel(
         if (cleaned.isNotEmpty()) {
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else if (_accuracyDrillSession.value != null) {
+                exitAccuracyDrill()
             } else {
                 stopDrillPlaybackAndClearTemp()
             }
@@ -530,6 +672,8 @@ class VocaLabViewModel(
     fun clearCustomSentence() {
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
+        } else if (_accuracyDrillSession.value != null) {
+            exitAccuracyDrill()
         } else {
             stopDrillPlaybackAndClearTemp()
         }
@@ -557,6 +701,8 @@ class VocaLabViewModel(
             }
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else if (_accuracyDrillSession.value != null) {
+                exitAccuracyDrill()
             } else {
                 stopDrillPlaybackAndClearTemp()
             }
@@ -878,12 +1024,15 @@ class VocaLabViewModel(
     // --- Accent Studio Recording & Scoring ---
 
     fun toggleAccentRecording() {
-        if (_studioPracticeMode.value == StudioPracticeMode.TYPING) return
-        if (_customSentence.value.isBlank() &&
-            _selectedPhrase.value.level == PhraseLevel.DAILY &&
-            !_dailyTargetRevealed.value
-        ) {
-            return
+        val inAccuracyRetest = _accuracyDrillSession.value?.stage == AccuracyDrillStage.RETEST
+        if (!inAccuracyRetest) {
+            if (_studioPracticeMode.value == StudioPracticeMode.TYPING) return
+            if (_customSentence.value.isBlank() &&
+                _selectedPhrase.value.level == PhraseLevel.DAILY &&
+                !_dailyTargetRevealed.value
+            ) {
+                return
+            }
         }
         if (_accentAnalyzing.value || _dialogueRecordingActive.value || _drillRecordingActive.value) return
         initialPhraseInitialized = true
@@ -930,11 +1079,14 @@ class VocaLabViewModel(
             latestAccentWavBytes = recorded.wavBytes
             _hasLatestAccentRecording.value = true
             _latestAccentDurationSec.value = recorded.durationSeconds.toFloat()
+            val accuracyRetestItem = _accuracyDrillSession.value
+                ?.takeIf { it.stage == AccuracyDrillStage.RETEST }
+                ?.retestItem
             pendingAccentAttempt = PendingAccentAttempt(
                 wavBytes = recorded.wavBytes,
                 durationSeconds = recorded.durationSeconds,
-                targetText = currentTargetSentence(),
-                title = currentTargetTitle()
+                targetText = accuracyRetestItem?.sentenceText ?: currentTargetSentence(),
+                title = accuracyRetestItem?.sentenceTitle ?: currentTargetTitle()
             )
             scoreLatestAccentRecording()
         }
@@ -962,7 +1114,12 @@ class VocaLabViewModel(
                 accent = settings.accentEnum,
                 settings = settings
             )
-            _latestReport.value = report
+            val activeAccuracyDrill = _accuracyDrillSession.value
+            val isAccuracyRetest = activeAccuracyDrill != null &&
+                activeAccuracyDrill.stage == AccuracyDrillStage.RETEST
+            if (!isAccuracyRetest || attempt.targetText == currentTargetSentence()) {
+                _latestReport.value = report
+            }
             _accentScoreFailed.value = false
             pendingAccentAttempt = null
             val activeDrill = _fluencyDrillSession.value
@@ -971,6 +1128,13 @@ class VocaLabViewModel(
                 _fluencyDrillSession.value = activeDrill.copy(retestReport = report)
                 if (isFirstRetest) {
                     fluencyDrillStore.incrementDrillCount()
+                }
+            }
+            if (isAccuracyRetest && activeAccuracyDrill != null) {
+                val isFirstRetest = activeAccuracyDrill.retestReport == null
+                _accuracyDrillSession.value = activeAccuracyDrill.copy(retestReport = report)
+                if (isFirstRetest) {
+                    accuracyDrillStore.incrementDrillCount()
                 }
             }
             recordUsageAsync(report.usage)
@@ -1241,14 +1405,16 @@ class VocaLabViewModel(
         if (!_drillRecordingActive.value) return
         _drillRecordingActive.value = false
         val startedInFluencyDrill = _fluencyDrillSession.value != null
+        val startedInAccuracyDrill = _accuracyDrillSession.value != null
         val startedPhraseId = _selectedPhrase.value.id
         drillStopJob?.cancel()
         drillStopJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
-            val stillValid = if (startedInFluencyDrill) {
-                _fluencyDrillSession.value != null
-            } else {
-                _fluencyDrillSession.value == null &&
+            val stillValid = when {
+                startedInFluencyDrill -> _fluencyDrillSession.value != null
+                startedInAccuracyDrill -> _accuracyDrillSession.value != null
+                else -> _fluencyDrillSession.value == null &&
+                    _accuracyDrillSession.value == null &&
                     _customSentence.value.isBlank() &&
                     _studioPracticeMode.value == StudioPracticeMode.ACCENT &&
                     _selectedPhrase.value.id == startedPhraseId
@@ -1309,6 +1475,137 @@ class VocaLabViewModel(
         cancelDrillRecording()
         clearDrillTempRecording()
         _drillError.value = null
+    }
+
+    // --- Accuracy Drill Session (Reuses Unscored Drill Recording Channel) ---
+
+    fun startAccuracyDrill(currentReport: PronunciationReport) {
+        if (_fluencyDrillSession.value != null) {
+            exitFluencyDrill()
+        }
+        dismissWordLookup()
+        player.stop()
+        cancelDrillRecording()
+        clearDrillTempRecording()
+        _drillError.value = null
+        _accentError.value = null
+
+        val inMemoryBytes = latestAccentWavBytes?.takeIf { it.isNotEmpty() }
+        accuracyEntryWavBytes = inMemoryBytes?.copyOf()
+
+        val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+        val items = selectAccuracyDrillItems(
+            sessions = sessions,
+            currentReport = currentReport,
+            phrases = CurriculumCatalog.phrases,
+            hasEntryMemoryAudio = accuracyEntryWavBytes != null,
+            sessionHasLocalAudio = { sessionId -> sessionAudioStore.exists(sessionId) }
+        )
+
+        _accuracyDrillSession.value = AccuracyDrillSession(
+            items = items,
+            entryAccuracyScore = currentReport.accuracyScore.coerceIn(0, 100)
+        )
+    }
+
+    fun exitAccuracyDrill() {
+        val active = _accuracyDrillSession.value
+        player.stop()
+        cancelDrillRecording()
+        if (active != null && active.stage == AccuracyDrillStage.RETEST) {
+            if (_accentRecordingActive.value) {
+                cancelRecording()
+            }
+            if (_accentAnalyzing.value) {
+                accentScoringJob?.cancel()
+                accentScoringJob = null
+                pendingAccentAttempt = null
+                _accentAnalyzing.value = false
+                _accentScoreFailed.value = false
+                _accentError.value = null
+            }
+        }
+        clearDrillTempRecording()
+        accuracyEntryWavBytes = null
+        _drillError.value = null
+        _accuracyDrillSession.value = null
+    }
+
+    fun advanceAccuracyToDrill() {
+        val session = _accuracyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        _accuracyDrillSession.value = advanceAccuracyFromListen(session)
+    }
+
+    fun advanceAccuracyStep() {
+        val session = _accuracyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        val next = advanceAccuracyDrillStep(session)
+        if (next.stage == AccuracyDrillStage.RETEST && session.stage != AccuracyDrillStage.RETEST) {
+            _accentError.value = null
+            _accentScoreFailed.value = false
+        }
+        _accuracyDrillSession.value = next
+    }
+
+    fun skipAccuracyCurrentWord() {
+        val session = _accuracyDrillSession.value ?: return
+        stopDrillPlaybackAndClearTemp()
+        val next = skipAccuracyDrillWord(session)
+        if (next.stage == AccuracyDrillStage.RETEST && session.stage != AccuracyDrillStage.RETEST) {
+            _accentError.value = null
+            _accentScoreFailed.value = false
+        }
+        _accuracyDrillSession.value = next
+    }
+
+    fun playAccuracyItemLocalRecording(item: AccuracyDrillItem) {
+        if (player.playingKey.value == ACCURACY_ITEM_LOCAL_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        if (item.useEntryMemoryAudio) {
+            val inMemory = accuracyEntryWavBytes
+            if (inMemory != null && inMemory.isNotEmpty()) {
+                player.playPcmOrWav(
+                    scope = viewModelScope,
+                    key = ACCURACY_ITEM_LOCAL_AUDIO_KEY,
+                    audioBytes = inMemory,
+                    mimeType = "audio/wav",
+                    slowMode = false,
+                    onError = { msg -> _toastMessage.value = msg }
+                )
+                return
+            }
+        }
+        val sessionId = item.localAudioSessionId
+        if (sessionId.isNullOrBlank()) {
+            _toastMessage.value = "暂无该原句的本地录音可回放。"
+            return
+        }
+        viewModelScope.launch {
+            val wavBytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = sessionAudioStore.file(sessionId)
+                    if (file.isFile && file.length() > 0L) file.readBytes() else null
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to read accuracy drill local audio for $sessionId", err)
+                }.getOrNull()
+            }
+            if (wavBytes == null || wavBytes.isEmpty()) {
+                _toastMessage.value = "未找到该原句的本地录音文件。"
+                return@launch
+            }
+            if (_accuracyDrillSession.value == null) return@launch
+            player.playPcmOrWav(
+                scope = viewModelScope,
+                key = ACCURACY_ITEM_LOCAL_AUDIO_KEY,
+                audioBytes = wavBytes,
+                mimeType = "audio/wav",
+                slowMode = false,
+                onError = { msg -> _toastMessage.value = msg }
+            )
+        }
     }
 
     // --- Dialogue Coach ---
@@ -1931,6 +2228,7 @@ class VocaLabViewModel(
         drillTempWavBytes = null
         fluencyEntryWavBytes = null
         fluencyEntrySessionId = null
+        accuracyEntryWavBytes = null
         recorder.cancelRecording()
         player.release()
         super.onCleared()

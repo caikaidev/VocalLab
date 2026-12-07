@@ -26,9 +26,11 @@ import java.util.Locale
 
 private const val TAG = "AudioPlayerManager"
 
-class AudioPlayerManager(context: Context) {
+class AudioPlayerManager(
+    context: Context,
+    val ttsCache: TtsAudioCache = TtsAudioCache(context.applicationContext)
+) {
     private val appContext = context.applicationContext
-    val ttsCache: TtsAudioCache = TtsAudioCache(appContext)
 
     private val _playingKey = MutableStateFlow<String?>(null)
     val playingKey: StateFlow<String?> = _playingKey.asStateFlow()
