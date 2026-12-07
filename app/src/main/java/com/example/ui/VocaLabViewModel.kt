@@ -1490,7 +1490,14 @@ class VocaLabViewModel(
         _drillError.value = null
         _accentError.value = null
 
-        val inMemoryBytes = latestAccentWavBytes?.takeIf { it.isNotEmpty() }
+        val entrySentence = currentTargetSentence().trim()
+        val entryTitle = currentTargetTitle().trim()
+        val reportMatchesCurrentSentence = currentReport.targetText.trim() == entrySentence
+        val inMemoryBytes = if (reportMatchesCurrentSentence) {
+            latestAccentWavBytes?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         accuracyEntryWavBytes = inMemoryBytes?.copyOf()
 
         val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
@@ -1499,12 +1506,16 @@ class VocaLabViewModel(
             currentReport = currentReport,
             phrases = CurriculumCatalog.phrases,
             hasEntryMemoryAudio = accuracyEntryWavBytes != null,
-            sessionHasLocalAudio = { sessionId -> sessionAudioStore.exists(sessionId) }
+            sessionHasLocalAudio = { sessionId -> sessionAudioStore.exists(sessionId) },
+            currentSentenceText = entrySentence,
+            currentSentenceTitle = entryTitle
         )
 
         _accuracyDrillSession.value = AccuracyDrillSession(
             items = items,
-            entryAccuracyScore = currentReport.accuracyScore.coerceIn(0, 100)
+            entryAccuracyScore = currentReport.accuracyScore.coerceIn(0, 100),
+            entrySentenceText = entrySentence,
+            entrySentenceTitle = entryTitle
         )
     }
 
@@ -1565,7 +1576,11 @@ class VocaLabViewModel(
             return
         }
         if (item.useEntryMemoryAudio) {
-            val inMemory = accuracyEntryWavBytes
+            val activeSession = _accuracyDrillSession.value
+            val entrySentence = activeSession?.entrySentenceText?.trim().orEmpty()
+            val matchesEntrySentence = entrySentence.isNotEmpty() &&
+                item.sentenceText.trim() == entrySentence
+            val inMemory = if (matchesEntrySentence) accuracyEntryWavBytes else null
             if (inMemory != null && inMemory.isNotEmpty()) {
                 player.playPcmOrWav(
                     scope = viewModelScope,

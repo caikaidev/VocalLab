@@ -1240,10 +1240,16 @@ private fun AccuracyRetestStage(
 
     if (retestReport != null) {
         val semantic = LocalSemanticScoreColors.current
-        val summary = remember(baselineScore, retestReport.accuracyScore) {
+        val differentRetestTitle = if (session.isRetestDifferentFromEntry) {
+            retestItem.sentenceTitle.trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val summary = remember(baselineScore, retestReport.accuracyScore, differentRetestTitle) {
             buildAccuracyRetestSummary(
                 entryAccuracyScore = baselineScore,
-                retestAccuracyScore = retestReport.accuracyScore
+                retestAccuracyScore = retestReport.accuracyScore,
+                retestSentenceTitle = differentRetestTitle
             )
         }
 
