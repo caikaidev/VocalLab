@@ -84,7 +84,8 @@ enum class ReportPrimaryActionKind {
     NEXT_PHRASE,
     PLAY_DEMO,
     FOCUS_WEAKEST_WORD,
-    FLUENCY_DRILL
+    FLUENCY_DRILL,
+    ACCURACY_DRILL
 }
 
 data class ReportPrimaryActionSpec(
@@ -99,7 +100,7 @@ fun resolveReportPrimaryAction(
     val weakestDimension = weakestScoreDimension(report)
 
     fun actionForDimension(dim: ScoreDimension): ReportPrimaryActionSpec = when (dim) {
-        ScoreDimension.ACCURACY -> ReportPrimaryActionSpec("逐词纠错", ReportPrimaryActionKind.FOCUS_WEAKEST_WORD)
+        ScoreDimension.ACCURACY -> ReportPrimaryActionSpec("准确度专练", ReportPrimaryActionKind.ACCURACY_DRILL)
         ScoreDimension.FLUENCY -> ReportPrimaryActionSpec("流利度专练", ReportPrimaryActionKind.FLUENCY_DRILL)
         ScoreDimension.INTONATION, ScoreDimension.RHYTHM ->
             ReportPrimaryActionSpec("影子跟读（听示范）", ReportPrimaryActionKind.PLAY_DEMO)
@@ -300,6 +301,7 @@ fun ReportAudioComparisonRow(
 fun ReportDimensionBarsColumn(
     report: PronunciationReport,
     weakestDimension: ScoreDimension,
+    onStartAccuracyDrill: () -> Unit,
     onStartFluencyDrill: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -310,7 +312,9 @@ fun ReportDimensionBarsColumn(
         DimensionScoreBar(
             label = "音素准确",
             score = report.accuracyScore,
-            isWeakest = weakestDimension == ScoreDimension.ACCURACY
+            isWeakest = weakestDimension == ScoreDimension.ACCURACY,
+            onClick = onStartAccuracyDrill,
+            modifier = Modifier.testTag("accuracy_dimension_row")
         )
         DimensionScoreBar(
             label = "语流连贯",
@@ -776,6 +780,7 @@ fun PronunciationReportBottomSheet(
     onPlayWord: (String) -> Unit,
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
+    onStartAccuracyDrill: () -> Unit,
     onStartFluencyDrill: () -> Unit,
     onFocusWeakestWord: () -> Unit,
     onChatAboutTopic: (() -> Unit)? = null,
@@ -803,6 +808,7 @@ fun PronunciationReportBottomSheet(
         ReportPrimaryActionKind.PLAY_DEMO -> onPlayDemo
         ReportPrimaryActionKind.FOCUS_WEAKEST_WORD -> onFocusWeakestWord
         ReportPrimaryActionKind.FLUENCY_DRILL -> onStartFluencyDrill
+        ReportPrimaryActionKind.ACCURACY_DRILL -> onStartAccuracyDrill
     }
 
     val reducedMotion = isSystemReducedMotionEnabled(context)
@@ -979,6 +985,7 @@ fun PronunciationReportBottomSheet(
                         ReportDimensionBarsColumn(
                             report = report,
                             weakestDimension = weakestDimension,
+                            onStartAccuracyDrill = onStartAccuracyDrill,
                             onStartFluencyDrill = onStartFluencyDrill,
                             modifier = Modifier.fillMaxWidth()
                         )

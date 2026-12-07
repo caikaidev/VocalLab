@@ -157,6 +157,7 @@ import com.example.ui.components.ReportWordFeedbackSection
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.StudioPracticeMode
 import com.example.ui.components.StudioPracticeModeSwitcher
+import com.example.ui.components.TodayReviewSection
 import com.example.ui.components.TypingPracticeCardContent
 import com.example.ui.components.WordHit
 import com.example.ui.components.buildReportFocusSentence
@@ -209,8 +210,10 @@ fun AccentStudioScreen(
     val masteredTexts by viewModel.masteredTargetTexts.collectAsStateWithLifecycle()
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
+    val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
+    val accuracyDrillSession by viewModel.accuracyDrillSession.collectAsStateWithLifecycle()
     val dailyTargetRevealed by viewModel.dailyTargetRevealed.collectAsStateWithLifecycle()
     val isDrillRecording by viewModel.drillRecordingActive.collectAsStateWithLifecycle()
     val hasDrillTempRecording by viewModel.hasDrillTempRecording.collectAsStateWithLifecycle()
@@ -264,12 +267,12 @@ fun AccentStudioScreen(
         }
     }
 
-    LaunchedEffect(activeReport, fluencyDrillSession) {
+    LaunchedEffect(activeReport, fluencyDrillSession, accuracyDrillSession) {
         if (activeReport == null) {
             reportCardVisible = false
             showReportSheet = false
             sheetRevealPending = false
-        } else if (fluencyDrillSession != null) {
+        } else if (fluencyDrillSession != null || accuracyDrillSession != null) {
             displayedReport = activeReport
             reportCardVisible = true
             showReportSheet = false
@@ -389,6 +392,9 @@ fun AccentStudioScreen(
             entryFluencyScore = targetReport.fluencyScore
         )
     }
+    val startAccuracyDrillForReport: (PronunciationReport) -> Unit = { targetReport ->
+        viewModel.startAccuracyDrill(currentReport = targetReport)
+    }
     val focusWeakestWordForReport: (PronunciationReport) -> Unit = { targetReport ->
         val weakestWord = targetReport.wordFeedbacks.maxByOrNull { wf ->
             when (wf.rating) {
@@ -405,7 +411,12 @@ fun AccentStudioScreen(
     }
 
     val activeSheetReport = sheetReport
-    if (!isTypingMode && showReportSheet && activeSheetReport != null && fluencyDrillSession == null) {
+    if (!isTypingMode &&
+        showReportSheet &&
+        activeSheetReport != null &&
+        fluencyDrillSession == null &&
+        accuracyDrillSession == null
+    ) {
         PronunciationReportBottomSheet(
             report = activeSheetReport,
             settings = settings,
@@ -423,6 +434,10 @@ fun AccentStudioScreen(
                 nextPhraseAction()
             },
             onPlayDemo = playDemoAction,
+            onStartAccuracyDrill = {
+                dismissReportSheet()
+                startAccuracyDrillForReport(activeSheetReport)
+            },
             onStartFluencyDrill = {
                 dismissReportSheet()
                 startFluencyDrillForReport(activeSheetReport)
@@ -515,6 +530,17 @@ fun AccentStudioScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Today Review recommendations (T27) — hidden automatically when empty
+            if (todayReviewItems.isNotEmpty()) {
+                item(key = "accent_today_review_section") {
+                    TodayReviewSection(
+                        items = todayReviewItems,
+                        onStartPractice = { viewModel.startReviewPractice(it) },
+                        compact = true
+                    )
+                }
+            }
+
             // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
             item {
                 Row(
@@ -1062,7 +1088,11 @@ fun AccentStudioScreen(
                             }
                         }
 
-                        if (isDailyPhrase && hasDrillTempRecording && fluencyDrillSession == null) {
+                        if (isDailyPhrase &&
+                            hasDrillTempRecording &&
+                            fluencyDrillSession == null &&
+                            accuracyDrillSession == null
+                        ) {
                             val isReplayingRetell = playingKey == FLUENCY_DRILL_TEMP_AUDIO_KEY
                             Surface(
                                 color = if (isReplayingRetell) {
@@ -1266,6 +1296,7 @@ fun AccentStudioScreen(
                             onPlayWord = playWordAction,
                             onNextPhrase = nextPhraseAction,
                             onPlayDemo = playDemoAction,
+                            onStartAccuracyDrill = { startAccuracyDrillForReport(currentReport) },
                             onStartFluencyDrill = { startFluencyDrillForReport(currentReport) },
                             onFocusWeakestWord = { focusWeakestWordForReport(currentReport) },
                             onChatAboutTopic = chatAboutTopicAction
@@ -1310,6 +1341,15 @@ fun AccentStudioScreen(
                 session = drillSession,
                 viewModel = viewModel,
                 onExit = { viewModel.exitFluencyDrill() },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        accuracyDrillSession?.let { drillSession ->
+            AccuracyDrillOverlay(
+                session = drillSession,
+                viewModel = viewModel,
+                onExit = { viewModel.exitAccuracyDrill() },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -2094,6 +2134,7 @@ private fun PronunciationReportCard(
     onPlayWord: (String) -> Unit,
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
+    onStartAccuracyDrill: () -> Unit,
     onStartFluencyDrill: () -> Unit,
     onFocusWeakestWord: () -> Unit,
     onChatAboutTopic: (() -> Unit)? = null
@@ -2112,6 +2153,7 @@ private fun PronunciationReportCard(
         ReportPrimaryActionKind.PLAY_DEMO -> onPlayDemo
         ReportPrimaryActionKind.FOCUS_WEAKEST_WORD -> onFocusWeakestWord
         ReportPrimaryActionKind.FLUENCY_DRILL -> onStartFluencyDrill
+        ReportPrimaryActionKind.ACCURACY_DRILL -> onStartAccuracyDrill
     }
 
     Surface(
@@ -2154,6 +2196,7 @@ private fun PronunciationReportCard(
                 ReportDimensionBarsColumn(
                     report = report,
                     weakestDimension = weakestDimension,
+                    onStartAccuracyDrill = onStartAccuracyDrill,
                     onStartFluencyDrill = onStartFluencyDrill,
                     modifier = Modifier.weight(1f)
                 )

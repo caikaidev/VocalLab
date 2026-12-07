@@ -27,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -74,14 +76,14 @@ import com.example.data.model.TtsEngineMode
 import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.sessionAudioPlaybackKey
-import com.example.ui.components.AccentTrendChart
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
+import com.example.ui.components.ArchiveStatsSection
 import com.example.ui.components.DimensionScoreBar
 import com.example.ui.components.TYPING_MODE
+import com.example.ui.components.TodayReviewSection
 import com.example.ui.components.colorFor
-import com.example.ui.components.computeProfileVoiceStats
 import com.example.ui.components.computeWordMastery
 import com.example.ui.components.containerColorFor
 import com.example.ui.components.scoreBand
@@ -97,6 +99,7 @@ fun ProfileScreen(
     userDisplayName: String,
     userEmail: String,
     viewModel: VocaLabViewModel,
+    onOpenQuotaLedger: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -107,6 +110,8 @@ fun ProfileScreen(
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
+    val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
+    val archiveStats by viewModel.archiveStats.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
@@ -151,12 +156,6 @@ fun ProfileScreen(
         )
     }
 
-    val voiceStats = remember(sessions) {
-        computeProfileVoiceStats(sessions)
-    }
-    val avgScore = voiceStats.avgScore
-    val bestScore = voiceStats.bestScore
-    val recentTrendScores = voiceStats.recentTrendScores
     val wordMastery = remember(sessions) {
         computeWordMastery(sessions)
     }
@@ -219,45 +218,23 @@ fun ProfileScreen(
             }
         }
 
-        // 2. Learning Stats & Trend Curve
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        MetricTile("累计练习", "${sessions.size} 次")
-                        MetricTile("平均口音", if (voiceStats.voiceSessionCount == 0) "—" else "$avgScore 分")
-                        MetricTile("最高得分", if (voiceStats.voiceSessionCount == 0) "—" else "$bestScore 分")
-                    }
-
-                    if (recentTrendScores.isNotEmpty()) {
-                        Text(
-                            text = "近期口音成长曲线",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        AccentTrendChart(scores = recentTrendScores)
-                    } else {
-                        Text(
-                            text = "完成首次口音跟读或情景对话后，这里将展示你的口音进步曲线。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+        // 2. Today Review Recommendations (T27) — review-first priority; hidden when empty
+        if (todayReviewItems.isNotEmpty()) {
+            item(key = "review_today_recommendations") {
+                TodayReviewSection(
+                    items = todayReviewItems,
+                    onStartPractice = { viewModel.startReviewPractice(it) },
+                    compact = false
+                )
             }
+        }
+
+        // 2.5 Archive Statistics (T11) — secondary tier, derived from ACCENT sessions only
+        item(key = "review_archive_stats") {
+            ArchiveStatsSection(
+                stats = archiveStats,
+                onOpenSessionDetail = { session -> selectedSession = session }
+            )
         }
 
         // 3. Weak Words Pronunciation Bank
@@ -458,7 +435,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "账号与云端同步",
+                                text = "账号、额度与云端同步",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -487,6 +464,65 @@ fun ProfileScreen(
                                     .padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                Surface(
+                                    onClick = onOpenQuotaLedger,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_quota_ledger_entry")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                                contentDescription = "额度与费用明细",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "额度与费用明细",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "查看 API Token 消耗、月度预算与计费单价",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "打开额度与费用明细",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -630,22 +666,6 @@ fun ProfileScreen(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
-    }
-}
-
-@Composable
-private fun MetricTile(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
