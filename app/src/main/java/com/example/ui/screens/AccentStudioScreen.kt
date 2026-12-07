@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -16,10 +17,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -739,91 +742,121 @@ fun AccentStudioScreen(
                             val hasExpandableDetails = selectedPhrase.chineseMeaning.isNotBlank() ||
                                 selectedPhrase.focusHintZh.isNotBlank()
                             if (hasExpandableDetails) {
-                                Surface(
-                                    color = if (showPhraseDetails) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    border = BorderStroke(
-                                        width = 1.dp,
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
                                         color = if (showPhraseDetails) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                         } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { showPhraseDetails = !showPhraseDetails }
-                                        .testTag("toggle_phrase_details_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = if (showPhraseDetails) "收起释义" else "释义",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(
+                                            width = 1.dp,
                                             color = if (showPhraseDetails) {
-                                                MaterialTheme.colorScheme.primary
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                             } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                MaterialTheme.colorScheme.outlineVariant
                                             }
-                                        )
-                                        Icon(
-                                            imageVector = if (showPhraseDetails) {
-                                                Icons.Rounded.ExpandLess
-                                            } else {
-                                                Icons.Rounded.ExpandMore
-                                            },
-                                            contentDescription = if (showPhraseDetails) "收起释义与讲解" else "展开释义与讲解",
-                                            tint = if (showPhraseDetails) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = showPhraseDetails) {
-                                    Column(
+                                        ),
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("phrase_details_content"),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable { showPhraseDetails = !showPhraseDetails }
+                                            .testTag("toggle_phrase_details_button")
                                     ) {
-                                        if (selectedPhrase.chineseMeaning.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
                                             Text(
-                                                text = selectedPhrase.chineseMeaning,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = if (showPhraseDetails) "收起释义" else "释义",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (showPhraseDetails) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                            Icon(
+                                                imageVector = if (showPhraseDetails) {
+                                                    Icons.Rounded.ExpandLess
+                                                } else {
+                                                    Icons.Rounded.ExpandMore
+                                                },
+                                                contentDescription = if (showPhraseDetails) "收起释义与讲解" else "展开释义与讲解",
+                                                tint = if (showPhraseDetails) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
+                                    }
 
-                                        if (selectedPhrase.focusHintZh.isNotBlank()) {
-                                            // Minimalist inline accent hint with a thin accent bar
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.Top,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .padding(top = 4.dp)
-                                                        .width(2.dp)
-                                                        .height(14.dp)
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
-                                                )
+                                    AnimatedVisibility(
+                                        visible = showPhraseDetails,
+                                        enter = expandVertically(
+                                            animationSpec = tween(
+                                                durationMillis = 280,
+                                                easing = FastOutSlowInEasing
+                                            ),
+                                            expandFrom = Alignment.Top
+                                        ) + fadeIn(
+                                            animationSpec = tween(
+                                                durationMillis = 220,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ),
+                                        exit = shrinkVertically(
+                                            animationSpec = tween(
+                                                durationMillis = 280,
+                                                easing = FastOutSlowInEasing
+                                            ),
+                                            shrinkTowards = Alignment.Top
+                                        ) + fadeOut(
+                                            animationSpec = tween(
+                                                durationMillis = 180,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ),
+                                        label = "phrase_details_visibility"
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 12.dp)
+                                                .testTag("phrase_details_content"),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (selectedPhrase.chineseMeaning.isNotBlank()) {
                                                 Text(
-                                                    text = selectedPhrase.focusHintZh,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.outline
+                                                    text = selectedPhrase.chineseMeaning,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+
+                                            if (selectedPhrase.focusHintZh.isNotBlank()) {
+                                                // Minimalist inline accent hint with a thin accent bar
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.Top,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(top = 4.dp)
+                                                            .width(2.dp)
+                                                            .height(14.dp)
+                                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                                                    )
+                                                    Text(
+                                                        text = selectedPhrase.focusHintZh,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.outline
+                                                    )
+                                                }
                                             }
                                         }
                                     }
