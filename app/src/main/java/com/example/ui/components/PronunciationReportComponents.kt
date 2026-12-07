@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PronunciationReport
@@ -667,6 +671,52 @@ fun ReportTranscriptSection(
 }
 
 @Composable
+fun ReportActionButtons(
+    primaryLabel: String,
+    onPrimaryClick: () -> Unit,
+    primaryButtonTestTag: String,
+    onChatAboutTopic: (() -> Unit)? = null,
+    secondaryButtonTestTag: String = "report_chat_topic_button",
+    primaryButtonHeight: Dp? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Button(
+            onClick = onPrimaryClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (primaryButtonHeight != null) Modifier.height(primaryButtonHeight) else Modifier)
+                .testTag(primaryButtonTestTag)
+        ) {
+            Text(text = primaryLabel)
+        }
+
+        if (onChatAboutTopic != null) {
+            TextButton(
+                onClick = onChatAboutTopic,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.testTag(secondaryButtonTestTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Forum,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "用这个主题聊聊",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ReportUsageFooter(
     report: PronunciationReport,
     settings: UserSettings,
@@ -728,6 +778,7 @@ fun PronunciationReportBottomSheet(
     onPlayDemo: () -> Unit,
     onStartFluencyDrill: () -> Unit,
     onFocusWeakestWord: () -> Unit,
+    onChatAboutTopic: (() -> Unit)? = null,
     animateScoreReveal: Boolean,
     scoreRevealDelayMillis: Long,
     onScoreRevealComplete: () -> Unit,
@@ -1000,16 +1051,20 @@ fun PronunciationReportBottomSheet(
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Button(
-                        onClick = primaryActionClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp)
-                            .height(48.dp)
-                            .testTag("report_sheet_primary_action_button")
-                    ) {
-                        Text(text = primaryAction.label)
-                    }
+                    ReportActionButtons(
+                        primaryLabel = primaryAction.label,
+                        onPrimaryClick = primaryActionClick,
+                        primaryButtonTestTag = "report_sheet_primary_action_button",
+                        onChatAboutTopic = onChatAboutTopic,
+                        secondaryButtonTestTag = "report_sheet_chat_topic_button",
+                        primaryButtonHeight = 48.dp,
+                        modifier = Modifier.padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 12.dp,
+                            bottom = if (onChatAboutTopic != null) 8.dp else 12.dp
+                        )
+                    )
                 }
             }
         }

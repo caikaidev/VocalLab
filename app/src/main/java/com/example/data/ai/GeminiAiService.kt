@@ -76,6 +76,12 @@ data class DialogueEvaluationResult(
     val usage: TokenUsageResult
 )
 
+data class DialogueOpeningResult(
+    val coachReplyEn: String,
+    val coachReplyZh: String,
+    val usage: TokenUsageResult
+)
+
 data class SynthesizedSpeech(
     val audioBytes: ByteArray,
     val mimeType: String,
@@ -126,6 +132,69 @@ internal fun parseWordLookupJson(word: String, rawText: String): WordLookupResul
 
 private fun JSONObject.optCleanString(key: String): String =
     if (isNull(key)) "" else optString(key, "").trim()
+
+internal fun buildDialogueOpeningPrompt(
+    scenario: DialogueScenario,
+    seedPhraseText: String,
+    accentSpec: String
+): String {
+    val cleanedSeed = seedPhraseText.trim()
+    return """
+        Scenario: ${scenario.titleZh} — ${scenario.roleDescription}
+        Target Accent Benchmark: $accentSpec
+        Learner's recently shadowed sentence: "$cleanedSeed"
+
+        The learner just finished shadowing the sentence above and wants to practice using it in a real conversation.
+        Open a brand-new conversation in character (1-2 natural English sentences) and end with EXACTLY ONE focused opening question centered on the topic of that sentence so the learner can naturally use it in their reply.
+        Subsequent turns will follow the normal coaching rules (at most 1 highest-impact correction + 1 follow-up question per turn).
+    """.trimIndent()
+}
+
+internal fun buildDialogueTurnPrompt(
+    scenario: DialogueScenario,
+    recentHistory: String,
+    accentSpec: String,
+    seedPhraseText: String? = null
+): String {
+    val cleanedSeed = seedPhraseText?.trim().orEmpty()
+    val seedContextSection = if (cleanedSeed.isNotEmpty()) {
+        "\nShadowing Context: The learner just practiced shadowing this sentence before starting this conversation: \"$cleanedSeed\". Keep the dialogue naturally connected to this topic while strictly following the coaching rules (only 1 highest-impact tip + 1 follow-up question per turn)."
+    } else {
+        ""
+    }
+    return """
+        Scenario: ${scenario.titleZh} — ${scenario.roleDescription}
+        Target Accent Benchmark: $accentSpec$seedContextSection
+        Conversation so far:
+        $recentHistory
+
+        Listen to the learner's latest spoken audio response, grade their accent and pronunciation, suggest a more natural phrasing if helpful, and reply in character.
+    """.trimIndent()
+}
+
+internal fun parseDialogueOpeningJson(rawText: String): Pair<String, String> {
+    val trimmed = rawText.trim()
+    if (trimmed.isEmpty()) {
+        throw IllegalStateException("模型未返回开场提问")
+    }
+    val normalizedJsonText = if (trimmed.startsWith("```")) {
+        trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    } else {
+        trimmed
+    }
+    val json = JSONObject(normalizedJsonText)
+    val replyEn = json.optCleanString("coachReplyEn")
+    val replyZh = json.optCleanString("coachReplyZh")
+    if (replyEn.isEmpty()) {
+        throw IllegalStateException("模型未返回有效的英文开场提问")
+    }
+    return replyEn to replyZh
+}
 
 class GeminiAiService(
     private val apiKeyStore: ApiKeyStore,
@@ -185,6 +254,13 @@ class GeminiAiService(
         )
     )
 
+    private val dialogueOpeningSchema = Schema.obj(
+        properties = mapOf(
+            "coachReplyEn" to Schema.string(description = "Natural, concise opening line in English (1-2 sentences) ending with exactly one question centered on the learner's shadowed sentence"),
+            "coachReplyZh" to Schema.string(description = "Natural Simplified Chinese translation of coachReplyEn")
+        )
+    )
+
     private fun buildStructuredModel(
         modelName: String,
         level: ThinkingLevel,
@@ -228,6 +304,12 @@ class GeminiAiService(
             "For meaningZh: give a concise Simplified Chinese meaning tailored to how the word is used in this exact sentence (brief part of speech allowed, e.g. 'v. 实现；落实'). " +
             "For tipZh: optionally provide one short practical usage or pronunciation note in Simplified Chinese (under 24 Chinese characters), or return \"\" if unnecessary."
 
+    private val dialogueOpeningSystemPrompt =
+        "You are VocaLab, a focused English conversation partner and accent coach. " +
+            "The learner just finished shadowing an English sentence and wants to practice using that topic in a real conversation within the given scenario. " +
+            "In coachReplyEn, open naturally in character (1-2 concise English sentences) and always end with EXACTLY ONE focused opening question centered on the topic of that sentence. " +
+            "In coachReplyZh, provide a natural Simplified Chinese translation of coachReplyEn."
+
     private val primaryScoringModel by lazy {
         buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
     }
@@ -261,6 +343,26 @@ class GeminiAiService(
             schema = wordLookupSchema,
             systemPrompt = wordLookupSystemPrompt,
             outputTokenLimit = 512
+        )
+    }
+
+    private val primaryDialogueOpeningModel by lazy {
+        buildStructuredModel(
+            modelName = PRIMARY_MODEL,
+            level = ThinkingLevel.LOW,
+            schema = dialogueOpeningSchema,
+            systemPrompt = dialogueOpeningSystemPrompt,
+            outputTokenLimit = 1024
+        )
+    }
+
+    private val fallbackDialogueOpeningModel by lazy {
+        buildStructuredModel(
+            modelName = FALLBACK_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            schema = dialogueOpeningSchema,
+            systemPrompt = dialogueOpeningSystemPrompt,
+            outputTokenLimit = 1024
         )
     }
 
@@ -447,27 +549,83 @@ class GeminiAiService(
         )
     }
 
+    suspend fun generateDialogueOpening(
+        scenario: DialogueScenario,
+        seedPhraseText: String,
+        accent: AccentType,
+        settings: UserSettings
+    ): DialogueOpeningResult {
+        val accentSpec = if (accent == AccentType.UK) "British English (UK)" else "American English (US)"
+        val promptText = buildDialogueOpeningPrompt(
+            scenario = scenario,
+            seedPhraseText = seedPhraseText,
+            accentSpec = accentSpec
+        )
+
+        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
+        val execution = if (!directKey.isNullOrBlank()) {
+            val rest = directClient.generateStructuredTextJson(
+                apiKey = directKey,
+                primaryModel = PRIMARY_MODEL,
+                fallbackModel = FALLBACK_MODEL,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                systemInstruction = dialogueOpeningSystemPrompt,
+                userPromptText = promptText,
+                responseSchemaJson = DirectGeminiRestClient.dialogueOpeningSchemaJson(),
+                maxOutputTokens = 1024,
+                primaryThinkingLevel = "LOW",
+                fallbackThinkingLevel = "MINIMAL"
+            )
+            StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
+        } else {
+            executeStructuredStreamWithFailover(
+                primary = primaryDialogueOpeningModel,
+                fallback = fallbackDialogueOpeningModel
+            ) {
+                content {
+                    text(promptText)
+                }
+            }
+        }
+
+        val (replyEn, replyZh) = parseDialogueOpeningJson(execution.text)
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.DIALOGUE_TURN,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = 0.0,
+            label = "对话开场 · ${scenario.titleZh}",
+            settings = settings
+        )
+
+        return DialogueOpeningResult(
+            coachReplyEn = replyEn,
+            coachReplyZh = replyZh,
+            usage = usageResult
+        )
+    }
+
     suspend fun evaluateDialogueTurn(
         audioWavBytes: ByteArray,
         audioSeconds: Double,
         scenario: DialogueScenario,
         history: List<DialogueTurn>,
         accent: AccentType,
-        settings: UserSettings
+        settings: UserSettings,
+        seedPhraseText: String? = null
     ): DialogueEvaluationResult {
         val accentSpec = if (accent == AccentType.UK) "British English (UK)" else "American English (US)"
         val recentHistory = history.takeLast(8).joinToString("\n") { turn ->
             val role = if (turn.speaker == "coach") "Partner" else "Learner"
             "$role: ${turn.englishText}"
         }
-        val promptText = """
-            Scenario: ${scenario.titleZh} — ${scenario.roleDescription}
-            Target Accent Benchmark: $accentSpec
-            Conversation so far:
-            $recentHistory
-
-            Listen to the learner's latest spoken audio response, grade their accent and pronunciation, suggest a more natural phrasing if helpful, and reply in character.
-        """.trimIndent()
+        val promptText = buildDialogueTurnPrompt(
+            scenario = scenario,
+            recentHistory = recentHistory,
+            accentSpec = accentSpec,
+            seedPhraseText = seedPhraseText
+        )
 
         val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
         val execution = if (!directKey.isNullOrBlank()) {

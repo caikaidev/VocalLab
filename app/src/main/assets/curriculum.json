@@ -198,6 +198,204 @@
         "more options",
         "in my career."
       ]
+    },
+    {
+      "id": "daily_001",
+      "level": "DAILY",
+      "titleZh": "GitHub 授权",
+      "englishText": "Can I make these GitHub approvals automatic? Tapping \"allow\" every time feels kind of pointless.",
+      "chineseMeaning": "GitHub 的这些授权能够自动允许吗？我感觉每次需要我点一下好像意义不大",
+      "ipaUs": "/kən aɪ meɪk ðiz ˈɡɪthʌb əˈpruvəlz ˌɔtəˈmætɪk? ˈtæpɪŋ əˈlaʊ ˈɛvri taɪm filz ˈkaɪnd əv ˈpɔɪntləs/",
+      "ipaUk": "/kən aɪ meɪk ðiz ˈɡɪthʌb əˈpruvəlz ˌɔtəˈmætɪk? ˈtæpɪŋ əˈlaʊ ˈɛvri taɪm filz ˈkaɪnd əv ˈpɔɪntləs/",
+      "focusHintZh": "feels kind of pointless = 感觉没啥意义，整块记；approvals 重音在第二音节。",
+      "chunks": [
+        "Can I make these GitHub approvals automatic?",
+        "Tapping \"allow\" every time",
+        "feels kind of pointless."
+      ]
+    },
+    {
+      "id": "daily_002",
+      "level": "DAILY",
+      "titleZh": "先看必要性",
+      "englishText": "Let's first check whether it's actually necessary. If it is, we'll go ahead.",
+      "chineseMeaning": "可以先分析一下是否有必要性，有必要性的话再进行",
+      "ipaUs": "/lɛts fɝst tʃɛk ˈwɛðər ɪts ˈæktʃuəli ˈnɛsəˌsɛri. ɪf ɪt ɪz, wil ɡoʊ əˈhɛd/",
+      "ipaUk": "/lɛts fɝst tʃɛk ˈwɛðər ɪts ˈæktʃuəli ˈnɛsəˌsɛri. ɪf ɪt ɪz, wil ɡoʊ əˈhɛd/",
+      "focusHintZh": "whether it's 连读成一块；go ahead = 着手进行。工作里挡需求的高频句。",
+      "chunks": [
+        "Let's first check",
+        "whether it's actually necessary.",
+        "If it is,",
+        "we'll go ahead."
+      ]
+    },
+    {
+      "id": "daily_003",
+      "level": "DAILY",
+      "titleZh": "提 PR 优化架构",
+      "englishText": "Based on the latest merged PR and what we've explored in recent weeks, can we open a new PR to improve the current architecture?",
+      "chineseMeaning": "结合最新合入的 PR 以及最近几周探索到的技术路线，是否可以提一个新的 PR 优化一下当前的架构？",
+      "ipaUs": "/beɪst ɑn ðə ˈleɪtəst mɝdʒd pi ɑr ənd wʌt wiv ɪkˈsplɔrd ɪn ˈrisənt wiks, kən wi ˈoʊpən ə nu pi ɑr tu ɪmˈpruv ðə ˈkɝənt ˈɑrkəˌtɛktʃər/",
+      "ipaUk": "/beɪst ɑn ðə ˈleɪtəst mɝdʒd pi ɑr ənd wʌt wiv ɪkˈsplɔrd ɪn ˈrisənt wiks, kən wi ˈoʊpən ə nu pi ɑr tu ɪmˈpruv ðə ˈkɝənt ˈɑrkəˌtɛktʃər/",
+      "focusHintZh": "在 merged PR 后自然停顿再问；architecture 重音在第一个音节。",
+      "chunks": [
+        "Based on the latest merged PR",
+        "and what we've explored in recent weeks,",
+        "can we open a new PR",
+        "to improve the current architecture?"
+      ]
+    },
+    {
+      "id": "daily_004",
+      "level": "DAILY",
+      "titleZh": "先试用一段时间",
+      "englishText": "Let's use OpenClash for a while and see how it goes.",
+      "chineseMeaning": "好的，先用 OpenClash 一段时间试试",
+      "ipaUs": "/lɛts juz ˈoʊpənˌklæʃ fər ə waɪl ənd si haʊ ɪt ɡoʊz/",
+      "ipaUk": "/lɛts juz ˈoʊpənˌklæʃ fər ə waɪl ənd si haʊ ɪt ɡoʊz/",
+      "focusHintZh": "for a while 弱读；see how it goes = 先用着看，整块记。",
+      "chunks": [
+        "Let's use OpenClash for a while",
+        "and see how it goes."
+      ]
+    },
+    {
+      "id": "daily_005",
+      "level": "DAILY",
+      "titleZh": "部署 AdGuard",
+      "englishText": "If it arrives, could we also set up something like AdGuard Home?",
+      "chineseMeaning": "如果到货了的话，是否也可以部署一个类似的 AdGuard Home？",
+      "ipaUs": "/ɪf ɪt əˈraɪvz, kʊd wi ˈɔlsoʊ sɛt ʌp ˈsʌmθɪŋ laɪk ˈædˌɡɑrd hoʊm/",
+      "ipaUk": "/ɪf ɪt əˈraɪvz, kʊd wi ˈɔlsoʊ sɛt ʌp ˈsʌmθɪŋ laɪk ˈædˌɡɑrd hoʊm/",
+      "focusHintZh": "set up = 部署、搭起来；something like = 类似……的东西。",
+      "chunks": [
+        "If it arrives,",
+        "could we also set up",
+        "something like AdGuard Home?"
+      ]
+    },
+    {
+      "id": "daily_006",
+      "level": "DAILY",
+      "titleZh": "期权低价接股",
+      "englishText": "In today's market, could I use options to pick up MicroStrategy shares at a lower price?",
+      "chineseMeaning": "今天的情况是否可以通过期权去低价接微策略的股票？",
+      "ipaUs": "/ɪn təˈdeɪz ˈmɑrkət, kʊd aɪ juz ˈɑpʃənz tu pɪk ʌp ˈmaɪkroʊˌstrætədʒi ʃɛrz ət ə ˈloʊər praɪs/",
+      "ipaUk": "/ɪn təˈdeɪz ˈmɑrkət, kʊd aɪ juz ˈɑpʃənz tu pɪk ʌp ˈmaɪkroʊˌstrætədʒi ʃɛrz ət ə ˈloʊər praɪs/",
+      "focusHintZh": "pick up … at a lower price = 低价接；options 重音在第一个音节。",
+      "chunks": [
+        "In today's market,",
+        "could I use options",
+        "to pick up MicroStrategy shares",
+        "at a lower price?"
+      ]
+    },
+    {
+      "id": "daily_007",
+      "level": "DAILY",
+      "titleZh": "保险关注点",
+      "englishText": "Please help me organize the key points I should watch out for with this insurance policy.",
+      "chineseMeaning": "定海柱的保险帮我大概整理一下需要关注的点",
+      "ipaUs": "/pliz hɛlp mi ˈɔrɡəˌnaɪz ðə ki pɔɪnts aɪ ʃʊd wɑtʃ aʊt fər wɪð ðɪs ɪnˈʃʊrəns ˈpɑləsi/",
+      "ipaUk": "/pliz hɛlp mi ˈɔrɡəˌnaɪz ðə ki pɔɪnts aɪ ʃʊd wɑtʃ aʊt fər wɪð ðɪs ɪnˈʃʊrəns ˈpɑləsi/",
+      "focusHintZh": "watch out for = 需要留意的（坑）；key points 整理类请求的万能开头。",
+      "chunks": [
+        "Please help me organize the key points",
+        "I should watch out for",
+        "with this insurance policy."
+      ]
+    },
+    {
+      "id": "daily_008",
+      "level": "DAILY",
+      "titleZh": "暂停锻炼",
+      "englishText": "I'll pause my training for now. I think I caught a cold when I went out yesterday, and the roof of my mouth feels a bit uncomfortable.",
+      "chineseMeaning": "锻炼暂停一下，昨天出去一趟好像是感染了上呼吸道病毒，现在上颚有点不舒服",
+      "ipaUs": "/aɪl pɔz maɪ ˈtreɪnɪŋ fər naʊ. aɪ θɪŋk aɪ kɔt ə koʊld wɛn aɪ wɛnt aʊt ˈjɛstərˌdeɪ, ənd ðə ruf əv maɪ maʊθ filz ə bɪt ʌnˈkʌmftəbəl/",
+      "ipaUk": "/aɪl pɔz maɪ ˈtreɪnɪŋ fər naʊ. aɪ θɪŋk aɪ kɔt ə koʊld wɛn aɪ wɛnt aʊt ˈjɛstərˌdeɪ, ənd ðə ruf əv maɪ maʊθ filz ə bɪt ʌnˈkʌmftəbəl/",
+      "focusHintZh": "roof of my mouth 就是「上颚」；caught a cold = 着凉感冒了。",
+      "chunks": [
+        "I'll pause my training for now.",
+        "I think I caught a cold",
+        "when I went out yesterday,",
+        "and the roof of my mouth",
+        "feels a bit uncomfortable."
+      ]
+    },
+    {
+      "id": "daily_009",
+      "level": "DAILY",
+      "titleZh": "先给初稿",
+      "englishText": "OK, give me a first draft based on this, and I'll check it again.",
+      "chineseMeaning": "好的，按照这个先给我来一个初稿版本，我来再次确认一下",
+      "ipaUs": "/oʊˈkeɪ, ɡɪv mi ə fɝst dræft beɪst ɑn ðɪs, ənd aɪl tʃɛk ɪt əˈɡɛn/",
+      "ipaUk": "/oʊˈkeɪ, ɡɪv mi ə fɝst dræft beɪst ɑn ðɪs, ənd aɪl tʃɛk ɪt əˈɡɛn/",
+      "focusHintZh": "first draft = 初稿；I'll check it again = 我再确认一下。",
+      "chunks": [
+        "OK, give me a first draft",
+        "based on this,",
+        "and I'll check it again."
+      ]
+    },
+    {
+      "id": "daily_010",
+      "level": "DAILY",
+      "titleZh": "问进展",
+      "englishText": "Is it stuck? Why is it taking so long — where are we now?",
+      "chineseMeaning": "卡死了吗？怎么这么久，现在进展到哪一步了？",
+      "ipaUs": "/ɪz ɪt stʌk? waɪ ɪz ɪt ˈteɪkɪŋ soʊ lɔŋ — wɛr ɑr wi naʊ/",
+      "ipaUk": "/ɪz ɪt stʌk? waɪ ɪz ɪt ˈteɪkɪŋ soʊ lɔŋ — wɛr ɑr wi naʊ/",
+      "focusHintZh": "Is it stuck? 就是「卡死了吗」；where are we now 问进展。",
+      "chunks": [
+        "Is it stuck?",
+        "Why is it taking so long",
+        "— where are we now?"
+      ]
+    },
+    {
+      "id": "daily_011",
+      "level": "DAILY",
+      "titleZh": "音量太小",
+      "englishText": "This new version is pretty quiet — even at full volume, it's still too low.",
+      "chineseMeaning": "最新的这个音量有点小呢，我调到最大了也很小",
+      "ipaUs": "/ðɪs nu ˈvɝʒən ɪz ˈprɪti ˈkwaɪət — ˈivən ət fʊl ˈvɑljum, ɪts stɪl tu loʊ/",
+      "ipaUk": "/ðɪs nu ˈvɝʒən ɪz ˈprɪti ˈkwaɪət — ˈivən ət fʊl ˈvɑljum, ɪts stɪl tu loʊ/",
+      "focusHintZh": "at full volume = 调到最大；too low = 太小声。",
+      "chunks": [
+        "This new version is pretty quiet",
+        "— even at full volume,",
+        "it's still too low."
+      ]
+    },
+    {
+      "id": "daily_012",
+      "level": "DAILY",
+      "titleZh": "下班路上",
+      "englishText": "I'm on my way home from work, almost there.",
+      "chineseMeaning": "下班路上了，马上到家",
+      "ipaUs": "/aɪm ɑn maɪ weɪ hoʊm frəm wɝk, ˈɔlmoʊst ðɛr/",
+      "ipaUk": "/aɪm ɑn maɪ weɪ hoʊm frəm wɝk, ˈɔlmoʊst ðɛr/",
+      "focusHintZh": "on my way home 万能句；almost there = 马上到。",
+      "chunks": [
+        "I'm on my way home from work,",
+        "almost there."
+      ]
+    },
+    {
+      "id": "daily_013",
+      "level": "DAILY",
+      "titleZh": "AI 返工",
+      "englishText": "OK, the AI has gone back to rework it.",
+      "chineseMeaning": "好的，AI 去返工了",
+      "ipaUs": "/oʊˈkeɪ, ði eɪ aɪ hæz ɡɔn bæk tu ˌriˈwɝk ɪt/",
+      "ipaUk": "/oʊˈkeɪ, ði eɪ aɪ hæz ɡɔn bæk tu ˌriˈwɝk ɪt/",
+      "focusHintZh": "rework = 返工，重音在第二音节。",
+      "chunks": [
+        "OK,",
+        "the AI has gone back",
+        "to rework it."
+      ]
     }
   ],
   "scenarios": [

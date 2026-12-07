@@ -197,6 +197,7 @@ private fun ActiveDialogueView(
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val recordedTurnIds by viewModel.recordedTurnIds.collectAsStateWithLifecycle()
+    val seedPhraseText by viewModel.dialogueSeedPhraseText.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -287,6 +288,65 @@ private fun ActiveDialogueView(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (!seedPhraseText.isNullOrBlank()) {
+                item(key = "dialogue_seed_phrase_card") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialogue_seed_phrase_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "本场主题原句",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = seedPhraseText.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isProcessing && turns.isEmpty()) {
+                item(key = "dialogue_opening_loading") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth(0.90f)
+                            .testTag("dialogue_opening_loading")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "搭档正在围绕刚练的句子准备开场提问…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             items(turns, key = { it.id }) { turn ->
                 if (turn.speaker == "coach") {
                     CoachBubble(
@@ -401,6 +461,7 @@ private fun ActiveDialogueView(
                         ) {
                             Text(
                                 text = when {
+                                    isProcessing && turns.isEmpty() -> "正在围绕刚练的句子生成开场提问…"
                                     isProcessing -> "正在评估发音并生成回复…"
                                     isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 点击发送"
                                     else -> "轻触麦克风用英文回复"

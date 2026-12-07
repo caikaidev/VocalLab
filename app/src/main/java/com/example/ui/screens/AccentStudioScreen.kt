@@ -53,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
@@ -121,11 +122,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.PhraseLevel
+import com.example.data.model.PhraseScenarioMapping
 import com.example.data.model.PracticePhrase
 import com.example.data.model.PronunciationReport
 import com.example.data.model.UserSettings
 import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
+import com.example.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
 import com.example.ui.WordLookupState
@@ -139,6 +142,7 @@ import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
 import com.example.ui.components.PronunciationReportBottomSheet
+import com.example.ui.components.ReportActionButtons
 import com.example.ui.components.ReportAudioComparisonRow
 import com.example.ui.components.ReportBandAndInterpretation
 import com.example.ui.components.ReportDimensionBarsColumn
@@ -207,9 +211,16 @@ fun AccentStudioScreen(
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
+    val dailyTargetRevealed by viewModel.dailyTargetRevealed.collectAsStateWithLifecycle()
+    val isDrillRecording by viewModel.drillRecordingActive.collectAsStateWithLifecycle()
+    val hasDrillTempRecording by viewModel.hasDrillTempRecording.collectAsStateWithLifecycle()
+    val drillTempDurationSec by viewModel.drillTempDurationSec.collectAsStateWithLifecycle()
+    val drillError by viewModel.drillError.collectAsStateWithLifecycle()
     val studioPracticeMode by viewModel.studioPracticeMode.collectAsStateWithLifecycle()
     val typingState by viewModel.typingState.collectAsStateWithLifecycle()
     val isTypingMode = studioPracticeMode == StudioPracticeMode.TYPING
+    val isDailyPhrase = customSentence.isBlank() && selectedPhrase.level == PhraseLevel.DAILY
+    val isDailyHidden = isDailyPhrase && !dailyTargetRevealed
 
     val haptic = LocalHapticFeedback.current
     var studioBottomInWindowPx by remember { mutableStateOf<Int?>(null) }
@@ -282,12 +293,23 @@ fun AccentStudioScreen(
         }
     }
 
+    var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
+        val action = pendingMicAction
+        pendingMicAction = null
         if (granted) {
-            viewModel.toggleAccentRecording()
+            action?.invoke()
+        }
+    }
+    val runWithMicPermission: (() -> Unit) -> Unit = { action ->
+        if (hasMicPermission) {
+            action()
+        } else {
+            pendingMicAction = action
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -330,6 +352,21 @@ fun AccentStudioScreen(
     val nextPhraseAction: () -> Unit = {
         val next = (currentIndex + 1) % allPhrases.size
         viewModel.selectPhrase(allPhrases[next])
+    }
+    val mappedDialogueScenario = remember(selectedPhrase.id, customSentence, CurriculumCatalog.scenarios) {
+        if (customSentence.isBlank()) {
+            PhraseScenarioMapping.scenarioForPhrase(selectedPhrase.id)
+        } else {
+            null
+        }
+    }
+    val chatAboutTopicAction: (() -> Unit)? = if (mappedDialogueScenario != null) {
+        {
+            dismissReportSheet()
+            viewModel.startDialogueFromPhrase(selectedPhrase)
+        }
+    } else {
+        null
     }
     val startFluencyDrillForReport: (PronunciationReport) -> Unit = { targetReport ->
         val drillPhrase = if (customSentence.isNotBlank()) {
@@ -391,6 +428,7 @@ fun AccentStudioScreen(
                 startFluencyDrillForReport(activeSheetReport)
             },
             onFocusWeakestWord = { focusWeakestWordForReport(activeSheetReport) },
+            onChatAboutTopic = chatAboutTopicAction,
             animateScoreReveal = sheetRevealPending,
             scoreRevealDelayMillis = if (sheetRevealPending) SCORE_RING_REVEAL_DELAY_MS else 0L,
             onScoreRevealComplete = {
@@ -473,7 +511,7 @@ fun AccentStudioScreen(
                 start = 16.dp,
                 top = 12.dp,
                 end = 16.dp,
-                bottom = if (isTypingMode) 28.dp else 150.dp
+                bottom = if (isTypingMode || isDailyHidden) 28.dp else 150.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -669,6 +707,21 @@ fun AccentStudioScreen(
                                     onNextPhrase = nextPhraseAction
                                 )
                             }
+                        } else if (isDailyHidden) {
+                            DailyHiddenRetellContent(
+                                phrase = selectedPhrase,
+                                isRecording = isDrillRecording,
+                                amplitude = amplitude,
+                                recordingSec = recordingSec,
+                                hasTempRecording = hasDrillTempRecording,
+                                tempDurationSec = drillTempDurationSec,
+                                isReplayingTemp = playingKey == FLUENCY_DRILL_TEMP_AUDIO_KEY,
+                                errorMsg = drillError,
+                                onToggleRecord = { runWithMicPermission { viewModel.toggleDrillRecording() } },
+                                onCancelRecord = { viewModel.cancelDrillRecording() },
+                                onReplayTemp = { viewModel.playDrillTempRecording() },
+                                onRevealTarget = { viewModel.revealDailyTarget() }
+                            )
                         } else {
                         val highlightBg = MaterialTheme.colorScheme.primaryContainer
                         val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
@@ -738,6 +791,34 @@ fun AccentStudioScreen(
                                 ),
                                 color = MaterialTheme.colorScheme.primary
                             )
+
+                            if (isDailyPhrase && selectedPhrase.effectiveChunks.size > 1) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("daily_revealed_chunks"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    selectedPhrase.effectiveChunks.forEach { chunk ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                        ) {
+                                            Text(
+                                                text = chunk,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             val hasExpandableDetails = selectedPhrase.chineseMeaning.isNotBlank() ||
                                 selectedPhrase.focusHintZh.isNotBlank()
@@ -980,11 +1061,83 @@ fun AccentStudioScreen(
                                 }
                             }
                         }
+
+                        if (isDailyPhrase && hasDrillTempRecording && fluencyDrillSession == null) {
+                            val isReplayingRetell = playingKey == FLUENCY_DRILL_TEMP_AUDIO_KEY
+                            Surface(
+                                color = if (isReplayingRetell) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isReplayingRetell) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { viewModel.playDrillTempRecording() }
+                                    .testTag("daily_revealed_replay_retell_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isReplayingRetell) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isReplayingRetell) "停止回放" else "回放先说一遍录音",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isReplayingRetell) {
+                                            "停止回放"
+                                        } else {
+                                            "回放刚才复述 ${"%.1f".format(drillTempDurationSec)}s · 对照原句"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        if (chatAboutTopicAction != null) {
+                            TextButton(
+                                onClick = chatAboutTopicAction,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .align(Alignment.Start)
+                                    .testTag("practice_card_chat_topic_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Forum,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "用这个主题聊聊",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
                         }
                     }
                     }
 
-                    if (!isTypingMode && activeLookupWord != null) {
+                    if (!isTypingMode && !isDailyHidden && activeLookupWord != null) {
                         val density = LocalDensity.current
                         val popupGapPx = with(density) { 8.dp.roundToPx() }
                         val horizontalMarginPx = with(density) { 16.dp.roundToPx() }
@@ -1065,7 +1218,7 @@ fun AccentStudioScreen(
             }
 
             // 5. Transparent Error State (speaking mode)
-            if (!isTypingMode && errorMsg != null) {
+            if (!isTypingMode && !isDailyHidden && errorMsg != null) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -1083,7 +1236,7 @@ fun AccentStudioScreen(
             }
 
             // 6. Detailed Minimalist Pronunciation Report (speaking mode only)
-            if (!isTypingMode) {
+            if (!isTypingMode && !isDailyHidden) {
                 item(key = "pronunciation_report_item") {
                     AnimatedVisibility(
                         visible = reportCardVisible && displayedReport != null,
@@ -1114,7 +1267,8 @@ fun AccentStudioScreen(
                             onNextPhrase = nextPhraseAction,
                             onPlayDemo = playDemoAction,
                             onStartFluencyDrill = { startFluencyDrillForReport(currentReport) },
-                            onFocusWeakestWord = { focusWeakestWordForReport(currentReport) }
+                            onFocusWeakestWord = { focusWeakestWordForReport(currentReport) },
+                            onChatAboutTopic = chatAboutTopicAction
                         )
                     }
                 }
@@ -1124,11 +1278,7 @@ fun AccentStudioScreen(
         }
 
         val onRecordButtonClick: () -> Unit = {
-            if (!hasMicPermission) {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            } else {
-                viewModel.toggleAccentRecording()
-            }
+            runWithMicPermission { viewModel.toggleAccentRecording() }
         }
         val dockState = when {
             isRecording -> RecordingDockState.RECORDING
@@ -1137,8 +1287,8 @@ fun AccentStudioScreen(
             else -> RecordingDockState.IDLE
         }
 
-        // 4. Clean Floating Bottom Recording Action Dock (hidden in silent typing mode)
-        if (!isTypingMode) {
+        // 4. Clean Floating Bottom Recording Action Dock (hidden in silent typing mode and DAILY hidden state)
+        if (!isTypingMode && !isDailyHidden) {
             FloatingRecordingDock(
                 dockState = dockState,
                 amplitude = amplitude,
@@ -1722,7 +1872,7 @@ private fun PhraseLibraryBottomSheet(
             // Level segmented tabs
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PhraseLevel.entries.forEach { level ->
                     val active = selectedLevel == level
@@ -1752,11 +1902,15 @@ private fun PhraseLibraryBottomSheet(
                             Text(
                                 text = level.labelZh,
                                 style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 color = if (active) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
-                                }
+                                },
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
                         }
                     }
@@ -1871,7 +2025,11 @@ private fun PhraseLibraryBottomSheet(
                                         }
                                     }
                                     Text(
-                                        text = phrase.englishText,
+                                        text = if (phrase.level == PhraseLevel.DAILY && phrase.chineseMeaning.isNotBlank()) {
+                                            phrase.chineseMeaning
+                                        } else {
+                                            phrase.englishText
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1937,7 +2095,8 @@ private fun PronunciationReportCard(
     onNextPhrase: () -> Unit,
     onPlayDemo: () -> Unit,
     onStartFluencyDrill: () -> Unit,
-    onFocusWeakestWord: () -> Unit
+    onFocusWeakestWord: () -> Unit,
+    onChatAboutTopic: (() -> Unit)? = null
 ) {
     val overallBand = scoreBand(report.overallScore)
     val weakestDimension = weakestScoreDimension(report)
@@ -2014,14 +2173,13 @@ private fun PronunciationReportCard(
                 weakestDimension = weakestDimension
             )
 
-            Button(
-                onClick = primaryActionClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("report_primary_action_button")
-            ) {
-                Text(text = primaryAction.label)
-            }
+            ReportActionButtons(
+                primaryLabel = primaryAction.label,
+                onPrimaryClick = primaryActionClick,
+                primaryButtonTestTag = "report_primary_action_button",
+                onChatAboutTopic = onChatAboutTopic,
+                secondaryButtonTestTag = "report_card_chat_topic_button"
+            )
 
             ReportTranscriptSection(
                 targetText = report.targetText,
@@ -2413,4 +2571,221 @@ private fun WordLookupPopupCard(
         }
     }
 }
+
+@Composable
+private fun DailyHiddenRetellContent(
+    phrase: PracticePhrase,
+    isRecording: Boolean,
+    amplitude: Float,
+    recordingSec: Float,
+    hasTempRecording: Boolean,
+    tempDurationSec: Float,
+    isReplayingTemp: Boolean,
+    errorMsg: String?,
+    onToggleRecord: () -> Unit,
+    onCancelRecord: () -> Unit,
+    onReplayTemp: () -> Unit,
+    onRevealTarget: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("daily_hidden_retell_card"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(50)
+        ) {
+            Text(
+                text = "先用自己的话说一遍，再展开对照",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("daily_hidden_prompt")
+            )
+        }
+
+        if (phrase.titleZh.isNotBlank()) {
+            Text(
+                text = phrase.titleZh,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("daily_hidden_title")
+            )
+        }
+
+        Text(
+            text = phrase.chineseMeaning.ifBlank { phrase.titleZh },
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("daily_hidden_chinese")
+        )
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+
+        if (isRecording) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LiveWaveformBars(
+                    amplitude = amplitude,
+                    isRecording = true,
+                    barHeight = 26.dp
+                )
+                Text(
+                    text = "录音中 ${"%.1f".format(recordingSec)}s · 不评分、不落库",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+        } else {
+            Text(
+                text = "录音仅本地回放对照，不评分、不落库",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+
+        if (errorMsg != null) {
+            Text(
+                text = errorMsg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isRecording) {
+                OutlinedButton(
+                    onClick = onCancelRecord,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = onToggleRecord,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("daily_retell_record_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = "停止录音",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "停止录音",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onToggleRecord,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("daily_retell_record_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = if (hasTempRecording) "再说一遍" else "先说一遍",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (hasTempRecording) "再说一遍" else "先说一遍",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+
+        if (hasTempRecording && !isRecording) {
+            Surface(
+                color = if (isReplayingTemp) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isReplayingTemp) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onReplayTemp() }
+                    .testTag("daily_retell_replay_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isReplayingTemp) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isReplayingTemp) "停止回放" else "回放我的复述",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isReplayingTemp) {
+                            "停止回放"
+                        } else {
+                            "回放我的复述 ${"%.1f".format(tempDurationSec)}s"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        Button(
+            onClick = onRevealTarget,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .testTag("daily_reveal_target_button")
+        ) {
+            Text(
+                text = "展开目标句",
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
 

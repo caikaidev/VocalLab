@@ -54,6 +54,16 @@ class CurriculumCatalogTest {
         CurriculumCatalog.load(context)
 
         assertTrue(CurriculumCatalog.phrases.isNotEmpty())
+        assertEquals(25, CurriculumCatalog.phrases.size)
+        assertEquals(
+            listOf(PhraseLevel.ANCHOR, PhraseLevel.WORK, PhraseLevel.IELTS, PhraseLevel.DAILY),
+            PhraseLevel.entries
+        )
+        assertEquals("日常用话", PhraseLevel.DAILY.labelZh)
+        val dailyPhrases = CurriculumCatalog.phrases.filter { it.level == PhraseLevel.DAILY }
+        assertEquals(13, dailyPhrases.size)
+        assertTrue(dailyPhrases.all { it.id.startsWith("daily_") })
+
         CurriculumCatalog.phrases.forEach { phrase ->
             assertTrue("Phrase ${phrase.id} should have non-empty chunks", phrase.chunks.isNotEmpty())
             assertEquals(
