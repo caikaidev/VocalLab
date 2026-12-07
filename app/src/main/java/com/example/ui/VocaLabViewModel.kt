@@ -18,6 +18,7 @@ import com.example.data.model.CurriculumCatalog
 import com.example.data.model.DialogueScenario
 import com.example.data.model.DialogueTurn
 import com.example.data.model.PhraseLevel
+import com.example.data.model.PhraseScenarioMapping
 import com.example.data.model.PracticePhrase
 import com.example.data.model.PracticeSession
 import com.example.data.model.PronunciationReport
@@ -266,6 +267,9 @@ class VocaLabViewModel(
     private val _customSentence = MutableStateFlow("")
     val customSentence: StateFlow<String> = _customSentence.asStateFlow()
 
+    private val _dailyTargetRevealed = MutableStateFlow(false)
+    val dailyTargetRevealed: StateFlow<Boolean> = _dailyTargetRevealed.asStateFlow()
+
     private var initialPhraseInitialized = false
 
     val phraseProgressByText: StateFlow<Map<String, PhraseProgress>> = sessionsState
@@ -406,6 +410,13 @@ class VocaLabViewModel(
     private val _dialogueError = MutableStateFlow<String?>(null)
     val dialogueError: StateFlow<String?> = _dialogueError.asStateFlow()
 
+    private val _dialogueSeedPhraseText = MutableStateFlow<String?>(null)
+    val dialogueSeedPhraseText: StateFlow<String?> = _dialogueSeedPhraseText.asStateFlow()
+
+    private var dialogueOpeningJob: Job? = null
+    private var dialogueTurnJob: Job? = null
+    private var dialogueSessionToken: Long = 0L
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -426,6 +437,7 @@ class VocaLabViewModel(
             val landingPhrase = pickContinueLearningPhrase(phrases, progress)
             if (_selectedPhrase.value.id != landingPhrase.id) {
                 _selectedPhrase.value = landingPhrase
+                _dailyTargetRevealed.value = false
             }
             if (_selectedLevel.value != landingPhrase.level) {
                 _selectedLevel.value = landingPhrase.level
@@ -438,6 +450,8 @@ class VocaLabViewModel(
             dismissWordLookup()
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else if (_drillRecordingActive.value) {
+                cancelDrillRecording()
             }
         }
         _selectedTab.value = tab
@@ -463,11 +477,14 @@ class VocaLabViewModel(
     fun selectPhrase(phrase: PracticePhrase) {
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
+        } else {
+            stopDrillPlaybackAndClearTemp()
         }
         initialPhraseInitialized = true
         _selectedLevel.value = phrase.level
         _selectedPhrase.value = phrase
         _customSentence.value = ""
+        _dailyTargetRevealed.value = false
         dismissWordLookup()
         clearLatestAccentPlayback()
         _latestReport.value = null
@@ -477,14 +494,29 @@ class VocaLabViewModel(
         }
     }
 
+    fun revealDailyTarget() {
+        if (_selectedPhrase.value.level != PhraseLevel.DAILY || _customSentence.value.isNotBlank()) {
+            return
+        }
+        initialPhraseInitialized = true
+        if (_drillRecordingActive.value) {
+            cancelDrillRecording()
+        }
+        _drillError.value = null
+        _dailyTargetRevealed.value = true
+    }
+
     fun applyCustomSentence(sentence: String) {
         val cleaned = sentence.trim().take(320)
         if (cleaned.isNotEmpty()) {
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else {
+                stopDrillPlaybackAndClearTemp()
             }
             initialPhraseInitialized = true
             _customSentence.value = cleaned
+            _dailyTargetRevealed.value = false
             dismissWordLookup()
             clearLatestAccentPlayback()
             _latestReport.value = null
@@ -498,8 +530,11 @@ class VocaLabViewModel(
     fun clearCustomSentence() {
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
+        } else {
+            stopDrillPlaybackAndClearTemp()
         }
         _customSentence.value = ""
+        _dailyTargetRevealed.value = false
         dismissWordLookup()
         clearLatestAccentPlayback()
         _latestReport.value = null
@@ -522,6 +557,8 @@ class VocaLabViewModel(
             }
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
+            } else {
+                stopDrillPlaybackAndClearTemp()
             }
             _studioPracticeMode.value = StudioPracticeMode.TYPING
             resetTypingExercise()
@@ -842,6 +879,12 @@ class VocaLabViewModel(
 
     fun toggleAccentRecording() {
         if (_studioPracticeMode.value == StudioPracticeMode.TYPING) return
+        if (_customSentence.value.isBlank() &&
+            _selectedPhrase.value.level == PhraseLevel.DAILY &&
+            !_dailyTargetRevealed.value
+        ) {
+            return
+        }
         if (_accentAnalyzing.value || _dialogueRecordingActive.value || _drillRecordingActive.value) return
         initialPhraseInitialized = true
         if (_accentRecordingActive.value) {
@@ -1180,6 +1223,7 @@ class VocaLabViewModel(
         if (_drillRecordingActive.value || _accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value) {
             return
         }
+        initialPhraseInitialized = true
         player.stop()
         _drillError.value = null
         val started = recorder.startRecording(
@@ -1196,10 +1240,20 @@ class VocaLabViewModel(
     fun stopDrillRecording() {
         if (!_drillRecordingActive.value) return
         _drillRecordingActive.value = false
+        val startedInFluencyDrill = _fluencyDrillSession.value != null
+        val startedPhraseId = _selectedPhrase.value.id
         drillStopJob?.cancel()
         drillStopJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
-            if (_fluencyDrillSession.value == null) return@launch
+            val stillValid = if (startedInFluencyDrill) {
+                _fluencyDrillSession.value != null
+            } else {
+                _fluencyDrillSession.value == null &&
+                    _customSentence.value.isBlank() &&
+                    _studioPracticeMode.value == StudioPracticeMode.ACCENT &&
+                    _selectedPhrase.value.id == startedPhraseId
+            }
+            if (!stillValid) return@launch
             if (recorded == null) {
                 _drillError.value = "录音时间太短，请清晰朗读后再结束录音。"
                 return@launch
@@ -1260,6 +1314,11 @@ class VocaLabViewModel(
     // --- Dialogue Coach ---
 
     fun startScenario(scenario: DialogueScenario) {
+        dialogueSessionToken += 1L
+        dialogueOpeningJob?.cancel()
+        dialogueOpeningJob = null
+        dialogueTurnJob?.cancel()
+        dialogueTurnJob = null
         player.stop()
         recorder.cancelRecording()
         dialogueUserAudioMap.clear()
@@ -1267,6 +1326,7 @@ class VocaLabViewModel(
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
         _dialogueError.value = null
+        _dialogueSeedPhraseText.value = null
         _activeScenario.value = scenario
         _dialogueTurns.value = listOf(
             DialogueTurn(
@@ -1278,7 +1338,95 @@ class VocaLabViewModel(
         )
     }
 
+    fun startDialogueFromPhrase(phrase: PracticePhrase) {
+        val scenario = PhraseScenarioMapping.scenarioForPhrase(phrase.id) ?: return
+        if (_accentRecordingActive.value) {
+            cancelRecording()
+        }
+        selectTab(MainTab.DIALOGUE)
+
+        val sessionToken = ++dialogueSessionToken
+        dialogueOpeningJob?.cancel()
+        dialogueOpeningJob = null
+        dialogueTurnJob?.cancel()
+        dialogueTurnJob = null
+        player.stop()
+        recorder.cancelRecording()
+        dialogueUserAudioMap.clear()
+        _recordedTurnIds.value = emptySet()
+        _dialogueRecordingActive.value = false
+        _dialogueError.value = null
+        _activeScenario.value = scenario
+        _dialogueSeedPhraseText.value = phrase.englishText
+        _dialogueTurns.value = emptyList()
+        _dialogueProcessing.value = true
+
+        val settings = userSettings.value
+        dialogueOpeningJob = viewModelScope.launch {
+            try {
+                val result = aiService.generateDialogueOpening(
+                    scenario = scenario,
+                    seedPhraseText = phrase.englishText,
+                    accent = settings.accentEnum,
+                    settings = settings
+                )
+                if (dialogueSessionToken != sessionToken) return@launch
+                val openingTurnId = "opening_${scenario.id}_${UUID.randomUUID()}"
+                val openingTurn = DialogueTurn(
+                    id = openingTurnId,
+                    speaker = "coach",
+                    englishText = result.coachReplyEn,
+                    chineseHint = result.coachReplyZh
+                )
+                _dialogueTurns.value = listOf(openingTurn)
+                recordUsageAsync(result.usage)
+                if (result.coachReplyEn.isNotBlank()) {
+                    playSpeech(
+                        audioKey = openingTurnId,
+                        text = result.coachReplyEn,
+                        label = scenario.titleZh
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "Seeded dialogue opening timed out; falling back to default opening", e)
+                if (dialogueSessionToken != sessionToken) return@launch
+                _dialogueTurns.value = listOf(
+                    DialogueTurn(
+                        id = "opening_${scenario.id}",
+                        speaker = "coach",
+                        englishText = scenario.openingLineEn,
+                        chineseHint = scenario.openingLineZh
+                    )
+                )
+                _toastMessage.value = "主题开场生成超时，已切回默认开场"
+            } catch (e: Exception) {
+                Log.w(TAG, "Seeded dialogue opening failed; falling back to default opening", e)
+                if (dialogueSessionToken != sessionToken) return@launch
+                _dialogueTurns.value = listOf(
+                    DialogueTurn(
+                        id = "opening_${scenario.id}",
+                        speaker = "coach",
+                        englishText = scenario.openingLineEn,
+                        chineseHint = scenario.openingLineZh
+                    )
+                )
+                _toastMessage.value = "主题开场生成失败，已切回默认开场"
+            } finally {
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueProcessing.value = false
+                }
+            }
+        }
+    }
+
     fun exitScenario() {
+        dialogueSessionToken += 1L
+        dialogueOpeningJob?.cancel()
+        dialogueOpeningJob = null
+        dialogueTurnJob?.cancel()
+        dialogueTurnJob = null
         player.stop()
         recorder.cancelRecording()
         dialogueUserAudioMap.clear()
@@ -1286,6 +1434,7 @@ class VocaLabViewModel(
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
         _dialogueError.value = null
+        _dialogueSeedPhraseText.value = null
         _activeScenario.value = null
         _dialogueTurns.value = emptyList()
     }
@@ -1313,15 +1462,20 @@ class VocaLabViewModel(
     private fun stopAndSubmitDialogueTurn(scenario: DialogueScenario) {
         if (!_dialogueRecordingActive.value) return
         _dialogueRecordingActive.value = false
-        viewModelScope.launch {
+        val sessionToken = dialogueSessionToken
+        dialogueTurnJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
             if (recorded == null) {
-                _dialogueError.value = "录音太短，请说出一句完整的英文回复。"
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueError.value = "录音太短，请说出一句完整的英文回复。"
+                }
                 return@launch
             }
+            if (dialogueSessionToken != sessionToken) return@launch
             _dialogueProcessing.value = true
             _dialogueError.value = null
             val settings = userSettings.value
+            val seedPhraseText = _dialogueSeedPhraseText.value
             try {
                 val result = aiService.evaluateDialogueTurn(
                     audioWavBytes = recorded.wavBytes,
@@ -1329,8 +1483,10 @@ class VocaLabViewModel(
                     scenario = scenario,
                     history = _dialogueTurns.value,
                     accent = settings.accentEnum,
-                    settings = settings
+                    settings = settings,
+                    seedPhraseText = seedPhraseText
                 )
+                if (dialogueSessionToken != sessionToken) return@launch
                 val userTurn = DialogueTurn(
                     id = UUID.randomUUID().toString(),
                     speaker = "user",
@@ -1401,14 +1557,20 @@ class VocaLabViewModel(
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Dialogue evaluation timed out", e)
-                _dialogueError.value = "对话响应超时，请稍后再试。"
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueError.value = "对话响应超时，请稍后再试。"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Dialogue evaluation failed", e)
-                _dialogueError.value = e.localizedMessage ?: "对话处理失败，请重试。"
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueError.value = e.localizedMessage ?: "对话处理失败，请重试。"
+                }
             } finally {
-                _dialogueProcessing.value = false
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueProcessing.value = false
+                }
             }
         }
     }

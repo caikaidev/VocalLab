@@ -583,5 +583,17 @@ class DirectGeminiRestClient {
             )
             put("required", JSONArray(listOf("ipa", "meaningZh", "tipZh")))
         }
+
+        fun dialogueOpeningSchemaJson(): JSONObject = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("coachReplyEn", JSONObject().put("type", "STRING"))
+                    put("coachReplyZh", JSONObject().put("type", "STRING"))
+                }
+            )
+            put("required", JSONArray(listOf("coachReplyEn", "coachReplyZh")))
+        }
     }
 }

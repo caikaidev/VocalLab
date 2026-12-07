@@ -290,6 +290,39 @@ class PhraseProgressTest {
         assertEquals(phrase1, pickContinueLearningPhrase(catalog, practicedAndProgressed))
     }
 
+    @Test
+    fun `daily phrases are included equally in progress computation and grouping`() {
+        val dailyUnlearned = samplePhrase("daily_001", PhraseLevel.DAILY, "Daily unlearned sentence.")
+        val dailyPracticed = samplePhrase("daily_002", PhraseLevel.DAILY, "Daily practiced sentence.")
+        val dailyMastered = samplePhrase("daily_003", PhraseLevel.DAILY, "Daily mastered sentence.")
+        val extendedCatalog = catalog + listOf(dailyUnlearned, dailyPracticed, dailyMastered)
+
+        val sessions = listOf(
+            session(targetText = dailyPracticed.englishText, overall = 74, seconds = 100L),
+            session(targetText = dailyMastered.englishText, overall = 88, seconds = 200L)
+        )
+
+        val progress = computePhraseProgressMap(extendedCatalog, sessions)
+
+        assertEquals(PhraseLearningState.UNLEARNED, progress.getValue(dailyUnlearned.englishText).state)
+        assertEquals(PhraseLearningState.PRACTICED, progress.getValue(dailyPracticed.englishText).state)
+        assertEquals(PhraseLearningState.MASTERED, progress.getValue(dailyMastered.englishText).state)
+
+        val dailyGroups = groupPhrasesByLearningState(
+            listOf(dailyUnlearned, dailyPracticed, dailyMastered),
+            progress
+        )
+        assertEquals(
+            listOf(
+                PhraseLearningState.UNLEARNED,
+                PhraseLearningState.PRACTICED,
+                PhraseLearningState.MASTERED
+            ),
+            dailyGroups.map { it.state }
+        )
+        assertEquals(dailyPracticed, pickContinueLearningPhrase(extendedCatalog, progress))
+    }
+
     private fun samplePhrase(id: String, level: PhraseLevel, englishText: String) = PracticePhrase(
         id = id,
         level = level,
