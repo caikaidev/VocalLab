@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,28 +19,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,19 +39,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,28 +55,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.DEFAULT_MONTHLY_COST_CAP_USD
 import com.example.core.VocabularyEntry
-import com.example.core.exceedsAccountHardCapHint
-import com.example.core.formatUsdCap
-import com.example.core.formatUsdSpent
-import com.example.core.parseMonthlyCostCapInput
-import com.example.data.audio.DEFAULT_TTS_CACHE_MAX_BYTES
-import com.example.data.audio.formatCacheSize
 import com.example.data.model.AccentType
 import com.example.data.model.PracticeSession
-import com.example.data.model.TtsEngineMode
 import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.sessionAudioPlaybackKey
 import com.example.ui.vocabularyAudioKey
 import com.example.ui.components.AnimatedScoreRing
-import com.example.ui.components.ApiChannelStatusCard
-import com.example.ui.components.ApiKeyBindingBottomSheet
 import com.example.ui.components.ArchiveStatsSection
 import com.example.ui.components.DimensionScoreBar
 import com.example.ui.components.TYPING_MODE
@@ -114,18 +83,11 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
-    userDisplayName: String,
-    userEmail: String,
     viewModel: VocaLabViewModel,
-    onOpenQuotaLedger: () -> Unit,
     onOpenVocabularyBook: () -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
-    val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
-    val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
@@ -133,51 +95,10 @@ fun ProfileScreen(
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val archiveStats by viewModel.archiveStats.collectAsStateWithLifecycle()
     val vocabularyEntries by viewModel.vocabularyEntries.collectAsStateWithLifecycle()
-    val audioCacheSizeBytes by viewModel.ttsAudioCacheSizeBytes.collectAsStateWithLifecycle()
-    val usageSummary by viewModel.usageSummary.collectAsStateWithLifecycle()
-    val monthlyCostCapUsd by viewModel.monthlyCostCapUsd.collectAsStateWithLifecycle()
-    val openCostCapEditorRequest by viewModel.openCostCapEditorRequest.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
-    var showKeyBindingSheet by remember { mutableStateOf(false) }
-    var showCostCapDialog by remember { mutableStateOf(false) }
     var selectedSession by remember { mutableStateOf<PracticeSession?>(null) }
-    var settingsExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(openCostCapEditorRequest) {
-        if (openCostCapEditorRequest > 0) {
-            settingsExpanded = true
-            showCostCapDialog = true
-        }
-    }
-
-    if (showCostCapDialog) {
-        MonthlyCostCapDialog(
-            monthSpentUsd = usageSummary.monthCostUsd,
-            currentCapUsd = monthlyCostCapUsd,
-            onDismiss = { showCostCapDialog = false },
-            onSave = { newCapUsd ->
-                viewModel.updateMonthlyCostCapUsd(newCapUsd)
-                showCostCapDialog = false
-            }
-        )
-    }
-
-    if (showKeyBindingSheet) {
-        ApiKeyBindingBottomSheet(
-            connectionState = apiConnection,
-            testState = keyTestState,
-            onDismiss = {
-                showKeyBindingSheet = false
-                viewModel.resetApiKeyTestState()
-            },
-            onSelectRouteMode = { viewModel.selectAiRouteMode(it) },
-            onSaveInAppKey = { viewModel.saveInAppApiKey(it) },
-            onClearInAppKey = { viewModel.clearInAppApiKey() },
-            onVerifyKey = { viewModel.verifyApiKey(it) }
-        )
-    }
 
     selectedSession?.let { session ->
         val hasLocalAudio = remember(session.id, session.mode) {
@@ -361,458 +282,6 @@ fun ProfileScreen(
                                             )
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3.5 AI Studio Key Quick-Binding
-        item {
-            ApiChannelStatusCard(
-                connectionState = apiConnection,
-                onOpenBindingSheet = { showKeyBindingSheet = true }
-            )
-        }
-
-        // 4. Audio & Accent Preferences Card
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "语音引擎与口音偏好",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "默认基准口音",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            AccentType.entries.forEachIndexed { idx, accent ->
-                                SegmentedButton(
-                                    selected = settings.accentEnum == accent,
-                                    onClick = { viewModel.switchAccent(accent) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = idx,
-                                        count = AccentType.entries.size
-                                    )
-                                ) {
-                                    Text(accent.labelZh, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "示范朗读引擎",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        SingleChoiceSegmentedButtonRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tts_engine_toggle_row")
-                        ) {
-                            TtsEngineMode.entries.forEachIndexed { idx, engine ->
-                                SegmentedButton(
-                                    selected = settings.ttsEngineEnum == engine,
-                                    onClick = { viewModel.switchTtsEngine(engine) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = idx,
-                                        count = TtsEngineMode.entries.size
-                                    )
-                                ) {
-                                    Text(
-                                        text = if (engine == TtsEngineMode.GEMINI_TTS) "Gemini TTS" else "系统朗读(省流)",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = "Gemini 3.1 Flash TTS 音色最自然且支持缓存复用；切换系统本地朗读可实现零朗读 Token 消耗。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4.5 Collapsible Settings Section (Account & Cloud Sync)
-        item(key = "profile_settings_section") {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { settingsExpanded = !settingsExpanded }
-                            .padding(horizontal = 18.dp, vertical = 16.dp)
-                            .testTag("profile_settings_entry"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "设置",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "账号、额度、音频缓存与云端同步",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = if (settingsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (settingsExpanded) "收起设置" else "展开设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(visible = settingsExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("profile_settings_content")
-                        ) {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                val isCostCapReached = usageSummary.monthCostUsd >= monthlyCostCapUsd
-                                Surface(
-                                    onClick = { showCostCapDialog = true },
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = MaterialTheme.shapes.medium,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isCostCapReached) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("profile_monthly_cost_cap_entry")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isCostCapReached) {
-                                                        MaterialTheme.colorScheme.errorContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.primaryContainer
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AttachMoney,
-                                                contentDescription = "月度费用上限",
-                                                tint = if (isCostCapReached) {
-                                                    MaterialTheme.colorScheme.error
-                                                } else {
-                                                    MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "月度费用上限",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "当月已用 ${formatUsdSpent(usageSummary.monthCostUsd)} / 上限 ${formatUsdCap(monthlyCostCapUsd)}" +
-                                                    if (isCostCapReached) "（已达上限）" else "",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (isCostCapReached) {
-                                                    MaterialTheme.colorScheme.error
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.testTag("profile_monthly_cost_cap_summary")
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = "调整月度费用上限",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = onOpenQuotaLedger,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = MaterialTheme.shapes.medium,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("profile_quota_ledger_entry")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountBalanceWallet,
-                                                contentDescription = "额度与费用明细",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "额度与费用明细",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "查看 API Token 消耗、月度预算与计费单价",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = "打开额度与费用明细",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = MaterialTheme.shapes.medium,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("profile_audio_cache_section")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "音频缓存",
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "离线音频缓存",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "当前占用 ${formatCacheSize(audioCacheSizeBytes)} / ${formatCacheSize(DEFAULT_TTS_CACHE_MAX_BYTES)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.testTag("profile_audio_cache_usage")
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { viewModel.clearTtsAudioCache() },
-                                            enabled = audioCacheSizeBytes > 0L,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            modifier = Modifier.testTag("profile_clear_audio_cache_button")
-                                        ) {
-                                            Text("清除音频缓存")
-                                        }
-                                    }
-                                }
-
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Person,
-                                            contentDescription = "用户头像",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = userDisplayName.ifBlank { "VocaLab 学习者" },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (userEmail.isNotBlank()) {
-                                            Text(
-                                                text = userEmail,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (syncErrorMessage != null) {
-                                                Icons.Rounded.CloudOff
-                                            } else {
-                                                Icons.Rounded.CloudDone
-                                            },
-                                            contentDescription = if (syncErrorMessage != null) "云端同步异常" else "云端同步正常",
-                                            tint = if (syncErrorMessage != null) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = syncErrorMessage ?: "云端同步正常",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (syncErrorMessage != null) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    if (syncErrorMessage != null) {
-                                        TextButton(
-                                            onClick = { viewModel.retryCloudSync() },
-                                            enabled = !syncRetrying,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Text(if (syncRetrying) "重试中…" else "重试")
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("sign_out_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                        contentDescription = "退出登录",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("退出登录")
                                 }
                             }
                         }
@@ -1310,97 +779,6 @@ private fun PracticeSessionDetailBottomSheet(
             }
         }
     }
-}
-
-@Composable
-private fun MonthlyCostCapDialog(
-    monthSpentUsd: Double,
-    currentCapUsd: Double,
-    onDismiss: () -> Unit,
-    onSave: (Double) -> Unit
-) {
-    val initialText = remember(currentCapUsd) {
-        val asLong = currentCapUsd.toLong()
-        if (currentCapUsd == asLong.toDouble()) asLong.toString() else currentCapUsd.toString()
-    }
-    var inputText by remember(currentCapUsd) { mutableStateOf(initialText) }
-    val parsedCap = parseMonthlyCostCapInput(inputText)
-    val isInvalid = parsedCap == null
-    val showAccountHardCapWarning = parsedCap != null && exceedsAccountHardCapHint(parsedCap)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("月度费用上限") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "当月已用 ${formatUsdSpent(monthSpentUsd)} / 当前上限 ${formatUsdCap(currentCapUsd)}（按本地自然月汇总，跨月自动清零）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { raw ->
-                        if (raw.count { it == '.' } <= 1 && raw.all { it.isDigit() || it == '.' }) {
-                            inputText = raw.take(10)
-                        }
-                    },
-                    label = { Text("月度上限 (USD)") },
-                    prefix = { Text("$") },
-                    singleLine = true,
-                    isError = isInvalid,
-                    supportingText = {
-                        when {
-                            isInvalid -> Text(
-                                text = "请输入大于 0 的美元数值（默认 ${formatUsdCap(DEFAULT_MONTHLY_COST_CAP_USD)}）",
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            showAccountHardCapWarning -> Text(
-                                text = "账号侧硬上限为 $10，超出部分会被账号拦截",
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.testTag("monthly_cost_cap_hard_limit_hint")
-                            )
-                            else -> Text(
-                                text = "当月累计费用达到上限后将暂停全部 AI 生成，纯本地与已缓存内容不受影响"
-                            )
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("monthly_cost_cap_input")
-                )
-                if (parsedCap != DEFAULT_MONTHLY_COST_CAP_USD) {
-                    TextButton(
-                        onClick = { inputText = DEFAULT_MONTHLY_COST_CAP_USD.toLong().toString() },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.testTag("monthly_cost_cap_reset_default_button")
-                    ) {
-                        Text("恢复默认 ${formatUsdCap(DEFAULT_MONTHLY_COST_CAP_USD)}")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (parsedCap != null) {
-                        onSave(parsedCap)
-                    }
-                },
-                enabled = !isInvalid,
-                modifier = Modifier.testTag("monthly_cost_cap_save_button")
-            ) {
-                Text("保存")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-        modifier = Modifier.testTag("monthly_cost_cap_dialog")
-    )
 }
 
 @Composable

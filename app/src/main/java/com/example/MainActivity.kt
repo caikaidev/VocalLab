@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -54,6 +56,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,12 +86,15 @@ import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
 import com.example.ui.VocaLabViewModel
+import com.example.ui.components.isSystemReducedMotionEnabled
+import com.example.ui.tabFadeThroughTransitionSpec
 import com.example.ui.screens.AccentStudioScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DialogueCoachScreen
 import com.example.ui.screens.EarTrainingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QuotaLedgerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VocabularyBookScreen
 import com.example.ui.screens.VocabularyStudyOverlay
 import com.example.ui.theme.VocaLabTheme
@@ -210,16 +216,18 @@ private fun VocaLabAuthenticatedShell(
     )
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val showQuotaLedger by viewModel.showQuotaLedger.collectAsStateWithLifecycle()
     val showVocabularyBook by viewModel.showVocabularyBook.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
     val accuracyDrillSession by viewModel.accuracyDrillSession.collectAsStateWithLifecycle()
     val vocabularyStudySession by viewModel.vocabularyStudySession.collectAsStateWithLifecycle()
-    val isDrillOverlayOpen = (fluencyDrillSession != null || accuracyDrillSession != null) && selectedTab == MainTab.ACCENT
-    val isQuotaLedgerOpen = showQuotaLedger && selectedTab == MainTab.PROFILE
-    val isVocabularyBookOpen = showVocabularyBook && selectedTab == MainTab.PROFILE && !isQuotaLedgerOpen
+    val isQuotaLedgerOpen = showQuotaLedger
+    val isSettingsOpen = showSettings && !isQuotaLedgerOpen
+    val isVocabularyBookOpen = showVocabularyBook && selectedTab == MainTab.PROFILE && !isSettingsOpen && !isQuotaLedgerOpen
     val isVocabularyStudyOpen = vocabularyStudySession != null && isVocabularyBookOpen
-    val hidePrimaryChrome = isDrillOverlayOpen || isQuotaLedgerOpen || isVocabularyBookOpen
+    val isDrillOverlayOpen = (fluencyDrillSession != null || accuracyDrillSession != null) && selectedTab == MainTab.ACCENT && !isSettingsOpen && !isQuotaLedgerOpen
+    val hidePrimaryChrome = isDrillOverlayOpen || isQuotaLedgerOpen || isSettingsOpen || isVocabularyBookOpen
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val costCapViolation by viewModel.costCapViolation.collectAsStateWithLifecycle()
 
@@ -258,11 +266,16 @@ private fun VocaLabAuthenticatedShell(
         viewModel.closeQuotaLedger()
     }
 
+    BackHandler(enabled = isSettingsOpen) {
+        viewModel.closeSettings()
+    }
+
     BackHandler(enabled = isVocabularyBookOpen && !isVocabularyStudyOpen) {
         viewModel.closeVocabularyBook()
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val tabStateHolder = rememberSaveableStateHolder()
     LaunchedEffect(toastMessage) {
         val msg = toastMessage
         if (!msg.isNullOrBlank()) {
@@ -285,6 +298,7 @@ private fun VocaLabAuthenticatedShell(
                             Text(
                                 text = when {
                                     isQuotaLedgerOpen -> "额度与费用"
+                                    isSettingsOpen -> "设置"
                                     isVocabularyBookOpen -> "生词本"
                                     else -> when (selectedTab) {
                                         MainTab.ACCENT -> "VocaLab"
@@ -304,7 +318,17 @@ private fun VocaLabAuthenticatedShell(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "返回复习"
+                                        contentDescription = "返回设置"
+                                    )
+                                }
+                            } else if (isSettingsOpen) {
+                                IconButton(
+                                    onClick = { viewModel.closeSettings() },
+                                    modifier = Modifier.testTag("settings_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "返回"
                                     )
                                 }
                             } else if (isVocabularyBookOpen) {
@@ -315,6 +339,19 @@ private fun VocaLabAuthenticatedShell(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                         contentDescription = "返回复习"
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            if (!hidePrimaryChrome) {
+                                IconButton(
+                                    onClick = { viewModel.openSettings() },
+                                    modifier = Modifier.testTag("top_bar_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Settings,
+                                        contentDescription = "设置"
                                     )
                                 }
                             }
@@ -346,12 +383,6 @@ private fun VocaLabAuthenticatedShell(
                                         Icon(
                                             imageVector = tabIcon(tab, selected),
                                             contentDescription = tab.labelZh
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = tab.labelZh,
-                                            style = MaterialTheme.typography.labelMedium
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
@@ -390,7 +421,6 @@ private fun VocaLabAuthenticatedShell(
                                         contentDescription = tab.labelZh
                                     )
                                 },
-                                label = { Text(tab.labelZh) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.onBackground,
@@ -415,35 +445,54 @@ private fun VocaLabAuthenticatedShell(
                             .fillMaxSize()
                             .widthIn(max = 760.dp)
                     ) {
-                        when (selectedTab) {
-                            MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
-                            MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
-                            MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
-                            MainTab.PROFILE -> when {
-                                isQuotaLedgerOpen -> QuotaLedgerScreen(viewModel = viewModel)
-                                isVocabularyBookOpen && vocabularyStudySession != null -> {
-                                    vocabularyStudySession?.let { activeSession ->
-                                        VocabularyStudyOverlay(
-                                            session = activeSession,
-                                            viewModel = viewModel,
-                                            onExit = { viewModel.exitVocabularyStudy() }
-                                        )
+                        when {
+                            isQuotaLedgerOpen -> QuotaLedgerScreen(viewModel = viewModel)
+                            isSettingsOpen -> SettingsScreen(
+                                userDisplayName = userDisplayName,
+                                userEmail = userEmail,
+                                viewModel = viewModel,
+                                onOpenQuotaLedger = { viewModel.openQuotaLedger() },
+                                onSignOut = {
+                                    signOutUser(
+                                        credentialManager = credentialManager,
+                                        scope = scope
+                                    )
+                                }
+                            )
+                            else -> AnimatedContent(
+                                targetState = selectedTab,
+                                modifier = Modifier.fillMaxSize(),
+                                transitionSpec = {
+                                    tabFadeThroughTransitionSpec(
+                                        reducedMotion = isSystemReducedMotionEnabled(context)
+                                    )
+                                },
+                                contentKey = { it },
+                                label = "main_tab_fade_through"
+                            ) { targetTab ->
+                                tabStateHolder.SaveableStateProvider(key = targetTab) {
+                                    when (targetTab) {
+                                        MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
+                                        MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
+                                        MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
+                                        MainTab.PROFILE -> when {
+                                            isVocabularyBookOpen && vocabularyStudySession != null -> {
+                                                vocabularyStudySession?.let { activeSession ->
+                                                    VocabularyStudyOverlay(
+                                                        session = activeSession,
+                                                        viewModel = viewModel,
+                                                        onExit = { viewModel.exitVocabularyStudy() }
+                                                    )
+                                                }
+                                            }
+                                            isVocabularyBookOpen -> VocabularyBookScreen(viewModel = viewModel)
+                                            else -> ProfileScreen(
+                                                viewModel = viewModel,
+                                                onOpenVocabularyBook = { viewModel.openVocabularyBook() }
+                                            )
+                                        }
                                     }
                                 }
-                                isVocabularyBookOpen -> VocabularyBookScreen(viewModel = viewModel)
-                                else -> ProfileScreen(
-                                    userDisplayName = userDisplayName,
-                                    userEmail = userEmail,
-                                    viewModel = viewModel,
-                                    onOpenQuotaLedger = { viewModel.openQuotaLedger() },
-                                    onOpenVocabularyBook = { viewModel.openVocabularyBook() },
-                                    onSignOut = {
-                                        signOutUser(
-                                            credentialManager = credentialManager,
-                                            scope = scope
-                                        )
-                                    }
-                                )
                             }
                         }
                     }

@@ -234,6 +234,9 @@ class VocaLabViewModel(
     private val _selectedTab = MutableStateFlow(MainTab.ACCENT)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
 
+    private val _showSettings = MutableStateFlow(false)
+    val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
+
     private val _showQuotaLedger = MutableStateFlow(false)
     val showQuotaLedger: StateFlow<Boolean> = _showQuotaLedger.asStateFlow()
 
@@ -629,6 +632,7 @@ class VocaLabViewModel(
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
+        _showSettings.value = false
         _showQuotaLedger.value = false
         _showVocabularyBook.value = false
         if (tab != MainTab.ACCENT) {
@@ -645,19 +649,26 @@ class VocaLabViewModel(
             earTrainingCoordinator.ensurePlaylistLoaded()
             earTrainingCoordinator.restoreCheckpointIfIdle()
         }
-        if (tab == MainTab.PROFILE) {
-            viewModelScope.launch {
-                ttsAudioCache.refreshTotalSizeBytes()
-            }
-        }
         _selectedTab.value = tab
+    }
+
+    fun openSettings() {
+        _showQuotaLedger.value = false
+        _showSettings.value = true
+        viewModelScope.launch {
+            ttsAudioCache.refreshTotalSizeBytes()
+        }
+    }
+
+    fun closeSettings() {
+        _showQuotaLedger.value = false
+        _showSettings.value = false
     }
 
     fun openQuotaLedger() {
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
-        _showVocabularyBook.value = false
         _showQuotaLedger.value = true
     }
 
@@ -1031,8 +1042,12 @@ class VocaLabViewModel(
 
     fun openMonthlyCostCapSettings() {
         monthlyCostCapGuard.dismissViolation()
-        selectTab(MainTab.PROFILE)
+        openSettings()
         _openCostCapEditorRequest.value += 1
+    }
+
+    fun consumeCostCapEditorRequest() {
+        _openCostCapEditorRequest.value = 0
     }
 
     fun updateMonthlyCostCapUsd(newCapUsd: Double) {
