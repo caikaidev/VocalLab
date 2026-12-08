@@ -8,17 +8,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +28,6 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,7 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -56,11 +52,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -68,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.audio.EarTrainingCategory
 import com.example.data.audio.EarTrainingPhase
 import com.example.data.audio.EarTrainingPlaybackStatus
+import com.example.data.audio.EarTrainingState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -105,376 +104,472 @@ fun EarTrainingScreen(
         }
     }
 
-    val scrollState = rememberScrollState()
-    val phrase = state.currentPhrase
-    val progressFraction = if (state.totalCount > 0) {
-        state.displayIndex.toFloat() / state.totalCount.toFloat()
+    EarTrainingScreenContent(
+        state = state,
+        totalMinutes = totalMinutes,
+        accentShortLabel = settings.accentEnum.shortLabel,
+        onSelectCategory = viewModel::selectEarTrainingCategory,
+        onSetShuffle = viewModel::setEarTrainingShuffle,
+        onPlayPause = handlePlayPauseClick,
+        onPrevious = viewModel::previousEarTrainingPhrase,
+        onNext = viewModel::nextEarTrainingPhrase,
+        modifier = modifier
+    )
+}
+
+internal fun earTrainingPlaylistProgress(state: EarTrainingState): Float =
+    if (state.totalCount > 0) {
+        (state.displayIndex.toFloat() / state.totalCount.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // 1. Category Filter Row
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "听单范围",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Headphones,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "累计磨耳朵 $totalMinutes 分钟",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("ear_training_total_minutes")
-                        )
-                    }
-                }
-            }
+internal fun earTrainingPlayerBarTitle(state: EarTrainingState): String {
+    val phrase = state.currentPhrase ?: return "暂无可播放句子"
+    return if (phrase.titleZh.isNotBlank()) {
+        "${phrase.level.labelZh} · ${phrase.titleZh}"
+    } else {
+        phrase.level.labelZh
+    }
+}
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EarTrainingCategory.entries.forEach { category ->
-                    FilterChip(
-                        selected = state.category == category,
-                        onClick = { viewModel.selectEarTrainingCategory(category) },
-                        label = {
-                            Text(
-                                text = category.labelZh,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        modifier = Modifier.testTag("ear_category_${category.name.lowercase()}")
-                    )
-                }
-            }
+internal fun earTrainingPlayerBarStatusText(state: EarTrainingState): String = when (state.status) {
+    EarTrainingPlaybackStatus.PAUSED -> "已暂停"
+    EarTrainingPlaybackStatus.COMPLETED -> "已完成"
+    EarTrainingPlaybackStatus.IDLE -> "准备就绪"
+    EarTrainingPlaybackStatus.PLAYING -> when (state.phase) {
+        EarTrainingPhase.LOADING_TTS -> "加载中"
+        EarTrainingPhase.FOLLOW_PAUSE -> "跟读停顿"
+        EarTrainingPhase.SLOW_PASS,
+        EarTrainingPhase.NORMAL_PASS_1,
+        EarTrainingPhase.NORMAL_PASS_2,
+        EarTrainingPhase.IDLE -> "播放中"
+    }
+}
 
-            // Order toggle (Sequential / Shuffle) + Accent badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.testTag("ear_order_toggle_row")
-                ) {
-                    SegmentedButton(
-                        selected = !state.shuffleEnabled,
-                        onClick = { viewModel.setEarTrainingShuffle(false) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Repeat,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("ear_order_sequential")
-                    ) {
-                        Text("顺序", style = MaterialTheme.typography.labelMedium)
-                    }
-                    SegmentedButton(
-                        selected = state.shuffleEnabled,
-                        onClick = { viewModel.setEarTrainingShuffle(true) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("ear_order_shuffle")
-                    ) {
-                        Text("随机", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+@Composable
+internal fun EarTrainingScreenContent(
+    state: EarTrainingState,
+    totalMinutes: Int,
+    accentShortLabel: String,
+    onSelectCategory: (EarTrainingCategory) -> Unit,
+    onSetShuffle: (Boolean) -> Unit,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scrollState = rememberScrollState()
+    val phrase = state.currentPhrase
 
-                Text(
-                    text = "${settings.accentEnum.shortLabel} · 共 ${state.totalCount} 句",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            EarTrainingPlayerBar(
+                state = state,
+                onPlayPause = onPlayPause,
+                onPrevious = onPrevious,
+                onNext = onNext
+            )
         }
-
-        // 2. Main Now-Playing Card (Large Bilingual Display + Progress + Phase)
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = MaterialTheme.shapes.large,
+    ) { innerPadding ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ear_training_now_playing_card")
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(
+                    start = 16.dp,
+                    top = 12.dp,
+                    end = 16.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 20.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Progress + Phase pill
+            // 1. Category Filter Row
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (state.totalCount > 0) {
-                            "第 ${state.displayIndex} / ${state.totalCount} 句"
-                        } else {
-                            "第 0 / 0 句"
-                        },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("ear_training_progress_text")
+                        text = "听单范围",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
                     Surface(
-                        color = when (state.phase) {
-                            EarTrainingPhase.FOLLOW_PAUSE -> MaterialTheme.colorScheme.secondaryContainer
-                            EarTrainingPhase.SLOW_PASS,
-                            EarTrainingPhase.NORMAL_PASS_1,
-                            EarTrainingPhase.NORMAL_PASS_2 -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        shape = RoundedCornerShape(50)
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (state.phase == EarTrainingPhase.LOADING_TTS) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                            Text(
-                                text = when {
-                                    state.status == EarTrainingPlaybackStatus.PAUSED -> "已暂停"
-                                    state.status == EarTrainingPlaybackStatus.COMPLETED -> "本轮已完成"
-                                    else -> state.phase.labelZh
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = when (state.phase) {
-                                    EarTrainingPhase.FOLLOW_PAUSE -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    EarTrainingPhase.SLOW_PASS,
-                                    EarTrainingPhase.NORMAL_PASS_1,
-                                    EarTrainingPhase.NORMAL_PASS_2 -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.testTag("ear_training_phase_badge")
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
                             )
-                        }
-                    }
-                }
-
-                LinearProgressIndicator(
-                    progress = { progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50))
-                )
-
-                if (phrase != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
                             Text(
-                                text = phrase.level.labelZh,
+                                text = "累计磨耳朵 $totalMinutes 分钟",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.testTag("ear_training_total_minutes")
                             )
                         }
-                        if (phrase.titleZh.isNotBlank()) {
-                            Text(
-                                text = phrase.titleZh,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EarTrainingCategory.entries.forEach { category ->
+                        FilterChip(
+                            selected = state.category == category,
+                            onClick = { onSelectCategory(category) },
+                            label = {
+                                Text(
+                                    text = category.labelZh,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier.testTag("ear_category_${category.name.lowercase()}")
+                        )
+                    }
+                }
+
+                // Order toggle (Sequential / Shuffle) + Accent badge
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier.testTag("ear_order_toggle_row")
+                    ) {
+                        SegmentedButton(
+                            selected = !state.shuffleEnabled,
+                            onClick = { onSetShuffle(false) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Repeat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("ear_order_sequential")
+                        ) {
+                            Text("顺序", style = MaterialTheme.typography.labelMedium)
+                        }
+                        SegmentedButton(
+                            selected = state.shuffleEnabled,
+                            onClick = { onSetShuffle(true) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("ear_order_shuffle")
+                        ) {
+                            Text("随机", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
                     Text(
-                        text = phrase.englishText,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ear_training_english_text")
-                    )
-
-                    Text(
-                        text = phrase.chineseMeaning,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            lineHeight = 25.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ear_training_chinese_text")
-                    )
-                } else {
-                    Text(
-                        text = "当前分类暂无可播放句子",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                    )
-                }
-
-                // Rhythm guide note
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "每句节奏：0.8x 慢速 1 遍 → 跟读停顿 3 秒 → 1.0x 常速 2 遍 → 下一句（支持锁屏后台播放与通知栏控制）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        text = "$accentShortLabel · 共 ${state.totalCount} 句",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
 
-        // 3. Skip Warning / Completion Banner
-        if (state.skippedCount > 0 && !state.lastSkipMessage.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = MaterialTheme.shapes.medium,
+            // 2. Main Now-Playing Card (Bilingual Sentence Display + Rhythm Guide)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ear_training_skip_banner")
+                    .testTag("ear_training_now_playing_card")
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (phrase != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = phrase.level.labelZh,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (phrase.titleZh.isNotBlank()) {
+                                Text(
+                                    text = phrase.titleZh,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = phrase.englishText,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ear_training_english_text")
+                        )
+
+                        Text(
+                            text = phrase.chineseMeaning,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                lineHeight = 25.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ear_training_chinese_text")
+                        )
+                    } else {
+                        Text(
+                            text = "当前分类暂无可播放句子",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        )
+                    }
+
+                    // Rhythm guide note
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "每句节奏：0.8x 慢速 1 遍 → 跟读停顿 3 秒 → 1.0x 常速 2 遍 → 下一句（支持锁屏后台播放与通知栏控制）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            // 3. Skip Warning / Completion Banner
+            if (state.skippedCount > 0 && !state.lastSkipMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ear_training_skip_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = state.lastSkipMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            if (!state.statusMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ear_training_status_banner")
+                ) {
                     Text(
-                        text = state.lastSkipMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer
+                        text = state.statusMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                     )
                 }
             }
         }
+    }
+}
 
-        if (!state.statusMessage.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.medium,
+@Composable
+internal fun EarTrainingPlayerBar(
+    state: EarTrainingState,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progressFraction = earTrainingPlaylistProgress(state)
+    val titleText = earTrainingPlayerBarTitle(state)
+    val statusText = earTrainingPlayerBarStatusText(state)
+    val indexText = if (state.totalCount > 0) {
+        "第 ${state.displayIndex}/${state.totalCount} 句"
+    } else {
+        "第 0/0 句"
+    }
+    val statusColor = when {
+        state.isPlaying && state.phase == EarTrainingPhase.FOLLOW_PAUSE ->
+            MaterialTheme.colorScheme.secondary
+        state.isPlaying ->
+            MaterialTheme.colorScheme.primary
+        else ->
+            MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ear_training_player_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top thin playlist progress line (整单进度: displayIndex / totalCount)
+            LinearProgressIndicator(
+                progress = { progressFraction },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Butt,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ear_training_status_banner")
-            ) {
-                Text(
-                    text = state.statusMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                )
-            }
-        }
+                    .height(3.dp)
+                    .testTag("ear_training_player_bar_progress")
+            )
 
-        // 4. Transport Controls: Previous / Play-Pause / Next + Stop
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Left: current phrase info (single-line ellipsized) + index & playback status
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("ear_training_player_bar_title")
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = indexText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("ear_training_progress_text")
+                        )
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        if (state.isPlaying && state.phase == EarTrainingPhase.LOADING_TTS) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = statusColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("ear_training_player_bar_status")
+                        )
+                    }
+                }
+
+                // Right: transport control group (Prev >=48dp, Play/Pause >=56dp, Next >=48dp)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilledTonalIconButton(
-                        onClick = { viewModel.previousEarTrainingPhrase() },
+                        onClick = onPrevious,
                         enabled = state.hasPrevious,
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(48.dp)
                             .testTag("ear_training_prev_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "上一句",
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
 
                     FilledIconButton(
-                        onClick = handlePlayPauseClick,
+                        onClick = onPlayPause,
                         enabled = state.playlist.isNotEmpty(),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(
@@ -482,50 +577,31 @@ fun EarTrainingScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(56.dp)
                             .testTag("ear_training_play_pause_button")
                     ) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (state.isPlaying) "暂停" else "播放",
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
 
                     FilledTonalIconButton(
-                        onClick = { viewModel.nextEarTrainingPhrase() },
+                        onClick = onNext,
                         enabled = state.hasNext,
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(48.dp)
                             .testTag("ear_training_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "下一句",
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
-
-                OutlinedButton(
-                    onClick = { viewModel.stopEarTraining() },
-                    enabled = state.isActive || state.status == EarTrainingPlaybackStatus.COMPLETED,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ear_training_stop_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Stop,
-                        contentDescription = "停止播放",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("停止播放并关闭后台服务")
-                }
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }

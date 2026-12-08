@@ -160,6 +160,8 @@ data class AccuracyDrillItem(
 data class AccuracyDrillSession(
     val items: List<AccuracyDrillItem>,
     val entryAccuracyScore: Int,
+    val entrySentenceText: String = "",
+    val entrySentenceTitle: String = "",
     val currentItemIndex: Int = 0,
     val stage: AccuracyDrillStage = AccuracyDrillStage.LISTEN,
     val drillSubStep: AccuracyDrillSubStep = AccuracyDrillSubStep.WORD_REPEAT_1,
@@ -172,11 +174,18 @@ data class AccuracyDrillSession(
         get() = items.getOrNull(currentItemIndex)
 
     /**
-     * Retest targets the first (highest-frequency) weak word's sentence so each
+     * Retest targets the first selected weak word's sentence (normally the entry sentence) so each
      * accuracy drill completes with one full-sentence standard scoring pass.
      */
     val retestItem: AccuracyDrillItem?
         get() = items.firstOrNull()
+
+    val isRetestDifferentFromEntry: Boolean
+        get() {
+            val retest = retestItem ?: return false
+            val entry = entrySentenceText.trim()
+            return entry.isNotEmpty() && retest.sentenceText.trim() != entry
+        }
 }
 
 fun advanceAccuracyFromListen(session: AccuracyDrillSession): AccuracyDrillSession {
@@ -235,10 +244,14 @@ private fun advanceToNextWordOrRetest(session: AccuracyDrillSession): AccuracyDr
 
 /**
  * Selects up to [maxWords] weak words for Accuracy Drill:
- * 1. Top active (non-graduated) weak words from [computeWordMastery] sorted by occurrence count
- *    descending, each paired with a practiced sentence containing it (preferring most recent).
- * 2. Fallback: non-GOOD words from [currentReport] paired with [currentReport.targetText].
- * 3. If still empty: returns empty list (overlay opens with empty-data guidance).
+ * 1. Non-GOOD words from [currentReport] take first priority, paired with the current sentence
+ *    ([currentSentenceText] / [currentSentenceTitle], falling back to [currentReport.targetText]).
+ * 2. Active (non-graduated) global weak words from [computeWordMastery] only fill remaining slots
+ *    up to [maxWords], deduplicated by normalized word.
+ * 3. Entry memory audio ([hasEntryMemoryAudio]) is only attached to items whose `sentenceText`
+ *    matches the entry current sentence; other items only use local session audio for their own
+ *    sentence (or none if unavailable).
+ * 4. If neither source yields any weak words, returns an empty list.
  */
 fun selectAccuracyDrillItems(
     sessions: List<PracticeSession>,
@@ -246,10 +259,13 @@ fun selectAccuracyDrillItems(
     phrases: List<PracticePhrase>,
     hasEntryMemoryAudio: Boolean,
     sessionHasLocalAudio: (String) -> Boolean,
-    maxWords: Int = 3
+    maxWords: Int = 3,
+    currentSentenceText: String? = null,
+    currentSentenceTitle: String? = null
 ): List<AccuracyDrillItem> {
     val safeMax = maxWords.coerceAtLeast(1)
     val mastery = computeWordMastery(sessions)
+    val activeWeakByWord = mastery.activeWeakWords.associateBy { it.word }
     val phraseByText = phrases.associateBy { it.englishText.trim() }
     val sortedAccentSessions = sessions
         .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
@@ -266,7 +282,12 @@ fun selectAccuracyDrillItems(
             }
         )
 
-    val reportTargetText = currentReport?.targetText?.trim().orEmpty()
+    val entrySentenceText = currentSentenceText?.trim()?.takeIf { it.isNotEmpty() }
+        ?: currentReport?.targetText?.trim().orEmpty()
+    val entryCatalogPhrase = if (entrySentenceText.isNotEmpty()) phraseByText[entrySentenceText] else null
+    val entrySentenceTitle = currentSentenceTitle?.trim()?.takeIf { it.isNotEmpty() }
+        ?: entryCatalogPhrase?.titleZh
+        ?: "当前练习句"
     val reportWordIpaByNorm = currentReport?.wordFeedbacks
         ?.associate { normalizeWeakWord(it.word) to it.expectedIpa }
         .orEmpty()
@@ -281,12 +302,57 @@ fun selectAccuracyDrillItems(
             .firstOrNull { it.targetText.trim() == sentenceText }
             ?.accuracyScore
             ?.coerceIn(0, 100)
-            ?: currentReport?.accuracyScore?.coerceIn(0, 100)
-            ?: 0
+            ?: if (sentenceText == entrySentenceText) {
+                currentReport?.accuracyScore?.coerceIn(0, 100) ?: 0
+            } else {
+                0
+            }
 
-    if (mastery.activeWeakWords.isNotEmpty()) {
-        val result = mutableListOf<AccuracyDrillItem>()
-        for (entry in mastery.activeWeakWords.take(safeMax)) {
+    val seenWords = LinkedHashSet<String>()
+    val result = mutableListOf<AccuracyDrillItem>()
+
+    // 1. Priority: current report's non-GOOD words paired with the entry current sentence
+    if (currentReport != null && entrySentenceText.isNotEmpty()) {
+        val reportWeakWords = currentReport.wordFeedbacks
+            .filter { it.rating != WordRating.GOOD }
+            .sortedBy { wf ->
+                when (wf.rating) {
+                    WordRating.NEEDS_WORK -> 0
+                    WordRating.FAIR -> 1
+                    WordRating.GOOD -> 2
+                }
+            }
+        for (wf in reportWeakWords) {
+            if (result.size >= safeMax) break
+            val norm = normalizeWeakWord(wf.word)
+            if (norm.isEmpty() || !seenWords.add(norm)) continue
+            val pair = findMinimalPair(norm)
+            val useMemAudio = hasEntryMemoryAudio
+            val localSessionId = if (useMemAudio) null else findLocalSessionId(entrySentenceText)
+            result.add(
+                AccuracyDrillItem(
+                    word = norm,
+                    occurrenceCount = activeWeakByWord[norm]?.occurrenceCount ?: 0,
+                    sentenceText = entrySentenceText,
+                    sentenceTitle = entrySentenceTitle,
+                    ipaUs = entryCatalogPhrase?.ipaUs.orEmpty(),
+                    ipaUk = entryCatalogPhrase?.ipaUk.orEmpty(),
+                    wordIpa = wf.expectedIpa.ifBlank { pair?.targetIpa.orEmpty() },
+                    minimalPair = pair,
+                    localAudioSessionId = localSessionId,
+                    useEntryMemoryAudio = useMemAudio,
+                    baselineAccuracyScore = currentReport.accuracyScore.coerceIn(0, 100)
+                )
+            )
+        }
+    }
+
+    // 2. Fill remaining slots with global ungraduated weak words (deduplicated by word)
+    if (result.size < safeMax && mastery.activeWeakWords.isNotEmpty()) {
+        for (entry in mastery.activeWeakWords) {
+            if (result.size >= safeMax) break
+            if (!seenWords.add(entry.word)) continue
+
             val wordTokens = normalizeWordsForMatching(entry.word)
             val matchedSession = sortedAccentSessions.firstOrNull { s ->
                 s.targetText.trim() in entry.weakSentences
@@ -298,15 +364,22 @@ fun selectAccuracyDrillItems(
             val sentenceText = matchedSession?.targetText?.trim()
                 ?.takeIf { it.isNotEmpty() }
                 ?: entry.weakSentences.firstOrNull { it.isNotBlank() }?.trim()
-                ?: reportTargetText
+                ?: entrySentenceText
             if (sentenceText.isBlank()) continue
 
             val catalogPhrase = phraseByText[sentenceText]
             val title = catalogPhrase?.titleZh
                 ?: matchedSession?.title?.takeIf { it.isNotBlank() }
-                ?: "已练原句"
-            val useMemAudio = hasEntryMemoryAudio && reportTargetText.isNotEmpty() && sentenceText == reportTargetText
-            val localSessionId = if (useMemAudio) null else findLocalSessionId(sentenceText)
+                ?: if (sentenceText == entrySentenceText) entrySentenceTitle else "已练原句"
+            val useMemAudio = hasEntryMemoryAudio &&
+                entrySentenceText.isNotEmpty() &&
+                sentenceText == entrySentenceText
+            val localSessionId = if (useMemAudio) {
+                null
+            } else {
+                matchedSession?.id?.takeIf(sessionHasLocalAudio)
+                    ?: findLocalSessionId(sentenceText)
+            }
             val pair = findMinimalPair(entry.word)
             val wordIpa = reportWordIpaByNorm[entry.word]
                 ?.takeIf { it.isNotBlank() }
@@ -328,50 +401,9 @@ fun selectAccuracyDrillItems(
                 )
             )
         }
-        if (result.isNotEmpty()) return result
     }
 
-    // Fallback: current report's non-GOOD words
-    if (currentReport != null && reportTargetText.isNotEmpty()) {
-        val catalogPhrase = phraseByText[reportTargetText]
-        val title = catalogPhrase?.titleZh ?: "当前练习句"
-        val fallbackWords = currentReport.wordFeedbacks
-            .filter { it.rating != WordRating.GOOD }
-            .sortedBy { wf ->
-                when (wf.rating) {
-                    WordRating.NEEDS_WORK -> 0
-                    WordRating.FAIR -> 1
-                    WordRating.GOOD -> 2
-                }
-            }
-        val seen = LinkedHashSet<String>()
-        val fallbackItems = mutableListOf<AccuracyDrillItem>()
-        for (wf in fallbackWords) {
-            val norm = normalizeWeakWord(wf.word)
-            if (norm.isEmpty() || !seen.add(norm)) continue
-            val pair = findMinimalPair(norm)
-            val localSessionId = if (hasEntryMemoryAudio) null else findLocalSessionId(reportTargetText)
-            fallbackItems.add(
-                AccuracyDrillItem(
-                    word = norm,
-                    occurrenceCount = 0,
-                    sentenceText = reportTargetText,
-                    sentenceTitle = title,
-                    ipaUs = catalogPhrase?.ipaUs.orEmpty(),
-                    ipaUk = catalogPhrase?.ipaUk.orEmpty(),
-                    wordIpa = wf.expectedIpa.ifBlank { pair?.targetIpa.orEmpty() },
-                    minimalPair = pair,
-                    localAudioSessionId = localSessionId,
-                    useEntryMemoryAudio = hasEntryMemoryAudio,
-                    baselineAccuracyScore = currentReport.accuracyScore.coerceIn(0, 100)
-                )
-            )
-            if (fallbackItems.size >= safeMax) break
-        }
-        if (fallbackItems.isNotEmpty()) return fallbackItems
-    }
-
-    return emptyList()
+    return result
 }
 
 private fun containsWordTokens(haystack: List<String>, needle: List<String>): Boolean {
@@ -399,11 +431,15 @@ data class AccuracyRetestSummary(
 
 fun buildAccuracyRetestSummary(
     entryAccuracyScore: Int,
-    retestAccuracyScore: Int
+    retestAccuracyScore: Int,
+    retestSentenceTitle: String? = null
 ): AccuracyRetestSummary {
     val entryBand = scoreBand(entryAccuracyScore)
     val retestBand = scoreBand(retestAccuracyScore)
     val transitionText = "音素准确：${entryBand.labelZh} → ${retestBand.labelZh}"
+    val titlePrefix = retestSentenceTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { title ->
+        "本次复测句为「$title」。"
+    }.orEmpty()
     val message = when {
         retestBand.minScore > entryBand.minScore ->
             "已完成本轮准确度专练与整句复测，音素准确达到「${retestBand.labelZh}」档位，记录已同步。"
@@ -416,7 +452,7 @@ fun buildAccuracyRetestSummary(
         entryBand = entryBand,
         retestBand = retestBand,
         bandTransitionText = transitionText,
-        statusMessageZh = message
+        statusMessageZh = titlePrefix + message
     )
 }
 
