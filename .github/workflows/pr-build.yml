@@ -62,9 +62,6 @@ jobs:
             echo "Compile-only stub google-services.json generated (fake values, build check only)."
           fi
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
