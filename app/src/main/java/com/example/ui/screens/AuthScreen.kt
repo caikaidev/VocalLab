@@ -25,12 +25,14 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,21 +53,63 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.AiRouteMode
+import com.example.core.ApiKeyStore
+import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfileRuntime
+import com.example.core.ServiceProfileType
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
+import com.example.core.signInAnonymouslyForDirectKey
+import com.example.data.ai.DirectGeminiRestClient
+import com.example.ui.ApiKeyTestState
+import com.example.ui.components.ApiKeyBindingBottomSheet
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val apiKeyStore = remember(appContext) { ApiKeyStore(appContext) }
+    val serviceProfileStore = remember(appContext) { ServiceProfileRuntime.store(appContext) }
+    val directClient = remember(serviceProfileStore) {
+        DirectGeminiRestClient(
+            profileProvider = { type -> serviceProfileStore.resolveProfile(type) }
+        )
+    }
+
+    val apiConnection by apiKeyStore.state.collectAsStateWithLifecycle()
+    val serviceProfiles by serviceProfileStore.config.collectAsStateWithLifecycle()
 
     var checkingSession by remember { mutableStateOf(true) }
     var signingIn by remember { mutableStateOf(false) }
+    var signingInWithKey by remember { mutableStateOf(false) }
+    var showKeyBindingSheet by remember { mutableStateOf(false) }
+    var keyTestState by remember { mutableStateOf<ApiKeyTestState>(ApiKeyTestState.Idle) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun proceedWithDirectKeySignIn() {
+        signingInWithKey = true
+        errorMessage = null
+        signInAnonymouslyForDirectKey(
+            onAuthSuccess = {
+                apiKeyStore.setRouteMode(AiRouteMode.AI_STUDIO_KEY)
+                signingInWithKey = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                signingInWithKey = false
+                errorMessage = msg
+            },
+            scope = scope
+        )
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -79,6 +123,70 @@ fun AuthScreen(
                 checkingSession = false
             },
             scope = scope
+        )
+    }
+
+    if (showKeyBindingSheet) {
+        ApiKeyBindingBottomSheet(
+            connectionState = apiConnection,
+            testState = keyTestState,
+            onDismiss = {
+                showKeyBindingSheet = false
+                keyTestState = ApiKeyTestState.Idle
+            },
+            onSelectRouteMode = { mode ->
+                if (mode == AiRouteMode.AI_STUDIO_KEY && apiKeyStore.getEffectiveApiKey().isNullOrBlank()) {
+                    keyTestState = ApiKeyTestState.Failed("请先在下方输入或粘贴你的个人 AI Studio API Key")
+                } else {
+                    apiKeyStore.setRouteMode(mode)
+                }
+            },
+            onSaveInAppKey = { rawKey ->
+                val cleaned = rawKey.trim()
+                if (cleaned.length < 20) {
+                    keyTestState = ApiKeyTestState.Failed("密钥长度似乎不正确，请确认复制了完整的 AI Studio API Key。")
+                } else {
+                    apiKeyStore.saveInAppApiKey(cleaned)
+                    serviceProfileStore.updateTextApiKey(cleaned)
+                    keyTestState = ApiKeyTestState.Idle
+                    showKeyBindingSheet = false
+                    proceedWithDirectKeySignIn()
+                }
+            },
+            onClearInAppKey = {
+                apiKeyStore.clearInAppApiKey()
+                serviceProfileStore.updateTextApiKey("")
+                keyTestState = ApiKeyTestState.Idle
+            },
+            onVerifyKey = { candidateKey ->
+                val keyToTest = candidateKey?.trim()?.ifBlank { null }
+                    ?: serviceProfileStore.resolveProfile(ServiceProfileType.TEXT).apiKey.ifBlank { null }
+                    ?: apiKeyStore.getEffectiveApiKey()
+                if (keyToTest.isNullOrBlank()) {
+                    keyTestState = ApiKeyTestState.Failed("当前没有可验证的 API Key")
+                } else {
+                    scope.launch {
+                        keyTestState = ApiKeyTestState.Testing
+                        directClient.verifyApiKey(apiKey = keyToTest)
+                            .onSuccess { latency ->
+                                keyTestState = ApiKeyTestState.Success(latency)
+                            }
+                            .onFailure { err ->
+                                keyTestState = ApiKeyTestState.Failed(
+                                    err.localizedMessage ?: "密钥验证失败，请检查网络连接或密钥权限。"
+                                )
+                            }
+                    }
+                }
+            },
+            serviceProfiles = serviceProfiles,
+            onSaveRelayConfig = { baseUrl, token ->
+                val result = serviceProfileStore.saveTextRelayConfig(baseUrl, token)
+                if (result is RelayBaseUrlValidation.Valid) {
+                    keyTestState = ApiKeyTestState.Idle
+                }
+                result
+            }
         )
     }
 
@@ -212,7 +320,7 @@ fun AuthScreen(
                         }
                     )
                 },
-                enabled = !signingIn && !checkingSession,
+                enabled = !signingIn && !signingInWithKey && !checkingSession,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -243,6 +351,55 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "使用 Google 账号继续",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = {
+                    errorMessage = null
+                    val existingKey = apiKeyStore.getEffectiveApiKey()
+                    if (!existingKey.isNullOrBlank()) {
+                        if (!serviceProfileStore.currentConfig().text.hasApiKey) {
+                            serviceProfileStore.updateTextApiKey(existingKey)
+                        }
+                        proceedWithDirectKeySignIn()
+                    } else {
+                        keyTestState = ApiKeyTestState.Idle
+                        showKeyBindingSheet = true
+                    }
+                },
+                enabled = !signingIn && !signingInWithKey && !checkingSession,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("api_key_sign_in_button")
+            ) {
+                if (signingInWithKey) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "正在进入直连模式…",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = "使用 API Key 继续图标",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "使用自己的 API Key 继续",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
