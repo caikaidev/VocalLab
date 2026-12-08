@@ -192,3 +192,68 @@ fun TodayReviewSection(
         }
     }
 }
+
+/**
+ * Pure display state for the single-line "今日复习" entry bar on AccentStudioScreen (T49 / Issue #71).
+ */
+data class TodayReviewEntryState(
+    val visible: Boolean,
+    val pendingCount: Int,
+    val label: String
+)
+
+fun resolveTodayReviewEntryState(items: List<TodayReviewItem>): TodayReviewEntryState {
+    val count = items.size
+    return TodayReviewEntryState(
+        visible = count > 0,
+        pendingCount = count,
+        label = if (count > 0) "今日复习 · $count 句待练 →" else ""
+    )
+}
+
+/**
+ * Single-line pure entry bar on AccentStudioScreen linking to ProfileScreen's TodayReviewSection
+ * (T49 / Issue #71). Renders nothing when [items] is empty.
+ */
+@Composable
+fun TodayReviewEntryBar(
+    items: List<TodayReviewItem>,
+    onOpenReview: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state = resolveTodayReviewEntryState(items)
+    if (!state.visible) return
+
+    Surface(
+        onClick = onOpenReview,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("today_review_entry_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Replay,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = state.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}

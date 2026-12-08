@@ -137,6 +137,7 @@ import com.example.data.model.UserSettings
 import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
+import com.example.ui.MainTab
 import com.example.ui.PhraseImportDialogState
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
@@ -166,7 +167,7 @@ import com.example.ui.components.ReportWordFeedbackSection
 import com.example.ui.components.ScoreBand
 import com.example.ui.components.StudioPracticeMode
 import com.example.ui.components.StudioPracticeModeSwitcher
-import com.example.ui.components.TodayReviewSection
+import com.example.ui.components.TodayReviewEntryBar
 import com.example.ui.components.TypingPracticeCardContent
 import com.example.ui.components.WordHit
 import com.example.ui.components.buildReportFocusSentence
@@ -696,13 +697,12 @@ fun AccentStudioScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 0. Today Review recommendations (T27) — hidden automatically when empty
+            // 0. Today Review single-line entry (T49 / Issue #71) — hidden automatically when empty
             if (todayReviewItems.isNotEmpty()) {
-                item(key = "accent_today_review_section") {
-                    TodayReviewSection(
+                item(key = "accent_today_review_entry") {
+                    TodayReviewEntryBar(
                         items = todayReviewItems,
-                        onStartPractice = { viewModel.startReviewPractice(it) },
-                        compact = true
+                        onOpenReview = { viewModel.selectTab(MainTab.PROFILE) }
                     )
                 }
             }
