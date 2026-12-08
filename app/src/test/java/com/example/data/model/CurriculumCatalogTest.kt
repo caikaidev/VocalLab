@@ -56,10 +56,11 @@ class CurriculumCatalogTest {
         assertTrue(CurriculumCatalog.phrases.isNotEmpty())
         assertEquals(25, CurriculumCatalog.phrases.size)
         assertEquals(
-            listOf(PhraseLevel.ANCHOR, PhraseLevel.WORK, PhraseLevel.IELTS, PhraseLevel.DAILY),
+            listOf(PhraseLevel.ANCHOR, PhraseLevel.WORK, PhraseLevel.IELTS, PhraseLevel.DAILY, PhraseLevel.IMPORTED),
             PhraseLevel.entries
         )
         assertEquals("日常用话", PhraseLevel.DAILY.labelZh)
+        assertEquals("导入语料", PhraseLevel.IMPORTED.labelZh)
         val dailyPhrases = CurriculumCatalog.phrases.filter { it.level == PhraseLevel.DAILY }
         assertEquals(13, dailyPhrases.size)
         assertTrue(dailyPhrases.all { it.id.startsWith("daily_") })

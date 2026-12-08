@@ -148,4 +148,53 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("monthly_cost_cap_dialog").assertIsDisplayed()
         assertEquals(1, consumedCount)
     }
+
+    @Test
+    fun settingsScreen_clearImportedPhrases_requiresConfirmationDialog() {
+        var clearedImported = false
+
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection,
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {},
+                    importedPhraseCount = 3,
+                    onClearImportedPhrases = { clearedImported = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_screen")
+            .performScrollToNode(hasTestTag("settings_group_storage"))
+        composeRule.onNodeWithTag("settings_imported_phrases_count")
+            .assertTextContains("3", substring = true)
+        composeRule.onNodeWithTag("settings_clear_imported_phrases_button").performClick()
+        composeRule.onNodeWithTag("clear_imported_phrases_confirm_dialog").assertIsDisplayed()
+        assertEquals(false, clearedImported)
+
+        composeRule.onNodeWithTag("confirm_clear_imported_phrases_button").performClick()
+        assertTrue(clearedImported)
+    }
 }

@@ -20,8 +20,8 @@ android {
     applicationId = "com.aistudio.vocalab.qrxmzk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "3.16.0"
+    versionCode = 22
+    versionName = "3.17.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     resourceConfigurations += listOf("en", "zh", "zh-rCN")
