@@ -12,7 +12,6 @@ jobs:
   build-debug:
     name: Assemble Debug
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,7 +47,7 @@ jobs:
               {
                 "client_info": {
                   "mobilesdk_app_id": "1:0:android:0000000000000000000000",
-                  "android_client_info": { "package_name": "com.aistudio.vocalab.qrxmzk" }
+                  "android_client_info": { "package_name": "im.kaiye.vocalab" }
                 },
                 "oauth_client": [
                   { "client_id": "0-stub.apps.googleusercontent.com", "client_type": 3 }
@@ -63,15 +62,22 @@ jobs:
             echo "Compile-only stub google-services.json generated (fake values, build check only)."
           fi
 
-      - name: Ensure debug keystore exists
-        run: |
-          set -euo pipefail
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug, O=Android, C=US" >/dev/null 2>&1
-            echo "debug.keystore generated for CI."
-          fi
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Build debug APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            app/build/outputs/logs/**
