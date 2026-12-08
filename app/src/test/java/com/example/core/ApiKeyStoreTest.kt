@@ -44,6 +44,39 @@ class ApiKeyStoreTest {
     }
 
     @Test
+    fun `unmigrated install with stored route only migrates to firebase`() {
+        val prefs = freshPrefs("test_api_key_store_migrate_route_only")
+        prefs.edit()
+            .putString(KEY_ROUTE_MODE, AiRouteMode.AI_STUDIO_KEY.code)
+            .commit()
+
+        val store = ApiKeyStore(prefs)
+
+        assertEquals(AiRouteMode.FIREBASE_AI_LOGIC, store.state.value.routeMode)
+        assertNull(store.getEffectiveApiKey())
+        assertTrue(prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false))
+        assertEquals(AiRouteMode.FIREBASE_AI_LOGIC.code, prefs.getString(KEY_ROUTE_MODE, null))
+    }
+
+    @Test
+    fun `unmigrated install with stored key only migrates to firebase and preserves key`() {
+        val prefs = freshPrefs("test_api_key_store_migrate_key_only")
+        val legacyKey = "AIzaSyLegacyOnlyKey1234567890"
+        prefs.edit()
+            .putString(KEY_CUSTOM_API_KEY, legacyKey)
+            .commit()
+
+        val store = ApiKeyStore(prefs)
+
+        assertEquals(AiRouteMode.FIREBASE_AI_LOGIC, store.state.value.routeMode)
+        assertEquals(legacyKey, store.getEffectiveApiKey())
+        assertTrue(store.state.value.hasInAppKey)
+        assertFalse(store.shouldUseDirectKey())
+        assertTrue(prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false))
+        assertEquals(AiRouteMode.FIREBASE_AI_LOGIC.code, prefs.getString(KEY_ROUTE_MODE, null))
+    }
+
+    @Test
     fun `already migrated install keeps manual direct route on subsequent startup`() {
         val prefs = freshPrefs("test_api_key_store_already_migrated")
         val savedKey = "AIzaSyManualDirectKey1234567890"
@@ -62,22 +95,106 @@ class ApiKeyStoreTest {
     }
 
     @Test
-    fun `fresh install defaults to firebase and sets migration flag`() {
-        val prefs = freshPrefs("test_api_key_store_fresh")
+    fun `already migrated install on firebase without key stays firebase untouched`() {
+        val prefs = freshPrefs("test_api_key_store_already_migrated_firebase")
+        prefs.edit()
+            .putString(KEY_ROUTE_MODE, AiRouteMode.FIREBASE_AI_LOGIC.code)
+            .putBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, true)
+            .commit()
 
         val store = ApiKeyStore(prefs)
 
         assertEquals(AiRouteMode.FIREBASE_AI_LOGIC, store.state.value.routeMode)
         assertNull(store.getEffectiveApiKey())
-        assertFalse(store.state.value.hasInAppKey)
-        assertEquals(KeySource.NONE, store.state.value.keySource)
         assertFalse(store.shouldUseDirectKey())
-        assertTrue(prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false))
     }
 
     @Test
-    fun `saving api key does not automatically switch route mode`() {
+    fun `fresh install defaults to direct key route and sets initialization flag`() {
+        val prefs = freshPrefs("test_api_key_store_fresh")
+
+        val store = ApiKeyStore(prefs)
+
+        assertEquals(AiRouteMode.AI_STUDIO_KEY, store.state.value.routeMode)
+        assertNull(store.getEffectiveApiKey())
+        assertFalse(store.state.value.hasInAppKey)
+        assertEquals(KeySource.NONE, store.state.value.keySource)
+        assertFalse(store.shouldUseDirectKey())
+        assertFalse(store.state.value.isDirectKeyReady)
+        assertTrue(prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false))
+        assertEquals(AiRouteMode.AI_STUDIO_KEY.code, prefs.getString(KEY_ROUTE_MODE, null))
+
+        // Subsequent startup does not re-evaluate once initialized
+        store.setRouteMode(AiRouteMode.FIREBASE_AI_LOGIC)
+        val reloaded = ApiKeyStore(prefs)
+        assertEquals(AiRouteMode.FIREBASE_AI_LOGIC, reloaded.state.value.routeMode)
+    }
+
+    @Test
+    fun `public key onboarding card visibility follows route, key, and persisted dismissal`() {
+        val prefs = freshPrefs("test_api_key_store_onboarding_visibility")
+        val store = ApiKeyStore(prefs)
+
+        // Fresh install: AI_STUDIO_KEY + no key + not dismissed -> show
+        assertTrue(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = store.state.value,
+                dismissed = store.publicKeyOnboardingDismissed.value
+            )
+        )
+
+        // Firebase route -> never show
+        store.setRouteMode(AiRouteMode.FIREBASE_AI_LOGIC)
+        assertFalse(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = store.state.value,
+                dismissed = store.publicKeyOnboardingDismissed.value
+            )
+        )
+
+        // Back to AI_STUDIO_KEY + bind key -> hidden
+        store.setRouteMode(AiRouteMode.AI_STUDIO_KEY)
+        store.saveInAppApiKey("AIzaSyOnboardingBoundKey1234567890")
+        assertFalse(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = store.state.value,
+                dismissed = store.publicKeyOnboardingDismissed.value
+            )
+        )
+
+        // Dismiss persists across restarts
+        val freshPrefs2 = freshPrefs("test_api_key_store_onboarding_dismiss_persist")
+        val store2 = ApiKeyStore(freshPrefs2)
+        assertTrue(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = store2.state.value,
+                dismissed = store2.publicKeyOnboardingDismissed.value
+            )
+        )
+        store2.dismissPublicKeyOnboarding()
+        assertFalse(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = store2.state.value,
+                dismissed = store2.publicKeyOnboardingDismissed.value
+            )
+        )
+        val reloaded = ApiKeyStore(freshPrefs2)
+        assertTrue(reloaded.publicKeyOnboardingDismissed.value)
+        assertFalse(
+            shouldShowPublicKeyOnboardingCard(
+                connectionState = reloaded.state.value,
+                dismissed = reloaded.publicKeyOnboardingDismissed.value
+            )
+        )
+    }
+
+    @Test
+    fun `saving api key does not automatically switch route mode when on firebase`() {
         val prefs = freshPrefs("test_api_key_store_save_no_switch")
+        prefs.edit()
+            .putString(KEY_ROUTE_MODE, AiRouteMode.FIREBASE_AI_LOGIC.code)
+            .putBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, true)
+            .commit()
         val store = ApiKeyStore(prefs)
         assertEquals(AiRouteMode.FIREBASE_AI_LOGIC, store.state.value.routeMode)
 
@@ -116,12 +233,12 @@ class ApiKeyStoreTest {
     }
 
     @Test
-    fun `route mode labels reflect recommended firebase and backup direct key`() {
-        assertTrue(AiRouteMode.FIREBASE_AI_LOGIC.labelZh.contains("推荐"))
+    fun `route mode labels and badges reflect self-hosted firebase and public default direct key`() {
+        assertEquals("自用推荐", AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel)
+        assertTrue(AiRouteMode.FIREBASE_AI_LOGIC.labelZh.contains("自用推荐"))
         assertTrue(AiRouteMode.FIREBASE_AI_LOGIC.labelZh.contains("授权登录"))
-        assertTrue(AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel.contains("推荐"))
 
-        assertTrue(AiRouteMode.AI_STUDIO_KEY.labelZh.contains("备用"))
-        assertTrue(AiRouteMode.AI_STUDIO_KEY.badgeLabel.contains("备用"))
+        assertEquals("公开版默认", AiRouteMode.AI_STUDIO_KEY.badgeLabel)
+        assertTrue(AiRouteMode.AI_STUDIO_KEY.labelZh.contains("公开版默认"))
     }
 }

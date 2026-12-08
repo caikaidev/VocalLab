@@ -78,6 +78,7 @@ import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
+private const val SETTINGS_ACCOUNT_GROUP_INDEX = 0
 private const val SETTINGS_COST_GROUP_INDEX = 2
 
 @Composable
@@ -100,6 +101,7 @@ fun SettingsScreen(
     val usageSummary by viewModel.usageSummary.collectAsStateWithLifecycle()
     val monthlyCostCapUsd by viewModel.monthlyCostCapUsd.collectAsStateWithLifecycle()
     val openCostCapEditorRequest by viewModel.openCostCapEditorRequest.collectAsStateWithLifecycle()
+    val openApiKeyBindingRequest by viewModel.openApiKeyBindingRequest.collectAsStateWithLifecycle()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
     SettingsScreenContent(
@@ -115,6 +117,8 @@ fun SettingsScreen(
         monthlyCostCapUsd = monthlyCostCapUsd,
         openCostCapEditorRequest = openCostCapEditorRequest,
         onConsumeCostCapEditorRequest = { viewModel.consumeCostCapEditorRequest() },
+        openApiKeyBindingRequest = openApiKeyBindingRequest,
+        onConsumeApiKeyBindingRequest = { viewModel.consumeApiKeyBindingRequest() },
         onRetryCloudSync = { viewModel.retryCloudSync() },
         onResetApiKeyTestState = { viewModel.resetApiKeyTestState() },
         onSelectRouteMode = { viewModel.selectAiRouteMode(it) },
@@ -147,6 +151,8 @@ internal fun SettingsScreenContent(
     monthlyCostCapUsd: Double,
     openCostCapEditorRequest: Int,
     onConsumeCostCapEditorRequest: () -> Unit,
+    openApiKeyBindingRequest: Int = 0,
+    onConsumeApiKeyBindingRequest: () -> Unit = {},
     onRetryCloudSync: () -> Unit,
     onResetApiKeyTestState: () -> Unit,
     onSelectRouteMode: (AiRouteMode) -> Unit,
@@ -174,6 +180,14 @@ internal fun SettingsScreenContent(
             listState.scrollToItem(SETTINGS_COST_GROUP_INDEX)
             showCostCapDialog = true
             onConsumeCostCapEditorRequest()
+        }
+    }
+
+    LaunchedEffect(openApiKeyBindingRequest) {
+        if (openApiKeyBindingRequest > 0) {
+            listState.scrollToItem(SETTINGS_ACCOUNT_GROUP_INDEX)
+            showKeyBindingSheet = true
+            onConsumeApiKeyBindingRequest()
         }
     }
 

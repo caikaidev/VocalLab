@@ -199,7 +199,7 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun settingsScreen_apiChannelCardAndSheetShowRecommendedBackupCopyAndRiskHint() {
+    fun settingsScreen_apiChannelCardAndSheetShowT51RouteBadgesAndQuotaCopy() {
         composeRule.setContent {
             VocaLabTheme {
                 SettingsScreenContent(
@@ -232,15 +232,59 @@ class SettingsScreenTest {
         }
 
         composeRule.onNodeWithText("Firebase AI 通道").assertIsDisplayed()
-        composeRule.onNodeWithText("推荐").assertIsDisplayed()
+        composeRule.onNodeWithText("自用推荐").assertIsDisplayed()
 
         composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel).assertIsDisplayed()
         composeRule.onNodeWithText(AiRouteMode.AI_STUDIO_KEY.badgeLabel).assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_key_risk_hint")
+        composeRule.onNodeWithTag("firebase_route_quota_hint")
             .assertIsDisplayed()
-            .assertTextContains("直连 Key 易受网络出口 IP 变化影响触发风控，仅作应急使用。", substring = true)
+            .assertTextContains("调用走开发者项目额度", substring = true)
+        composeRule.onNodeWithTag("direct_key_quota_hint")
+            .assertIsDisplayed()
+            .assertTextContains("调用走你自己的 AI Studio 额度", substring = true)
+    }
+
+    @Test
+    fun settingsScreen_openApiKeyBindingRequestOpensSheetAndConsumesRequest() {
+        var consumedCount = 0
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection.copy(routeMode = AiRouteMode.AI_STUDIO_KEY),
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    openApiKeyBindingRequest = 1,
+                    onConsumeApiKeyBindingRequest = { consumedCount += 1 },
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ai_route_mode_selector").assertIsDisplayed()
+        assertEquals(1, consumedCount)
     }
 }

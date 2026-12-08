@@ -239,11 +239,15 @@ class VocaLabViewModel(
     val syncRetrying: StateFlow<Boolean> = _syncRetrying.asStateFlow()
 
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
+    val publicKeyOnboardingDismissed: StateFlow<Boolean> = apiKeyStore.publicKeyOnboardingDismissed
     val monthlyCostCapUsd: StateFlow<Double> = monthlyCostCapStore.capUsd
     val costCapViolation: StateFlow<MonthlyCostCapViolation?> = monthlyCostCapGuard.activeViolation
 
     private val _openCostCapEditorRequest = MutableStateFlow(0)
     val openCostCapEditorRequest: StateFlow<Int> = _openCostCapEditorRequest.asStateFlow()
+
+    private val _openApiKeyBindingRequest = MutableStateFlow(0)
+    val openApiKeyBindingRequest: StateFlow<Int> = _openApiKeyBindingRequest.asStateFlow()
 
     private val _apiKeyTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
     val apiKeyTestState: StateFlow<ApiKeyTestState> = _apiKeyTestState.asStateFlow()
@@ -1090,6 +1094,19 @@ class VocaLabViewModel(
 
     fun consumeCostCapEditorRequest() {
         _openCostCapEditorRequest.value = 0
+    }
+
+    fun openApiKeyBindingSettings() {
+        openSettings()
+        _openApiKeyBindingRequest.value += 1
+    }
+
+    fun consumeApiKeyBindingRequest() {
+        _openApiKeyBindingRequest.value = 0
+    }
+
+    fun dismissPublicKeyOnboarding() {
+        apiKeyStore.dismissPublicKeyOnboarding()
     }
 
     fun updateMonthlyCostCapUsd(newCapUsd: Double) {
@@ -2806,7 +2823,11 @@ class VocaLabViewModel(
         }
         apiKeyStore.saveInAppApiKey(cleaned)
         _apiKeyTestState.value = ApiKeyTestState.Idle
-        _toastMessage.value = "AI Studio Key 已在本机保存，如需直连请在上方手动切换"
+        _toastMessage.value = if (apiKeyStore.state.value.routeMode == AiRouteMode.AI_STUDIO_KEY) {
+            "AI Studio Key 已在本机保存并生效"
+        } else {
+            "AI Studio Key 已在本机保存，如需直连请在上方手动切换"
+        }
         verifyApiKey(cleaned)
     }
 
