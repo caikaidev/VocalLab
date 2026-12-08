@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Key
@@ -62,12 +64,104 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 
 @Composable
+fun PublicKeyOnboardingCard(
+    onGoFillKey: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("public_key_onboarding_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "公开版使用你自己的 AI Studio Key 调用 AI，额度走你自己的账号",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "可在 aistudio.google.com 免费申请",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("public_key_onboarding_dismiss_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭引导",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                FilledTonalButton(
+                    onClick = onGoFillKey,
+                    modifier = Modifier.testTag("public_key_onboarding_go_button")
+                ) {
+                    Text("去填写 Key")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ApiChannelStatusCard(
     connectionState: ApiConnectionState,
     onOpenBindingSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticScoreColors.current
+    val isDirectRoute = connectionState.routeMode == AiRouteMode.AI_STUDIO_KEY
     val isDirectActive = connectionState.isDirectKeyReady
 
     Card(
@@ -102,7 +196,7 @@ fun ApiChannelStatusCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isDirectActive) Icons.Rounded.Key else Icons.Rounded.Link,
+                    imageVector = if (isDirectRoute) Icons.Rounded.Key else Icons.Rounded.Link,
                     contentDescription = "AI 通道状态",
                     tint = if (isDirectActive) semantic.good else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -118,7 +212,7 @@ fun ApiChannelStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isDirectActive) "AI Studio Key 直连" else "Firebase AI 通道",
+                        text = if (isDirectRoute) "AI Studio Key 直连" else "Firebase AI 通道",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -126,13 +220,13 @@ fun ApiChannelStatusCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = if (isDirectActive) semantic.fairContainer else semantic.goodContainer,
+                        color = if (isDirectRoute) semantic.fairContainer else semantic.goodContainer,
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
-                            text = if (isDirectActive) "备用" else "推荐",
+                            text = connectionState.routeMode.badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isDirectActive) semantic.fair else semantic.good,
+                            color = if (isDirectRoute) semantic.fair else semantic.good,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -142,8 +236,9 @@ fun ApiChannelStatusCard(
                 Text(
                     text = when {
                         isDirectActive -> "${connectionState.keySource.labelZh} · ${connectionState.maskedKeyPreview}"
-                        connectionState.keySource != KeySource.NONE -> "授权登录（当前生效）· 已存备用密钥 ${connectionState.maskedKeyPreview}"
-                        else -> "授权登录（默认生效），可按需配置备用 AI Studio Key"
+                        isDirectRoute -> "未绑定 Key · 调用走你自己的 AI Studio 额度"
+                        connectionState.keySource != KeySource.NONE -> "授权登录（当前生效）· 调用走开发者项目额度 · 已存本地密钥 ${connectionState.maskedKeyPreview}"
+                        else -> "授权登录（当前生效）· 调用走开发者项目额度"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,11 +287,11 @@ fun ApiKeyBindingBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "AI 请求通道与备用密钥",
+                text = "AI 请求通道与 API Key",
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "推荐使用 Firebase AI（授权登录），免配置密钥且连接稳定。如需应急使用，可在下方保存个人 AI Studio API Key（仅存于本机私有存储，不参与云备份、绝不上传服务器），保存后不会自动切换通道，你可随时在上方手动切换。",
+                text = "可在下方保存个人 AI Studio API Key（仅存于本机私有存储，不参与云备份、绝不上传服务器），并随时在上方切换请求通道。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -233,10 +328,16 @@ fun ApiKeyBindingBottomSheet(
                     }
                 }
                 Text(
-                    text = "直连 Key 易受网络出口 IP 变化影响触发风控，仅作应急使用。",
+                    text = "Firebase AI（自用推荐）：调用走开发者项目额度",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("direct_key_risk_hint")
+                    modifier = Modifier.testTag("firebase_route_quota_hint")
+                )
+                Text(
+                    text = "AI Studio Key 直连（公开版默认）：调用走你自己的 AI Studio 额度",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("direct_key_quota_hint")
                 )
             }
 
@@ -340,7 +441,7 @@ fun ApiKeyBindingBottomSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "备用密钥验证成功（延迟 ${testState.latencyMs}ms），如需使用可在上方手动切换至直连。",
+                                text = "密钥验证成功（延迟 ${testState.latencyMs}ms）。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.good
                             )

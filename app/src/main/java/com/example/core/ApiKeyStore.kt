@@ -10,10 +10,11 @@ private const val PREFS_NAME = "vocalab_local_api_prefs"
 internal const val KEY_CUSTOM_API_KEY = "custom_ai_studio_api_key"
 internal const val KEY_ROUTE_MODE = "ai_route_mode"
 internal const val KEY_ROUTE_DEFAULT_MIGRATED_V1 = "route_default_migrated_v1"
+internal const val KEY_PUBLIC_KEY_ONBOARDING_DISMISSED = "public_key_onboarding_dismissed"
 
 enum class AiRouteMode(val code: String, val labelZh: String, val badgeLabel: String) {
-    FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI（推荐 · 授权登录）", "Firebase（推荐）"),
-    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（备用）", "Key 直连（备用）");
+    FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI（自用推荐 · 授权登录）", "自用推荐"),
+    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（公开版默认）", "公开版默认");
 
     companion object {
         fun fromCode(raw: String?): AiRouteMode? = entries.firstOrNull { it.code == raw }
@@ -35,6 +36,14 @@ data class ApiConnectionState(
         get() = routeMode == AiRouteMode.AI_STUDIO_KEY && keySource != KeySource.NONE
 }
 
+fun shouldShowPublicKeyOnboardingCard(
+    connectionState: ApiConnectionState,
+    dismissed: Boolean
+): Boolean =
+    !dismissed &&
+        connectionState.routeMode == AiRouteMode.AI_STUDIO_KEY &&
+        !connectionState.hasInAppKey
+
 class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
     constructor(context: Context) : this(
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,19 +52,41 @@ class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
     private val _state: MutableStateFlow<ApiConnectionState>
     val state: StateFlow<ApiConnectionState>
 
+    private val _publicKeyOnboardingDismissed: MutableStateFlow<Boolean>
+    val publicKeyOnboardingDismissed: StateFlow<Boolean>
+
     init {
         migrateDefaultRouteIfNeeded()
         _state = MutableStateFlow(readCurrentState())
         state = _state.asStateFlow()
+        _publicKeyOnboardingDismissed = MutableStateFlow(
+            prefs.getBoolean(KEY_PUBLIC_KEY_ONBOARDING_DISMISSED, false)
+        )
+        publicKeyOnboardingDismissed = _publicKeyOnboardingDismissed.asStateFlow()
     }
 
     private fun migrateDefaultRouteIfNeeded() {
-        if (!prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false)) {
-            prefs.edit()
-                .putString(KEY_ROUTE_MODE, AiRouteMode.FIREBASE_AI_LOGIC.code)
-                .putBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, true)
-                .apply()
+        if (prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false)) {
+            return
         }
+        val hasStoredRoute = !prefs.getString(KEY_ROUTE_MODE, null).isNullOrBlank()
+        val hasStoredKey = readInAppKey() != null
+        val targetRoute = if (!hasStoredRoute && !hasStoredKey) {
+            AiRouteMode.AI_STUDIO_KEY
+        } else {
+            AiRouteMode.FIREBASE_AI_LOGIC
+        }
+        prefs.edit()
+            .putString(KEY_ROUTE_MODE, targetRoute.code)
+            .putBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, true)
+            .apply()
+    }
+
+    fun dismissPublicKeyOnboarding() {
+        prefs.edit()
+            .putBoolean(KEY_PUBLIC_KEY_ONBOARDING_DISMISSED, true)
+            .apply()
+        _publicKeyOnboardingDismissed.value = true
     }
 
     private fun readInAppKey(): String? {
@@ -97,11 +128,7 @@ class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
         val inAppKey = readInAppKey()
         val keySource = if (inAppKey != null) KeySource.IN_APP_LOCAL else KeySource.NONE
         val storedMode = AiRouteMode.fromCode(prefs.getString(KEY_ROUTE_MODE, null))
-        val resolvedMode = when {
-            storedMode == AiRouteMode.AI_STUDIO_KEY && inAppKey == null -> AiRouteMode.FIREBASE_AI_LOGIC
-            storedMode != null -> storedMode
-            else -> AiRouteMode.FIREBASE_AI_LOGIC
-        }
+        val resolvedMode = storedMode ?: AiRouteMode.AI_STUDIO_KEY
         return ApiConnectionState(
             routeMode = resolvedMode,
             keySource = keySource,

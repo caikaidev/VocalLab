@@ -127,6 +127,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.PhraseImportParseResult
+import com.example.core.shouldShowPublicKeyOnboardingCard
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.PhraseLevel
@@ -152,6 +153,7 @@ import com.example.ui.components.PhraseLearningState
 import com.example.ui.components.PhraseMastery
 import com.example.ui.components.PhraseProgress
 import com.example.ui.components.PronunciationReportBottomSheet
+import com.example.ui.components.PublicKeyOnboardingCard
 import com.example.ui.components.ReportActionButtons
 import com.example.ui.components.ReportAudioComparisonRow
 import com.example.ui.components.ReportBandAndInterpretation
@@ -225,6 +227,12 @@ fun AccentStudioScreen(
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
+    val apiConnectionState by viewModel.apiConnectionState.collectAsStateWithLifecycle()
+    val publicKeyOnboardingDismissed by viewModel.publicKeyOnboardingDismissed.collectAsStateWithLifecycle()
+    val showPublicKeyOnboarding = shouldShowPublicKeyOnboardingCard(
+        connectionState = apiConnectionState,
+        dismissed = publicKeyOnboardingDismissed
+    )
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
     val vocabularyEntries by viewModel.vocabularyEntries.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
@@ -703,6 +711,16 @@ fun AccentStudioScreen(
                     TodayReviewEntryBar(
                         items = todayReviewItems,
                         onOpenReview = { viewModel.selectTab(MainTab.PROFILE) }
+                    )
+                }
+            }
+
+            // 0.5 Public build self-provided API Key onboarding card (T51 / Issue #74)
+            if (showPublicKeyOnboarding) {
+                item(key = "accent_public_key_onboarding_card") {
+                    PublicKeyOnboardingCard(
+                        onGoFillKey = { viewModel.openApiKeyBindingSettings() },
+                        onDismiss = { viewModel.dismissPublicKeyOnboarding() }
                     )
                 }
             }
