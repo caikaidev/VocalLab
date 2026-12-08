@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,12 +11,16 @@ import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.ApiKeyStore
 import com.example.core.FluencyDrillStore
+import com.example.core.ImportedPhraseStore
 import com.example.core.MonthlyCostCapCheckResult
 import com.example.core.MonthlyCostCapExceededException
 import com.example.core.MonthlyCostCapGuard
 import com.example.core.MonthlyCostCapStore
 import com.example.core.MonthlyCostCapViolation
 import com.example.core.MonthlyCostEntry
+import com.example.core.PHRASE_IMPORT_MAX_BYTES
+import com.example.core.PhraseImportParseResult
+import com.example.core.PhraseImportTooLargeException
 import com.example.core.VocabularyBookStore
 import com.example.core.VocabularyEntry
 import com.example.core.VocabularyMasteryState
@@ -22,7 +28,10 @@ import com.example.core.computeLocalCalendarMonthCostUsd
 import com.example.core.exceedsAccountHardCapHint
 import com.example.core.formatUsdCap
 import com.example.core.masteryStateOf
+import com.example.core.mergePhrases
 import com.example.core.normalizeVocabularyWordKey
+import com.example.core.parsePhraseImportJson
+import com.example.core.readUtf8WithinLimit
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
@@ -174,6 +183,13 @@ sealed interface WordLookupState {
     data class Error(val word: String, val message: String) : WordLookupState
 }
 
+sealed interface PhraseImportDialogState {
+    data object Hidden : PhraseImportDialogState
+    data object Parsing : PhraseImportDialogState
+    data class Preview(val result: PhraseImportParseResult.Success) : PhraseImportDialogState
+    data class Error(val messageZh: String) : PhraseImportDialogState
+}
+
 class VocaLabViewModel(
     private val appContext: Context,
     private val userId: String,
@@ -186,6 +202,7 @@ class VocaLabViewModel(
     private val fluencyDrillStore: FluencyDrillStore,
     private val accuracyDrillStore: AccuracyDrillStore,
     private val vocabularyBookStore: VocabularyBookStore,
+    private val importedPhraseStore: ImportedPhraseStore,
     private val monthlyCostCapStore: MonthlyCostCapStore,
     private val monthlyCostCapGuard: MonthlyCostCapGuard
 ) : ViewModel() {
@@ -245,6 +262,29 @@ class VocaLabViewModel(
 
     val vocabularyEntries: StateFlow<List<VocabularyEntry>> = vocabularyBookStore.entries
     val vocabularyStudyCount: StateFlow<Int> = vocabularyBookStore.studySessionCount
+
+    val importedPhrases: StateFlow<List<PracticePhrase>> = importedPhraseStore.phrases
+
+    val importedPhraseIds: StateFlow<Set<String>> = importedPhraseStore.phrases
+        .map { list -> list.mapTo(HashSet(list.size)) { it.id } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = importedPhraseStore.phrases.value.mapTo(HashSet()) { it.id }
+        )
+
+    val allPhrases: StateFlow<List<PracticePhrase>> = importedPhraseStore.phrases
+        .map { imported -> mergePhrases(CurriculumCatalog.phrases, imported) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = mergePhrases(CurriculumCatalog.phrases, importedPhraseStore.phrases.value)
+        )
+
+    private val _phraseImportDialogState = MutableStateFlow<PhraseImportDialogState>(PhraseImportDialogState.Hidden)
+    val phraseImportDialogState: StateFlow<PhraseImportDialogState> = _phraseImportDialogState.asStateFlow()
+
+    private var phraseImportJob: Job? = null
 
     private val _vocabularyStudySession = MutableStateFlow<VocabularyStudySession?>(null)
     val vocabularyStudySession: StateFlow<VocabularyStudySession?> = _vocabularyStudySession.asStateFlow()
@@ -371,44 +411,49 @@ class VocaLabViewModel(
 
     private var initialPhraseInitialized = false
 
-    val phraseProgressByText: StateFlow<Map<String, PhraseProgress>> = sessionsState
-        .map { state ->
-            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
-            computePhraseProgressMap(CurriculumCatalog.phrases, sessions)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = computePhraseProgressMap(CurriculumCatalog.phrases, emptyList())
-        )
+    private fun currentAllPhrases(): List<PracticePhrase> = allPhrases.value
 
-    val todayReviewItems: StateFlow<List<TodayReviewItem>> = sessionsState
-        .map { state ->
-            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
-            computeTodayReviewRecommendations(
-                phrases = CurriculumCatalog.phrases,
-                sessions = sessions
-            )
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = emptyList()
-        )
+    val phraseProgressByText: StateFlow<Map<String, PhraseProgress>> = combine(
+        sessionsState,
+        allPhrases
+    ) { state, phrases ->
+        val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+        computePhraseProgressMap(phrases, sessions)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = computePhraseProgressMap(currentAllPhrases(), emptyList())
+    )
 
-    val archiveStats: StateFlow<ArchiveStatsSummary> = sessionsState
-        .map { state ->
-            val sessions = (state as? SyncState.Ready)?.data.orEmpty()
-            computeArchiveStats(
-                phrases = CurriculumCatalog.phrases,
-                sessions = sessions
-            )
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = computeArchiveStats(CurriculumCatalog.phrases, emptyList())
+    val todayReviewItems: StateFlow<List<TodayReviewItem>> = combine(
+        sessionsState,
+        allPhrases
+    ) { state, phrases ->
+        val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+        computeTodayReviewRecommendations(
+            phrases = phrases,
+            sessions = sessions
         )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val archiveStats: StateFlow<ArchiveStatsSummary> = combine(
+        sessionsState,
+        allPhrases
+    ) { state, phrases ->
+        val sessions = (state as? SyncState.Ready)?.data.orEmpty()
+        computeArchiveStats(
+            phrases = phrases,
+            sessions = sessions
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = computeArchiveStats(currentAllPhrases(), emptyList())
+    )
 
     val phraseMastery: StateFlow<PhraseMastery> = combine(
         sessionsState,
@@ -593,15 +638,12 @@ class VocaLabViewModel(
             combine(
                 earTrainingState.map { it.category to it.playlist }.distinctUntilChanged(),
                 userSettings.map { it.accentEnum }.distinctUntilChanged(),
-                ttsAudioCache.cacheRevision
-            ) { (category, playlist), accent, _ ->
-                Triple(category, playlist, accent)
-            }.collect { (category, playlist, accent) ->
-                val targetPhrases = if (playlist.isNotEmpty()) {
-                    playlist
-                } else {
-                    buildEarTrainingPlaylist(CurriculumCatalog.phrases, category, shuffle = false)
-                }
+                ttsAudioCache.cacheRevision,
+                allPhrases
+            ) { (category, _), accent, _, phrases ->
+                val targetPhrases = buildEarTrainingPlaylist(phrases, category, shuffle = false)
+                Triple(category, targetPhrases, accent)
+            }.collect { (category, targetPhrases, accent) ->
                 earTrainingPreloader.refreshStatus(category, accent, targetPhrases)
             }
         }
@@ -613,7 +655,7 @@ class VocaLabViewModel(
             if (initialPhraseInitialized) return@launch
             initialPhraseInitialized = true
 
-            val phrases = CurriculumCatalog.phrases
+            val phrases = currentAllPhrases()
             if (phrases.isEmpty()) return@launch
             val sessions = (firstLoaded as? SyncState.Ready)?.data.orEmpty()
             val progress = computePhraseProgressMap(phrases, sessions)
@@ -733,7 +775,7 @@ class VocaLabViewModel(
     fun startVocabularyStudy() {
         val session = createVocabularyStudySession(
             allEntries = vocabularyBookStore.entries.value,
-            curriculumPhrases = CurriculumCatalog.phrases,
+            curriculumPhrases = currentAllPhrases(),
             sessionSeed = vocabularyBookStore.studySessionCount.value.toLong()
         )
         if (session == null) {
@@ -991,7 +1033,7 @@ class VocaLabViewModel(
         earTrainingCoordinator.ensurePlaylistLoaded()
         val state = earTrainingState.value
         val phrases = buildEarTrainingPlaylist(
-            allPhrases = CurriculumCatalog.phrases,
+            allPhrases = currentAllPhrases(),
             category = state.category,
             shuffle = false
         )
@@ -1013,7 +1055,7 @@ class VocaLabViewModel(
         }
         val state = earTrainingState.value
         val phrases = buildEarTrainingPlaylist(
-            allPhrases = CurriculumCatalog.phrases,
+            allPhrases = currentAllPhrases(),
             category = state.category,
             shuffle = false
         )
@@ -1072,10 +1114,143 @@ class VocaLabViewModel(
     fun selectLevel(level: PhraseLevel) {
         initialPhraseInitialized = true
         _selectedLevel.value = level
-        val firstInLevel = CurriculumCatalog.phrases.firstOrNull { it.level == level }
+        val firstInLevel = currentAllPhrases().firstOrNull { it.level == level }
         if (firstInLevel != null) {
             selectPhrase(firstInLevel)
         }
+    }
+
+    // --- T48 Corpus Import (语料导入) ---
+
+    fun importPhrasesFromUri(uri: Uri) {
+        phraseImportJob?.cancel()
+        _phraseImportDialogState.value = PhraseImportDialogState.Parsing
+        val builtInSnapshot = CurriculumCatalog.phrases
+        val existingImportedSnapshot = importedPhraseStore.phrases.value
+        phraseImportJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val reportedSize = queryContentLength(uri)
+                    if (reportedSize != null && reportedSize > PHRASE_IMPORT_MAX_BYTES) {
+                        return@withContext PhraseImportParseResult.Error("文件超过 2MB 限制，请拆分后再导入")
+                    }
+                    val rawJson = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        readUtf8WithinLimit(stream, PHRASE_IMPORT_MAX_BYTES)
+                    } ?: return@withContext PhraseImportParseResult.Error("无法读取所选文件，请重试")
+                    withContext(Dispatchers.Default) {
+                        parsePhraseImportJson(
+                            rawJson = rawJson,
+                            builtInPhrases = builtInSnapshot,
+                            existingImportedPhrases = existingImportedSnapshot
+                        )
+                    }
+                } catch (e: PhraseImportTooLargeException) {
+                    PhraseImportParseResult.Error(e.message ?: "文件超过 2MB 限制，请拆分后再导入")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to read import JSON uri", e)
+                    PhraseImportParseResult.Error("读取文件失败：${e.localizedMessage ?: "请确认为 UTF-8 JSON 文件"}")
+                }
+            }
+            applyPhraseImportParseResult(result)
+        }
+    }
+
+    fun importPhrasesFromJsonText(rawJson: String) {
+        phraseImportJob?.cancel()
+        _phraseImportDialogState.value = PhraseImportDialogState.Parsing
+        val builtInSnapshot = CurriculumCatalog.phrases
+        val existingImportedSnapshot = importedPhraseStore.phrases.value
+        phraseImportJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                parsePhraseImportJson(
+                    rawJson = rawJson,
+                    builtInPhrases = builtInSnapshot,
+                    existingImportedPhrases = existingImportedSnapshot
+                )
+            }
+            applyPhraseImportParseResult(result)
+        }
+    }
+
+    private fun applyPhraseImportParseResult(result: PhraseImportParseResult) {
+        _phraseImportDialogState.value = when (result) {
+            is PhraseImportParseResult.Success -> PhraseImportDialogState.Preview(result)
+            is PhraseImportParseResult.Error -> PhraseImportDialogState.Error(result.messageZh)
+        }
+    }
+
+    fun confirmPhraseImport() {
+        val current = _phraseImportDialogState.value as? PhraseImportDialogState.Preview ?: return
+        val toAdd = current.result.candidates.map { it.phrase }
+        val skippedCount = current.result.skipped.size
+        _phraseImportDialogState.value = PhraseImportDialogState.Hidden
+        if (toAdd.isEmpty()) return
+
+        val addedCount = importedPhraseStore.addPhrases(toAdd)
+        if (addedCount > 0) {
+            earTrainingCoordinator.onPhraseCatalogChanged()
+            val targetLevel = toAdd.first().level
+            _selectedLevel.value = targetLevel
+            _toastMessage.value = if (skippedCount > 0) {
+                "已导入 $addedCount 条语料（跳过 $skippedCount 条）"
+            } else {
+                "已导入 $addedCount 条语料"
+            }
+        } else {
+            _toastMessage.value = "未新增语料（均已存在）"
+        }
+    }
+
+    fun dismissPhraseImportDialog() {
+        phraseImportJob?.cancel()
+        phraseImportJob = null
+        _phraseImportDialogState.value = PhraseImportDialogState.Hidden
+    }
+
+    fun deleteImportedPhrase(phraseId: String) {
+        if (!importedPhraseStore.removePhrase(phraseId)) return
+        ensureSelectedPhraseStillValid()
+        earTrainingCoordinator.onPhraseCatalogChanged()
+        _toastMessage.value = "已删除该条导入语料"
+    }
+
+    fun clearAllImportedPhrases() {
+        val cleared = importedPhraseStore.clearAll()
+        if (cleared <= 0) return
+        ensureSelectedPhraseStillValid()
+        earTrainingCoordinator.onPhraseCatalogChanged()
+        _toastMessage.value = "已清空全部 $cleared 条导入语料"
+    }
+
+    private fun ensureSelectedPhraseStillValid() {
+        val available = mergePhrases(CurriculumCatalog.phrases, importedPhraseStore.phrases.value)
+        if (available.isEmpty()) return
+        if (available.none { it.id == _selectedPhrase.value.id }) {
+            val fallback = available.firstOrNull { it.level == _selectedLevel.value } ?: available.first()
+            _selectedPhrase.value = fallback
+            _dailyTargetRevealed.value = false
+        }
+    }
+
+    private fun queryContentLength(uri: Uri): Long? {
+        return runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeIndex)) {
+                    cursor.getLong(sizeIndex)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 
     fun selectPhrase(phrase: PracticePhrase) {
@@ -1199,7 +1374,7 @@ class VocaLabViewModel(
         val targetText = currentTargetSentence()
         val chineseMeaning = if (isCustom) "" else phrase.chineseMeaning
         val chunks = if (isCustom) emptyList() else phrase.effectiveChunks
-        val corpusSentences = CurriculumCatalog.phrases.map { it.englishText }
+        val corpusSentences = currentAllPhrases().map { it.englishText }
         val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
         val activeWeakWords = computeWordMastery(sessions).activeWeakWords.map { it.word }
 
@@ -1994,7 +2169,7 @@ class VocaLabViewModel(
         val items = selectAccuracyDrillItems(
             sessions = sessions,
             currentReport = currentReport,
-            phrases = CurriculumCatalog.phrases,
+            phrases = currentAllPhrases(),
             hasEntryMemoryAudio = accuracyEntryWavBytes != null,
             sessionHasLocalAudio = { sessionId -> sessionAudioStore.exists(sessionId) },
             currentSentenceText = entrySentence,

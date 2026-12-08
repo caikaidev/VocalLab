@@ -11,9 +11,11 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.core.ApiKeyStore
 import com.example.core.EarTrainingStore
+import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapExceededException
 import com.example.core.MonthlyCostCapGuard
 import com.example.core.MonthlyCostCapRuntime
+import com.example.core.mergePhrases
 import com.example.data.ai.GeminiAiService
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
@@ -163,6 +165,75 @@ class EarTrainingPlaybackCoordinator(
                 )
             }
         }
+    }
+
+    /**
+     * Reconciles playlist and persisted checkpoint when the merged phrase catalog changes
+     * (e.g. after importing or deleting user phrases). Preserves valid checkpoints and
+     * active playback when the current phrase still exists.
+     */
+    fun onPhraseCatalogChanged() {
+        val current = _state.value
+        val available = phraseProvider()
+        if (current.isActive) {
+            val activeId = current.currentPhrase?.id
+            val stillPresent = activeId != null && available.any { it.id == activeId }
+            if (!stillPresent) {
+                flushListeningClock()
+                cancelActivePlaybackOnly()
+                clearCheckpointInternal()
+                val rebuilt = buildEarTrainingPlaylist(
+                    allPhrases = available,
+                    category = current.category,
+                    shuffle = current.shuffleEnabled,
+                    random = random
+                )
+                _state.value = current.copy(
+                    playlist = rebuilt,
+                    currentIndex = 0,
+                    status = EarTrainingPlaybackStatus.IDLE,
+                    phase = EarTrainingPhase.IDLE,
+                    statusMessage = null,
+                    hasResumableCheckpoint = false
+                )
+                onSessionEnded?.invoke()
+            }
+            return
+        }
+
+        val saved = checkpointStorage.loadCheckpoint()
+        if (saved != null) {
+            when (val restored = resolveEarTrainingCheckpoint(saved, available, random)) {
+                is CheckpointRestoreResult.Valid -> {
+                    lastPersistedCheckpoint = saved
+                    _state.value = current.copy(
+                        category = restored.category,
+                        shuffleEnabled = restored.shuffleEnabled,
+                        playlist = restored.playlist,
+                        currentIndex = restored.currentIndex,
+                        hasResumableCheckpoint = true
+                    )
+                    return
+                }
+                CheckpointRestoreResult.Invalid -> {
+                    clearCheckpointInternal()
+                }
+            }
+        }
+
+        val rebuilt = buildEarTrainingPlaylist(
+            allPhrases = available,
+            category = current.category,
+            shuffle = current.shuffleEnabled,
+            random = random
+        )
+        _state.value = current.copy(
+            playlist = rebuilt,
+            currentIndex = 0,
+            status = EarTrainingPlaybackStatus.IDLE,
+            phase = EarTrainingPhase.IDLE,
+            hasResumableCheckpoint = false
+        )
     }
 
     fun selectCategory(category: EarTrainingCategory) {
@@ -982,6 +1053,7 @@ object EarTrainingRuntime {
             sharedCoordinator ?: run {
                 val appContext = context.applicationContext
                 CurriculumCatalog.load(appContext)
+                val importedStore = ImportedPhraseRuntime.store(appContext)
                 val cache = ttsCache(appContext)
                 val earStore = store(appContext)
                 val apiKeyStore = ApiKeyStore(appContext)
@@ -997,7 +1069,9 @@ object EarTrainingRuntime {
                 EarTrainingPlaybackCoordinator(
                     scope = runtimeScope,
                     backend = backend,
-                    phraseProvider = { CurriculumCatalog.phrases },
+                    phraseProvider = {
+                        mergePhrases(CurriculumCatalog.phrases, importedStore.phrases.value)
+                    },
                     onListeningSecondsElapsed = { deltaSec ->
                         earStore.addListeningSeconds(deltaSec)
                     },

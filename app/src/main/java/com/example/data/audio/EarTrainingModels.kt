@@ -11,7 +11,8 @@ enum class EarTrainingCategory(val labelZh: String, val level: PhraseLevel?) {
     ANCHOR("每日锚点", PhraseLevel.ANCHOR),
     WORK("工作表达", PhraseLevel.WORK),
     IELTS("雅思口语", PhraseLevel.IELTS),
-    DAILY("日常用话", PhraseLevel.DAILY)
+    DAILY("日常用话", PhraseLevel.DAILY),
+    IMPORTED("导入语料", PhraseLevel.IMPORTED)
 }
 
 enum class EarTrainingPhase(val labelZh: String) {

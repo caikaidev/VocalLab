@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderDelete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
@@ -95,6 +96,7 @@ fun SettingsScreen(
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
     val audioCacheSizeBytes by viewModel.ttsAudioCacheSizeBytes.collectAsStateWithLifecycle()
+    val importedPhrases by viewModel.importedPhrases.collectAsStateWithLifecycle()
     val usageSummary by viewModel.usageSummary.collectAsStateWithLifecycle()
     val monthlyCostCapUsd by viewModel.monthlyCostCapUsd.collectAsStateWithLifecycle()
     val openCostCapEditorRequest by viewModel.openCostCapEditorRequest.collectAsStateWithLifecycle()
@@ -124,6 +126,8 @@ fun SettingsScreen(
         onUpdateMonthlyCostCapUsd = { viewModel.updateMonthlyCostCapUsd(it) },
         onOpenQuotaLedger = onOpenQuotaLedger,
         onClearTtsAudioCache = { viewModel.clearTtsAudioCache() },
+        importedPhraseCount = importedPhrases.size,
+        onClearImportedPhrases = { viewModel.clearAllImportedPhrases() },
         onSignOut = onSignOut,
         modifier = modifier
     )
@@ -155,12 +159,15 @@ internal fun SettingsScreenContent(
     onOpenQuotaLedger: () -> Unit,
     onClearTtsAudioCache: () -> Unit,
     onSignOut: () -> Unit,
+    importedPhraseCount: Int = 0,
+    onClearImportedPhrases: () -> Unit = {},
     appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     var showKeyBindingSheet by remember { mutableStateOf(false) }
     var showCostCapDialog by remember { mutableStateOf(false) }
+    var showClearImportedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(openCostCapEditorRequest) {
         if (openCostCapEditorRequest > 0) {
@@ -179,6 +186,35 @@ internal fun SettingsScreenContent(
                 onUpdateMonthlyCostCapUsd(newCapUsd)
                 showCostCapDialog = false
             }
+        )
+    }
+
+    if (showClearImportedDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearImportedDialog = false },
+            title = { Text("清空全部导入语料") },
+            text = {
+                Text(
+                    text = "确定清空全部 $importedPhraseCount 条导入语料吗？此操作不可撤销，内置语料与已有练习记录不受影响。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearImportedDialog = false
+                        onClearImportedPhrases()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_imported_phrases_button")
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearImportedDialog = false }) {
+                    Text("取消")
+                }
+            },
+            modifier = Modifier.testTag("clear_imported_phrases_confirm_dialog")
         )
     }
 
@@ -658,6 +694,68 @@ internal fun SettingsScreenContent(
                             modifier = Modifier.testTag("settings_clear_audio_cache_button")
                         ) {
                             Text("清除音频缓存")
+                        }
+                    }
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_imported_phrases_section")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderDelete,
+                                contentDescription = "导入语料",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "导入语料",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (importedPhraseCount > 0) {
+                                    "已导入 $importedPhraseCount 条本地语料"
+                                } else {
+                                    "暂无导入语料"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("settings_imported_phrases_count")
+                            )
+                        }
+                        TextButton(
+                            onClick = { showClearImportedDialog = true },
+                            enabled = importedPhraseCount > 0,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.testTag("settings_clear_imported_phrases_button")
+                        ) {
+                            Text("清空全部导入")
                         }
                     }
                 }

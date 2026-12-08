@@ -72,6 +72,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AccuracyDrillStore
 import com.example.core.ApiKeyStore
 import com.example.core.FluencyDrillStore
+import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapRuntime
 import com.example.core.VocabularyBookStore
 import com.example.core.configureAppCheck
@@ -208,6 +209,7 @@ private fun VocaLabAuthenticatedShell(
                     fluencyDrillStore = FluencyDrillStore(appContext),
                     accuracyDrillStore = AccuracyDrillStore(appContext),
                     vocabularyBookStore = VocabularyBookStore(appContext),
+                    importedPhraseStore = ImportedPhraseRuntime.store(appContext),
                     monthlyCostCapStore = monthlyCostCapStore,
                     monthlyCostCapGuard = monthlyCostCapGuard
                 )

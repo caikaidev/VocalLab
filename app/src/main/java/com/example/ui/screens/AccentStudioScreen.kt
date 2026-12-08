@@ -30,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,12 +42,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +60,8 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -65,6 +70,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -120,6 +126,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.PhraseImportParseResult
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.PhraseLevel
@@ -130,6 +137,7 @@ import com.example.data.model.UserSettings
 import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
+import com.example.ui.PhraseImportDialogState
 import com.example.ui.USER_ACCENT_AUDIO_KEY
 import com.example.ui.VocaLabViewModel
 import com.example.ui.WordLookupState
@@ -193,6 +201,9 @@ fun AccentStudioScreen(
 ) {
     val context = LocalContext.current
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
+    val allPhrases by viewModel.allPhrases.collectAsStateWithLifecycle()
+    val importedPhraseIds by viewModel.importedPhraseIds.collectAsStateWithLifecycle()
+    val phraseImportDialogState by viewModel.phraseImportDialogState.collectAsStateWithLifecycle()
     val selectedLevel by viewModel.selectedLevel.collectAsStateWithLifecycle()
     val selectedPhrase by viewModel.selectedPhrase.collectAsStateWithLifecycle()
     val customSentence by viewModel.customSentence.collectAsStateWithLifecycle()
@@ -241,6 +252,9 @@ fun AccentStudioScreen(
     var showPhraseSheet by remember { mutableStateOf(false) }
     var showCustomDialog by remember { mutableStateOf(false) }
     var customInputDraft by remember { mutableStateOf(customSentence) }
+    var showPasteJsonDialog by remember { mutableStateOf(false) }
+    var pasteJsonDraft by remember { mutableStateOf("") }
+    var pendingDeleteImportedPhrase by remember { mutableStateOf<PracticePhrase?>(null) }
     var selectedWordTip by remember(report) { mutableStateOf<WordFeedback?>(null) }
     var showPhraseDetails by remember(selectedPhrase.id) { mutableStateOf(false) }
 
@@ -319,8 +333,15 @@ fun AccentStudioScreen(
         }
     }
 
-    val allPhrases = CurriculumCatalog.phrases
-    val currentIndex = remember(selectedPhrase) {
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importPhrasesFromUri(uri)
+        }
+    }
+
+    val currentIndex = remember(selectedPhrase, allPhrases) {
         allPhrases.indexOfFirst { it.id == selectedPhrase.id }.coerceAtLeast(0)
     }
     val targetSentence = customSentence.ifBlank { selectedPhrase.englishText }
@@ -356,8 +377,10 @@ fun AccentStudioScreen(
         )
     }
     val nextPhraseAction: () -> Unit = {
-        val next = (currentIndex + 1) % allPhrases.size
-        viewModel.selectPhrase(allPhrases[next])
+        if (allPhrases.isNotEmpty()) {
+            val next = (currentIndex + 1) % allPhrases.size
+            viewModel.selectPhrase(allPhrases[next])
+        }
     }
     val mappedDialogueScenario = remember(selectedPhrase.id, customSentence, CurriculumCatalog.scenarios) {
         if (customSentence.isBlank()) {
@@ -459,6 +482,8 @@ fun AccentStudioScreen(
 
     if (showPhraseSheet) {
         PhraseLibraryBottomSheet(
+            allPhrases = allPhrases,
+            importedPhraseIds = importedPhraseIds,
             selectedLevel = selectedLevel,
             selectedPhrase = selectedPhrase,
             isCustomActive = customSentence.isNotBlank(),
@@ -475,7 +500,145 @@ fun AccentStudioScreen(
                 customInputDraft = customSentence
                 showCustomDialog = true
             },
+            onImportFile = {
+                importJsonLauncher.launch(arrayOf("application/json", "text/plain"))
+            },
+            onOpenPasteJson = {
+                pasteJsonDraft = ""
+                showPasteJsonDialog = true
+            },
+            onRequestDeleteImported = { phrase ->
+                pendingDeleteImportedPhrase = phrase
+            },
             onDismiss = { showPhraseSheet = false }
+        )
+    }
+
+    if (showPasteJsonDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasteJsonDialog = false },
+            title = { Text("粘贴 JSON 语料") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "支持顶层 JSON 数组 [...] 或 {\"phrases\":[...]}，每条需包含 englishText、chineseMeaning、titleZh。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pasteJsonDraft,
+                        onValueChange = { pasteJsonDraft = it },
+                        label = { Text("JSON 内容") },
+                        placeholder = { Text("[{\"titleZh\":\"...\",\"englishText\":\"...\",\"chineseMeaning\":\"...\"}]") },
+                        minLines = 5,
+                        maxLines = 10,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("paste_json_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val draft = pasteJsonDraft
+                        showPasteJsonDialog = false
+                        viewModel.importPhrasesFromJsonText(draft)
+                    },
+                    enabled = pasteJsonDraft.isNotBlank(),
+                    modifier = Modifier.testTag("paste_json_parse_button")
+                ) {
+                    Text("解析并预览")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteJsonDialog = false }) {
+                    Text("取消")
+                }
+            },
+            modifier = Modifier.testTag("paste_json_dialog")
+        )
+    }
+
+    when (val importState = phraseImportDialogState) {
+        PhraseImportDialogState.Hidden -> Unit
+        PhraseImportDialogState.Parsing -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissPhraseImportDialog() },
+                title = { Text("正在解析语料") },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "正在后台解析与校验 JSON，请稍候…",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissPhraseImportDialog() }) {
+                        Text("取消")
+                    }
+                }
+            )
+        }
+        is PhraseImportDialogState.Error -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissPhraseImportDialog() },
+                title = { Text("无法导入语料") },
+                text = {
+                    Text(
+                        text = importState.messageZh,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = { viewModel.dismissPhraseImportDialog() }) {
+                        Text("知道了")
+                    }
+                },
+                modifier = Modifier.testTag("phrase_import_error_dialog")
+            )
+        }
+        is PhraseImportDialogState.Preview -> {
+            PhraseImportPreviewDialog(
+                result = importState.result,
+                onConfirm = { viewModel.confirmPhraseImport() },
+                onDismiss = { viewModel.dismissPhraseImportDialog() }
+            )
+        }
+    }
+
+    pendingDeleteImportedPhrase?.let { targetPhrase ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteImportedPhrase = null },
+            title = { Text("删除导入语料") },
+            text = {
+                Text(
+                    text = "确定删除「${targetPhrase.titleZh}」吗？删除后将从句子库与磨耳朵听单移除，已有的练习记录会保留。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteImportedPhrase(targetPhrase.id)
+                        pendingDeleteImportedPhrase = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_imported_phrase_button")
+                ) {
+                    Text("删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteImportedPhrase = null }) {
+                    Text("取消")
+                }
+            },
+            modifier = Modifier.testTag("delete_imported_phrase_dialog")
         )
     }
 
@@ -1875,6 +2038,8 @@ private fun MinimalAccentSwitcher(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PhraseLibraryBottomSheet(
+    allPhrases: List<PracticePhrase>,
+    importedPhraseIds: Set<String>,
     selectedLevel: PhraseLevel,
     selectedPhrase: PracticePhrase,
     isCustomActive: Boolean,
@@ -1884,6 +2049,9 @@ private fun PhraseLibraryBottomSheet(
     onSelectLevel: (PhraseLevel) -> Unit,
     onSelectPhrase: (PracticePhrase) -> Unit,
     onOpenCustom: () -> Unit,
+    onImportFile: () -> Unit,
+    onOpenPasteJson: () -> Unit,
+    onRequestDeleteImported: (PracticePhrase) -> Unit,
     onDismiss: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
@@ -1891,8 +2059,8 @@ private fun PhraseLibraryBottomSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    val groupedPhrases = remember(selectedLevel, phraseProgressByText) {
-        val phrasesForLevel = CurriculumCatalog.phrases.filter { it.level == selectedLevel }
+    val groupedPhrases = remember(selectedLevel, allPhrases, phraseProgressByText) {
+        val phrasesForLevel = allPhrases.filter { it.level == selectedLevel }
         groupPhrasesByLearningState(phrasesForLevel, phraseProgressByText)
     }
 
@@ -1905,7 +2073,7 @@ private fun PhraseLibraryBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1928,9 +2096,44 @@ private fun PhraseLibraryBottomSheet(
                 }
             }
 
-            // Level segmented tabs
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onImportFile,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("phrase_library_import_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("导入语料", style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onOpenPasteJson,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("phrase_library_paste_json_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("粘贴 JSON", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+
+            // Level tabs (horizontally scrollable so all 5 levels including IMPORTED fit cleanly)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PhraseLevel.entries.forEach { level ->
@@ -1951,13 +2154,15 @@ private fun PhraseLibraryBottomSheet(
                             }
                         ),
                         modifier = Modifier
-                            .weight(1f)
                             .height(38.dp)
                             .clip(RoundedCornerShape(50))
                             .clickable { onSelectLevel(level) }
                             .testTag("level_chip_${level.name.lowercase()}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
                             Text(
                                 text = level.labelZh,
                                 style = MaterialTheme.typography.labelMedium,
@@ -1968,165 +2173,210 @@ private fun PhraseLibraryBottomSheet(
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                                }
                             )
                         }
                     }
                 }
             }
 
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 28.dp)
-            ) {
-                groupedPhrases.forEachIndexed { groupIndex, group ->
-                    item(key = "group_header_${selectedLevel.name}_${group.state.name}") {
+            if (groupedPhrases.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .testTag("phrase_library_empty_state")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = "${group.state.labelZh} · ${group.phrases.size}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    top = if (groupIndex == 0) 2.dp else 10.dp,
-                                    bottom = 2.dp
-                                )
-                                .testTag("phrase_group_header_${group.state.name.lowercase()}")
+                            text = if (selectedLevel == PhraseLevel.IMPORTED) "还没有导入语料" else "当前分组暂无句子",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "点击上方「导入语料」选择 UTF-8 JSON 文件，或点击「粘贴 JSON」直接导入自定义练习句。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
-                    items(group.phrases, key = { it.id }) { phrase ->
-                        val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
-                        val progress = phraseProgressByText[phrase.englishText]
-                        val isMastered = phrase.englishText in masteredTexts
-                        val isProgressed = !isMastered && progress?.state == PhraseLearningState.PROGRESSED
-                        val bestBand = bestBands[phrase.englishText]
-                        Surface(
-                            color = if (isCurrent) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                            shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isCurrent) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { onSelectPhrase(phrase) }
-                                .testTag("phrase_card_${phrase.id}")
-                        ) {
-                            Row(
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 28.dp)
+                ) {
+                    groupedPhrases.forEachIndexed { groupIndex, group ->
+                        item(key = "group_header_${selectedLevel.name}_${group.state.name}") {
+                            Text(
+                                text = "${group.state.labelZh} · ${group.phrases.size}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(
+                                        top = if (groupIndex == 0) 2.dp else 10.dp,
+                                        bottom = 2.dp
+                                    )
+                                    .testTag("phrase_group_header_${group.state.name.lowercase()}")
+                            )
+                        }
+
+                        items(group.phrases, key = { it.id }) { phrase ->
+                            val isCurrent = !isCustomActive && selectedPhrase.id == phrase.id
+                            val isImported = phrase.id in importedPhraseIds
+                            val progress = phraseProgressByText[phrase.englishText]
+                            val isMastered = phrase.englishText in masteredTexts
+                            val isProgressed = !isMastered && progress?.state == PhraseLearningState.PROGRESSED
+                            val bestBand = bestBands[phrase.englishText]
+                            Surface(
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isCurrent) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable { onSelectPhrase(phrase) }
+                                    .testTag("phrase_card_${phrase.id}")
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        if (!isMastered && !isProgressed && bestBand != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(semantic.colorFor(bestBand.tier))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (!isMastered && !isProgressed && bestBand != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(semantic.colorFor(bestBand.tier))
+                                                )
+                                            }
+                                            Text(
+                                                text = phrase.titleZh,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isMastered) {
+                                                Surface(
+                                                    color = semantic.containerColorFor(BandTier.GOOD),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "已达标",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = semantic.colorFor(BandTier.GOOD),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            } else if (isProgressed) {
+                                                Surface(
+                                                    color = semantic.containerColorFor(BandTier.FAIR),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier.testTag("phrase_progressed_chip_${phrase.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "已进步",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = semantic.colorFor(BandTier.FAIR),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = if (phrase.level == PhraseLevel.DAILY && phrase.chineseMeaning.isNotBlank()) {
+                                                phrase.chineseMeaning
+                                            } else {
+                                                phrase.englishText
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (
+                                            progress != null &&
+                                            (progress.state == PhraseLearningState.PRACTICED ||
+                                                progress.state == PhraseLearningState.PROGRESSED) &&
+                                            progress.bestScore != null &&
+                                            progress.attemptCount > 0
+                                        ) {
+                                            val delta = progress.firstScore?.let { progress.bestScore - it }
+                                            val progressMetaText = if (
+                                                progress.state == PhraseLearningState.PROGRESSED &&
+                                                delta != null &&
+                                                delta >= PROGRESS_SCORE_DELTA
+                                            ) {
+                                                "较首次 +${delta} 分 · 最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
+                                            } else {
+                                                "最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
+                                            }
+                                            Text(
+                                                text = progressMetaText,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = MaterialTheme.colorScheme.outline
                                             )
                                         }
-                                        Text(
-                                            text = phrase.titleZh,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (isMastered) {
-                                            Surface(
-                                                color = semantic.containerColorFor(BandTier.GOOD),
-                                                shape = RoundedCornerShape(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = "已达标",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = semantic.colorFor(BandTier.GOOD),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        } else if (isProgressed) {
-                                            Surface(
-                                                color = semantic.containerColorFor(BandTier.FAIR),
-                                                shape = RoundedCornerShape(6.dp),
-                                                modifier = Modifier.testTag("phrase_progressed_chip_${phrase.id}")
-                                            ) {
-                                                Text(
-                                                    text = "已进步",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = semantic.colorFor(BandTier.FAIR),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
                                     }
-                                    Text(
-                                        text = if (phrase.level == PhraseLevel.DAILY && phrase.chineseMeaning.isNotBlank()) {
-                                            phrase.chineseMeaning
-                                        } else {
-                                            phrase.englishText
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (
-                                        progress != null &&
-                                        (progress.state == PhraseLearningState.PRACTICED ||
-                                            progress.state == PhraseLearningState.PROGRESSED) &&
-                                        progress.bestScore != null &&
-                                        progress.attemptCount > 0
-                                    ) {
-                                        val delta = progress.firstScore?.let { progress.bestScore - it }
-                                        val progressMetaText = if (
-                                            progress.state == PhraseLearningState.PROGRESSED &&
-                                            delta != null &&
-                                            delta >= PROGRESS_SCORE_DELTA
+                                    if (isImported) {
+                                        IconButton(
+                                            onClick = { onRequestDeleteImported(phrase) },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("delete_imported_phrase_${phrase.id}")
                                         ) {
-                                            "较首次 +${delta} 分 · 最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
-                                        } else {
-                                            "最佳 ${progress.bestScore} 分 · 练过 ${progress.attemptCount} 次"
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "删除导入语料",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
-                                        Text(
-                                            text = progressMetaText,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = JetBrainsMonoFontFamily
-                                            ),
-                                            color = MaterialTheme.colorScheme.outline
+                                    }
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "当前选中",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                }
-                                if (isCurrent) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "当前选中",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
                                 }
                             }
                         }
@@ -2135,6 +2385,159 @@ private fun PhraseLibraryBottomSheet(
             }
         }
     }
+}
+
+@Composable
+private fun PhraseImportPreviewDialog(
+    result: PhraseImportParseResult.Success,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val validCount = result.candidates.size
+    val skippedCount = result.skipped.size
+    val renamedCount = result.renamedCount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("语料导入预览") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = buildString {
+                        append("将导入 $validCount 条 · 跳过 $skippedCount 条")
+                        if (renamedCount > 0) {
+                            append("（$renamedCount 条 ID 冲突已自动改名）")
+                        }
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("phrase_import_preview_summary")
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (result.candidates.isNotEmpty()) {
+                        item(key = "preview_valid_header") {
+                            Text(
+                                text = "将导入 ($validCount)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(result.candidates, key = { "valid_${it.index}_${it.phrase.id}" }) { candidate ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = candidate.phrase.titleZh,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Text(
+                                            text = candidate.phrase.level.labelZh,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = candidate.phrase.englishText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    candidate.renamedFromId?.let { oldId ->
+                                        Text(
+                                            text = "ID 冲突已自动改名：$oldId → ${candidate.phrase.id}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (result.skipped.isNotEmpty()) {
+                        item(key = "preview_skipped_header") {
+                            Text(
+                                text = "已跳过 ($skippedCount)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = if (result.candidates.isNotEmpty()) 4.dp else 0.dp)
+                            )
+                        }
+                        items(result.skipped, key = { "skipped_${it.index}" }) { item ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "#${item.index} ${item.titleOrPreview}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.detailZh,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = validCount > 0,
+                modifier = Modifier.testTag("phrase_import_confirm_button")
+            ) {
+                Text("确认导入 ($validCount)")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+        modifier = Modifier.testTag("phrase_import_preview_dialog")
+    )
 }
 
 @Composable

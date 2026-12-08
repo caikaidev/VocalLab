@@ -210,7 +210,8 @@ enum class PhraseLevel(val labelZh: String) {
     ANCHOR("每日锚点"),
     WORK("工作表达"),
     IELTS("雅思口语"),
-    DAILY("日常用话")
+    DAILY("日常用话"),
+    IMPORTED("导入语料")
 }
 
 data class DialogueScenario(
