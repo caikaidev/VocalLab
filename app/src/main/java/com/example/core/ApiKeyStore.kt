@@ -1,17 +1,19 @@
 package com.example.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val PREFS_NAME = "vocalab_local_api_prefs"
-private const val KEY_CUSTOM_API_KEY = "custom_ai_studio_api_key"
-private const val KEY_ROUTE_MODE = "ai_route_mode"
+internal const val KEY_CUSTOM_API_KEY = "custom_ai_studio_api_key"
+internal const val KEY_ROUTE_MODE = "ai_route_mode"
+internal const val KEY_ROUTE_DEFAULT_MIGRATED_V1 = "route_default_migrated_v1"
 
 enum class AiRouteMode(val code: String, val labelZh: String, val badgeLabel: String) {
-    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（AI Pro 赠金）", "AI Studio Key"),
-    FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI Logic（免密钥默认）", "Firebase AI");
+    FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI（推荐 · 授权登录）", "Firebase（推荐）"),
+    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（备用）", "Key 直连（备用）");
 
     companion object {
         fun fromCode(raw: String?): AiRouteMode? = entries.firstOrNull { it.code == raw }
@@ -33,11 +35,28 @@ data class ApiConnectionState(
         get() = routeMode == AiRouteMode.AI_STUDIO_KEY && keySource != KeySource.NONE
 }
 
-class ApiKeyStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
-    private val _state = MutableStateFlow(readCurrentState())
-    val state: StateFlow<ApiConnectionState> = _state.asStateFlow()
+    private val _state: MutableStateFlow<ApiConnectionState>
+    val state: StateFlow<ApiConnectionState>
+
+    init {
+        migrateDefaultRouteIfNeeded()
+        _state = MutableStateFlow(readCurrentState())
+        state = _state.asStateFlow()
+    }
+
+    private fun migrateDefaultRouteIfNeeded() {
+        if (!prefs.getBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, false)) {
+            prefs.edit()
+                .putString(KEY_ROUTE_MODE, AiRouteMode.FIREBASE_AI_LOGIC.code)
+                .putBoolean(KEY_ROUTE_DEFAULT_MIGRATED_V1, true)
+                .apply()
+        }
+    }
 
     private fun readInAppKey(): String? {
         val raw = prefs.getString(KEY_CUSTOM_API_KEY, null)?.trim().orEmpty()
@@ -55,7 +74,6 @@ class ApiKeyStore(context: Context) {
         val cleaned = rawKey.trim()
         prefs.edit()
             .putString(KEY_CUSTOM_API_KEY, cleaned)
-            .putString(KEY_ROUTE_MODE, AiRouteMode.AI_STUDIO_KEY.code)
             .apply()
         _state.value = readCurrentState()
     }
@@ -82,7 +100,6 @@ class ApiKeyStore(context: Context) {
         val resolvedMode = when {
             storedMode == AiRouteMode.AI_STUDIO_KEY && inAppKey == null -> AiRouteMode.FIREBASE_AI_LOGIC
             storedMode != null -> storedMode
-            inAppKey != null -> AiRouteMode.AI_STUDIO_KEY
             else -> AiRouteMode.FIREBASE_AI_LOGIC
         }
         return ApiConnectionState(

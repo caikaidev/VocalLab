@@ -2806,7 +2806,7 @@ class VocaLabViewModel(
         }
         apiKeyStore.saveInAppApiKey(cleaned)
         _apiKeyTestState.value = ApiKeyTestState.Idle
-        _toastMessage.value = "AI Studio Key 已在本机绑定并启用"
+        _toastMessage.value = "AI Studio Key 已在本机保存，如需直连请在上方手动切换"
         verifyApiKey(cleaned)
     }
 
