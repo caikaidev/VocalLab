@@ -1,10 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,7 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -281,44 +282,81 @@ fun LiveWaveformBars(
     modifier: Modifier = Modifier,
     barHeight: Dp = 44.dp
 ) {
-    val barCount = 15
+    val barCount = RECORDING_LEVEL_DEFAULT_BAR_COUNT
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val idleColor = MaterialTheme.colorScheme.outlineVariant
 
-    val animatedAmp by animateFloatAsState(
-        targetValue = if (isRecording) amplitude.coerceIn(0.08f, 1f) else 0.08f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "waveform_amp"
+    val latestAmplitude by rememberUpdatedState(amplitude)
+    var smoothedLevel by remember { mutableFloatStateOf(0f) }
+    var barHistory by remember { mutableStateOf(resetRecordingLevelHistory(barCount)) }
+
+    LaunchedEffect(isRecording) {
+        if (!isRecording) {
+            smoothedLevel = 0f
+            barHistory = resetRecordingLevelHistory(barCount)
+        } else {
+            smoothedLevel = 0f
+            barHistory = resetRecordingLevelHistory(barCount)
+            while (true) {
+                val normalized = normalizeRecordingAmplitude(latestAmplitude)
+                val nextSmoothed = smoothRecordingLevel(
+                    previousLevel = smoothedLevel,
+                    targetLevel = normalized,
+                    isRecording = true
+                )
+                smoothedLevel = nextSmoothed
+                barHistory = advanceRecordingLevelHistory(
+                    previousBars = barHistory,
+                    nextLevel = nextSmoothed,
+                    isRecording = true,
+                    barCount = barCount
+                )
+                delay(50L)
+            }
+        }
+    }
+
+    val animatedDisplayLevel by animateFloatAsState(
+        targetValue = if (isRecording) smoothedLevel else 0f,
+        animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+        label = "waveform_smoothed_level"
     )
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
+            .testTag("recording_live_level_meter")
     ) {
+        if (!isRecording && animatedDisplayLevel <= 0.001f) {
+            return@Canvas
+        }
         val totalWidth = size.width
         val totalHeight = size.height
         val barWidth = (totalWidth / (barCount * 2f)).coerceIn(4.dp.toPx(), 10.dp.toPx())
         val gap = (totalWidth - barWidth * barCount) / (barCount + 1)
-        val centerIdx = barCount / 2
 
         for (i in 0 until barCount) {
-            val distFromCenter = abs(i - centerIdx).toFloat() / centerIdx.coerceAtLeast(1)
-            val envelope = (1f - distFromCenter * 0.65f).coerceIn(0.25f, 1f)
-            val harmonic = if (i % 2 == 0) 1f else 0.72f
-            val hFraction = if (isRecording) {
-                (animatedAmp * envelope * harmonic).coerceIn(0.14f, 0.96f)
+            val historyLevel = if (i == barCount - 1) {
+                animatedDisplayLevel
             } else {
-                0.16f * envelope
+                barHistory.getOrElse(i) { 0f }
             }
+            val hFraction = computeWaveformBarFraction(
+                barLevel = historyLevel,
+                barIndex = i,
+                barCount = barCount,
+                isRecording = isRecording
+            )
+            if (hFraction <= 0f) continue
             val barH = totalHeight * hFraction
             val left = gap + i * (barWidth + gap)
             val top = (totalHeight - barH) / 2f
             val color = when {
                 !isRecording -> idleColor
-                i % 3 == 0 -> secondary
-                else -> primary
+                historyLevel >= 0.55f -> secondary
+                else -> primary.copy(alpha = 0.55f + 0.45f * historyLevel)
             }
             drawRoundRect(
                 color = color,

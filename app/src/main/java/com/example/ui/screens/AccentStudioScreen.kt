@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
@@ -169,6 +170,7 @@ import com.example.ui.components.hitTestWordAtPosition
 import com.example.ui.components.resolveReportPrimaryAction
 import com.example.ui.components.scoreBand
 import com.example.ui.components.weakestScoreDimension
+import com.example.core.normalizeVocabularyWordKey
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 import kotlin.math.PI
@@ -212,6 +214,7 @@ fun AccentStudioScreen(
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
+    val vocabularyEntries by viewModel.vocabularyEntries.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
     val accuracyDrillSession by viewModel.accuracyDrillSession.collectAsStateWithLifecycle()
     val dailyTargetRevealed by viewModel.dailyTargetRevealed.collectAsStateWithLifecycle()
@@ -1190,6 +1193,10 @@ fun AccentStudioScreen(
                             )
                         }
                         val wordAudioKey = "word_${activeLookupWord.lowercase()}"
+                        val isInVocabularyBook = remember(vocabularyEntries, activeLookupWord) {
+                            val key = normalizeVocabularyWordKey(activeLookupWord)
+                            vocabularyEntries.any { normalizeVocabularyWordKey(it.word) == key }
+                        }
 
                         Popup(
                             popupPositionProvider = popupPositionProvider,
@@ -1208,12 +1215,24 @@ fun AccentStudioScreen(
                                 state = wordLookupState,
                                 isPlayingAudio = playingKey == wordAudioKey,
                                 isLoadingAudio = ttsLoadingKey == wordAudioKey,
+                                isInVocabularyBook = isInVocabularyBook,
                                 onPlayAudio = {
                                     viewModel.playSpeech(
                                         audioKey = wordAudioKey,
                                         text = activeLookupWord,
                                         label = "单词 · $activeLookupWord"
                                     )
+                                },
+                                onAddToVocabularyBook = {
+                                    val successResult = (wordLookupState as? WordLookupState.Success)?.result
+                                    if (successResult != null && !isInVocabularyBook) {
+                                        viewModel.addWordToVocabularyBook(
+                                            word = successResult.word.ifBlank { activeLookupWord },
+                                            ipa = successResult.ipa,
+                                            meaning = successResult.meaningZh,
+                                            sourceSentence = targetSentence
+                                        )
+                                    }
                                 },
                                 onRetry = {
                                     viewModel.lookupWord(
@@ -1504,7 +1523,7 @@ private fun FloatingRecordingDock(
                         ) {
                             LiveWaveformBars(
                                 amplitude = amplitude,
-                                isRecording = true,
+                                isRecording = dockState == RecordingDockState.RECORDING,
                                 barHeight = 26.dp
                             )
                             Text(
@@ -2402,7 +2421,9 @@ private fun WordLookupPopupCard(
     state: WordLookupState,
     isPlayingAudio: Boolean,
     isLoadingAudio: Boolean,
+    isInVocabularyBook: Boolean,
     onPlayAudio: () -> Unit,
+    onAddToVocabularyBook: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -2608,6 +2629,59 @@ private fun WordLookupPopupCard(
                             text = "重试",
                             style = MaterialTheme.typography.labelMedium
                         )
+                    }
+                } else if (isInVocabularyBook || state is WordLookupState.Success) {
+                    val canAdd = !isInVocabularyBook && state is WordLookupState.Success
+                    Surface(
+                        color = if (isInVocabularyBook) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isInVocabularyBook) {
+                                MaterialTheme.colorScheme.outlineVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable(enabled = canAdd, onClick = onAddToVocabularyBook)
+                            .testTag("word_lookup_vocab_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isInVocabularyBook) {
+                                    Icons.Rounded.Check
+                                } else {
+                                    Icons.Rounded.BookmarkAdd
+                                },
+                                contentDescription = if (isInVocabularyBook) "已在生词本" else "加入生词本",
+                                tint = if (isInVocabularyBook) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isInVocabularyBook) "已在生词本" else "加入生词本",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isInVocabularyBook) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                        }
                     }
                 }
             }

@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.util.Log
 import com.example.core.ApiKeyStore
+import com.example.core.MonthlyCostCapGuard
 import com.example.data.model.AccentType
 import com.example.data.model.DialogueScenario
 import com.example.data.model.DialogueTurn
@@ -198,8 +199,13 @@ internal fun parseDialogueOpeningJson(rawText: String): Pair<String, String> {
 
 class GeminiAiService(
     private val apiKeyStore: ApiKeyStore,
-    private val directClient: DirectGeminiRestClient = DirectGeminiRestClient()
+    private val directClient: DirectGeminiRestClient = DirectGeminiRestClient(),
+    private val costCapGuard: MonthlyCostCapGuard? = null
 ) {
+
+    private fun ensureWithinMonthlyCostCap() {
+        costCapGuard?.requireWithinCap()
+    }
 
     private val pronunciationSchema = Schema.obj(
         properties = mapOf(
@@ -463,6 +469,7 @@ class GeminiAiService(
         accent: AccentType,
         settings: UserSettings
     ): PronunciationReport {
+        ensureWithinMonthlyCostCap()
         val accentSpec = if (accent == AccentType.UK) {
             "British English (Received Pronunciation / UK)"
         } else {
@@ -555,6 +562,7 @@ class GeminiAiService(
         accent: AccentType,
         settings: UserSettings
     ): DialogueOpeningResult {
+        ensureWithinMonthlyCostCap()
         val accentSpec = if (accent == AccentType.UK) "British English (UK)" else "American English (US)"
         val promptText = buildDialogueOpeningPrompt(
             scenario = scenario,
@@ -615,6 +623,7 @@ class GeminiAiService(
         settings: UserSettings,
         seedPhraseText: String? = null
     ): DialogueEvaluationResult {
+        ensureWithinMonthlyCostCap()
         val accentSpec = if (accent == AccentType.UK) "British English (UK)" else "American English (US)"
         val recentHistory = history.takeLast(8).joinToString("\n") { turn ->
             val role = if (turn.speaker == "coach") "Partner" else "Learner"
@@ -697,6 +706,7 @@ class GeminiAiService(
         word: String,
         sentenceText: String
     ): WordLookupResult {
+        ensureWithinMonthlyCostCap()
         val cleanedWord = word.trim()
         require(cleanedWord.isNotEmpty()) { "Word must not be blank" }
         val promptText = """
@@ -746,6 +756,7 @@ class GeminiAiService(
         settings: UserSettings,
         onAudioChunk: (suspend (ByteArray, String) -> Unit)? = null
     ): SynthesizedSpeech {
+        ensureWithinMonthlyCostCap()
         val voiceName = if (accent == AccentType.UK) "Aoede" else "Kore"
         val promptText = if (accent == AccentType.UK) {
             "Read aloud clearly in British English: $text"

@@ -23,23 +23,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
@@ -58,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,15 +75,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.DEFAULT_MONTHLY_COST_CAP_USD
+import com.example.core.VocabularyEntry
+import com.example.core.exceedsAccountHardCapHint
+import com.example.core.formatUsdCap
+import com.example.core.formatUsdSpent
+import com.example.core.parseMonthlyCostCapInput
+import com.example.data.audio.DEFAULT_TTS_CACHE_MAX_BYTES
+import com.example.data.audio.formatCacheSize
 import com.example.data.model.AccentType
 import com.example.data.model.PracticeSession
 import com.example.data.model.TtsEngineMode
 import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.sessionAudioPlaybackKey
+import com.example.ui.vocabularyAudioKey
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
@@ -100,6 +118,7 @@ fun ProfileScreen(
     userEmail: String,
     viewModel: VocaLabViewModel,
     onOpenQuotaLedger: () -> Unit,
+    onOpenVocabularyBook: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,16 +127,42 @@ fun ProfileScreen(
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
+    val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val archiveStats by viewModel.archiveStats.collectAsStateWithLifecycle()
+    val vocabularyEntries by viewModel.vocabularyEntries.collectAsStateWithLifecycle()
+    val audioCacheSizeBytes by viewModel.ttsAudioCacheSizeBytes.collectAsStateWithLifecycle()
+    val usageSummary by viewModel.usageSummary.collectAsStateWithLifecycle()
+    val monthlyCostCapUsd by viewModel.monthlyCostCapUsd.collectAsStateWithLifecycle()
+    val openCostCapEditorRequest by viewModel.openCostCapEditorRequest.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
     var showKeyBindingSheet by remember { mutableStateOf(false) }
+    var showCostCapDialog by remember { mutableStateOf(false) }
     var selectedSession by remember { mutableStateOf<PracticeSession?>(null) }
     var settingsExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openCostCapEditorRequest) {
+        if (openCostCapEditorRequest > 0) {
+            settingsExpanded = true
+            showCostCapDialog = true
+        }
+    }
+
+    if (showCostCapDialog) {
+        MonthlyCostCapDialog(
+            monthSpentUsd = usageSummary.monthCostUsd,
+            currentCapUsd = monthlyCostCapUsd,
+            onDismiss = { showCostCapDialog = false },
+            onSave = { newCapUsd ->
+                viewModel.updateMonthlyCostCapUsd(newCapUsd)
+                showCostCapDialog = false
+            }
+        )
+    }
 
     if (showKeyBindingSheet) {
         ApiKeyBindingBottomSheet(
@@ -234,6 +279,17 @@ fun ProfileScreen(
             ArchiveStatsSection(
                 stats = archiveStats,
                 onOpenSessionDetail = { session -> selectedSession = session }
+            )
+        }
+
+        // 2.8 Vocabulary Book Section (T43) — dedicated section, strictly separated from WordMastery
+        item(key = "review_vocabulary_book") {
+            VocabularyBookSectionCard(
+                entries = vocabularyEntries,
+                playingKey = playingKey,
+                ttsLoadingKey = ttsLoadingKey,
+                onPlayEntry = { entry -> viewModel.playVocabularyWord(entry) },
+                onOpenAll = onOpenVocabularyBook
             )
         }
 
@@ -435,7 +491,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "账号、额度与云端同步",
+                                text = "账号、额度、音频缓存与云端同步",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -464,6 +520,84 @@ fun ProfileScreen(
                                     .padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                val isCostCapReached = usageSummary.monthCostUsd >= monthlyCostCapUsd
+                                Surface(
+                                    onClick = { showCostCapDialog = true },
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCostCapReached) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_monthly_cost_cap_entry")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isCostCapReached) {
+                                                        MaterialTheme.colorScheme.errorContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AttachMoney,
+                                                contentDescription = "月度费用上限",
+                                                tint = if (isCostCapReached) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "月度费用上限",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "当月已用 ${formatUsdSpent(usageSummary.monthCostUsd)} / 上限 ${formatUsdCap(monthlyCostCapUsd)}" +
+                                                    if (isCostCapReached) "（已达上限）" else "",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isCostCapReached) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.testTag("profile_monthly_cost_cap_summary")
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "调整月度费用上限",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
                                 Surface(
                                     onClick = onOpenQuotaLedger,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -515,6 +649,62 @@ fun ProfileScreen(
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
                                         )
+                                    }
+                                }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_audio_cache_section")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "音频缓存",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "离线音频缓存",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "当前占用 ${formatCacheSize(audioCacheSizeBytes)} / ${formatCacheSize(DEFAULT_TTS_CACHE_MAX_BYTES)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.testTag("profile_audio_cache_usage")
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.clearTtsAudioCache() },
+                                            enabled = audioCacheSizeBytes > 0L,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("profile_clear_audio_cache_button")
+                                        ) {
+                                            Text("清除音频缓存")
+                                        }
                                     }
                                 }
 
@@ -1116,6 +1306,274 @@ private fun PracticeSessionDetailBottomSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyCostCapDialog(
+    monthSpentUsd: Double,
+    currentCapUsd: Double,
+    onDismiss: () -> Unit,
+    onSave: (Double) -> Unit
+) {
+    val initialText = remember(currentCapUsd) {
+        val asLong = currentCapUsd.toLong()
+        if (currentCapUsd == asLong.toDouble()) asLong.toString() else currentCapUsd.toString()
+    }
+    var inputText by remember(currentCapUsd) { mutableStateOf(initialText) }
+    val parsedCap = parseMonthlyCostCapInput(inputText)
+    val isInvalid = parsedCap == null
+    val showAccountHardCapWarning = parsedCap != null && exceedsAccountHardCapHint(parsedCap)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("月度费用上限") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "当月已用 ${formatUsdSpent(monthSpentUsd)} / 当前上限 ${formatUsdCap(currentCapUsd)}（按本地自然月汇总，跨月自动清零）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { raw ->
+                        if (raw.count { it == '.' } <= 1 && raw.all { it.isDigit() || it == '.' }) {
+                            inputText = raw.take(10)
+                        }
+                    },
+                    label = { Text("月度上限 (USD)") },
+                    prefix = { Text("$") },
+                    singleLine = true,
+                    isError = isInvalid,
+                    supportingText = {
+                        when {
+                            isInvalid -> Text(
+                                text = "请输入大于 0 的美元数值（默认 ${formatUsdCap(DEFAULT_MONTHLY_COST_CAP_USD)}）",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            showAccountHardCapWarning -> Text(
+                                text = "账号侧硬上限为 $10，超出部分会被账号拦截",
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("monthly_cost_cap_hard_limit_hint")
+                            )
+                            else -> Text(
+                                text = "当月累计费用达到上限后将暂停全部 AI 生成，纯本地与已缓存内容不受影响"
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("monthly_cost_cap_input")
+                )
+                if (parsedCap != DEFAULT_MONTHLY_COST_CAP_USD) {
+                    TextButton(
+                        onClick = { inputText = DEFAULT_MONTHLY_COST_CAP_USD.toLong().toString() },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("monthly_cost_cap_reset_default_button")
+                    ) {
+                        Text("恢复默认 ${formatUsdCap(DEFAULT_MONTHLY_COST_CAP_USD)}")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (parsedCap != null) {
+                        onSave(parsedCap)
+                    }
+                },
+                enabled = !isInvalid,
+                modifier = Modifier.testTag("monthly_cost_cap_save_button")
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+        modifier = Modifier.testTag("monthly_cost_cap_dialog")
+    )
+}
+
+@Composable
+private fun VocabularyBookSectionCard(
+    entries: List<VocabularyEntry>,
+    playingKey: String?,
+    ttsLoadingKey: String?,
+    onPlayEntry: (VocabularyEntry) -> Unit,
+    onOpenAll: () -> Unit
+) {
+    val previewEntries = remember(entries) { entries.take(3) }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_vocabulary_book_section")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenAll)
+                    .testTag("profile_vocabulary_book_entry"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = "生词本",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "生词本",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "共 ${entries.size} 词",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("profile_vocabulary_book_count")
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "进入生词本",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (previewEntries.isEmpty()) {
+                Text(
+                    text = "在口音工坊点击句子中的任意单词查词时，可一键加入生词本。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    previewEntries.forEach { entry ->
+                        val audioKey = vocabularyAudioKey(entry.word)
+                        val isPlaying = playingKey == audioKey
+                        val isLoading = ttsLoadingKey == audioKey
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable(enabled = !isLoading) { onPlayEntry(entry) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.word,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (entry.ipa.isNotBlank()) {
+                                            Text(
+                                                text = entry.ipa,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (entry.meaning.isNotBlank()) {
+                                        Text(
+                                            text = entry.meaning,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) {
+                                            Icons.Rounded.Stop
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.VolumeUp
+                                        },
+                                        contentDescription = "听 ${entry.word} 发音",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onOpenAll,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("profile_vocabulary_book_open_all_button")
+                ) {
+                    Text(
+                        text = if (entries.size > previewEntries.size) {
+                            "查看全部 ${entries.size} 个生词"
+                        } else {
+                            "管理生词本"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }

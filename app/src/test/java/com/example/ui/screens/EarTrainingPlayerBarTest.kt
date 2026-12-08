@@ -2,10 +2,13 @@ package com.example.ui.screens
 
 import com.example.data.audio.EarTrainingPhase
 import com.example.data.audio.EarTrainingPlaybackStatus
+import com.example.data.audio.EarTrainingPreloadState
+import com.example.data.audio.EarTrainingPreloadStatus
 import com.example.data.audio.EarTrainingState
 import com.example.data.model.PhraseLevel
 import com.example.data.model.PracticePhrase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class EarTrainingPlayerBarTest {
@@ -129,5 +132,83 @@ class EarTrainingPlayerBarTest {
                 EarTrainingState(status = EarTrainingPlaybackStatus.COMPLETED, phase = EarTrainingPhase.IDLE)
             )
         )
+        assertEquals(
+            "待续播",
+            earTrainingPlayerBarStatusText(
+                EarTrainingState(
+                    playlist = samplePhrases,
+                    currentIndex = 1,
+                    status = EarTrainingPlaybackStatus.IDLE,
+                    phase = EarTrainingPhase.IDLE,
+                    hasResumableCheckpoint = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun resumePromptText_showsOnlyForIdleResumableCheckpoint() {
+        val resumable = EarTrainingState(
+            playlist = samplePhrases,
+            currentIndex = 1,
+            status = EarTrainingPlaybackStatus.IDLE,
+            hasResumableCheckpoint = true
+        )
+        assertEquals("继续上次：第 2/3 句", earTrainingResumePromptText(resumable))
+
+        // Normal IDLE without checkpoint -> null
+        assertNull(
+            earTrainingResumePromptText(
+                resumable.copy(hasResumableCheckpoint = false)
+            )
+        )
+
+        // Playing / Paused / Completed -> null
+        assertNull(
+            earTrainingResumePromptText(
+                resumable.copy(status = EarTrainingPlaybackStatus.PLAYING)
+            )
+        )
+        assertNull(
+            earTrainingResumePromptText(
+                resumable.copy(status = EarTrainingPlaybackStatus.PAUSED)
+            )
+        )
+        assertNull(
+            earTrainingResumePromptText(
+                resumable.copy(status = EarTrainingPlaybackStatus.COMPLETED)
+            )
+        )
+
+        // Empty playlist -> null
+        assertNull(
+            earTrainingResumePromptText(
+                resumable.copy(playlist = emptyList())
+            )
+        )
+    }
+
+    @Test
+    fun preloadActionLabelAndProgressText_reflectIdleDownloadingFailedAndDoneStates() {
+        val idle = EarTrainingPreloadState(totalCount = 5, cachedCount = 0)
+        assertEquals("预下载本单", earTrainingPreloadActionLabel(idle))
+        assertEquals("已完成 0/5", earTrainingPreloadProgressText(idle))
+
+        val failed = EarTrainingPreloadState(
+            totalCount = 5,
+            cachedCount = 3,
+            failedPhraseIds = listOf("p4", "p5"),
+            status = EarTrainingPreloadStatus.PARTIAL_FAILED
+        )
+        assertEquals("重试失败", earTrainingPreloadActionLabel(failed))
+        assertEquals("已完成 3/5 · 失败 2 句", earTrainingPreloadProgressText(failed))
+
+        val completed = EarTrainingPreloadState(
+            totalCount = 5,
+            cachedCount = 5,
+            status = EarTrainingPreloadStatus.COMPLETED
+        )
+        assertEquals("已下载", earTrainingPreloadActionLabel(completed))
+        assertEquals("已完成 5/5", earTrainingPreloadProgressText(completed))
     }
 }

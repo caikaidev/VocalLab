@@ -451,7 +451,8 @@ private fun ActiveDialogueView(
                         if (isRecording) {
                             LiveWaveformBars(
                                 amplitude = amplitude,
-                                isRecording = true
+                                isRecording = isRecording,
+                                barHeight = 26.dp
                             )
                         }
                         Row(
