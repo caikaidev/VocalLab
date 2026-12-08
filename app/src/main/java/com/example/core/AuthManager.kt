@@ -17,6 +17,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -116,6 +117,33 @@ fun onGoogleSignInClicked(
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Google 登录失败，请重试")
+        }
+    }
+}
+
+fun signInAnonymouslyForDirectKey(
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    scope.launch {
+        try {
+            if (Firebase.auth.currentUser == null) {
+                Firebase.auth.signInAnonymously().await()
+            }
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Anonymous Sign-In failed", e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+            onAuthError(
+                if (detail != null) {
+                    "匿名登录失败：$detail"
+                } else {
+                    "匿名登录失败，请检查网络连接后重试"
+                }
+            )
         }
     }
 }
