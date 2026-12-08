@@ -17,7 +17,7 @@ android {
   }
 
   defaultConfig {
-    applicationId = "com.aistudio.vocalab.qrxmzk"
+    applicationId = "im.kaiye.vocalab"
     minSdk = 24
     targetSdk = 36
     versionCode = 25
