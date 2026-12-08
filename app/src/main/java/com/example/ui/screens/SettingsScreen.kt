@@ -148,7 +148,7 @@ internal fun SettingsScreenContent(
     onSelectRouteMode: (AiRouteMode) -> Unit,
     onSaveInAppKey: (String) -> Unit,
     onClearInAppKey: () -> Unit,
-    onVerifyKey: (String) -> Unit,
+    onVerifyKey: (String?) -> Unit,
     onSwitchAccent: (AccentType) -> Unit,
     onSwitchTtsEngine: (TtsEngineMode) -> Unit,
     onUpdateMonthlyCostCapUsd: (Double) -> Unit,

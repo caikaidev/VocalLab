@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 
 internal const val TAB_FADE_OUT_DURATION_MS = 150
 internal const val TAB_FADE_IN_DURATION_MS = 150
@@ -25,7 +24,11 @@ internal const val TAB_ENTER_INITIAL_SCALE = 0.92f
  */
 internal fun tabFadeThroughTransitionSpec(reducedMotion: Boolean): ContentTransform {
     if (reducedMotion) {
-        return EnterTransition.None.togetherWith(ExitTransition.None).using(null)
+        return ContentTransform(
+            targetContentEnter = EnterTransition.None,
+            initialContentExit = ExitTransition.None,
+            sizeTransform = null
+        )
     }
     val enter = fadeIn(
         animationSpec = tween(
@@ -47,5 +50,9 @@ internal fun tabFadeThroughTransitionSpec(reducedMotion: Boolean): ContentTransf
             easing = FastOutLinearInEasing
         )
     )
-    return enter.togetherWith(exit).using(null)
+    return ContentTransform(
+        targetContentEnter = enter,
+        initialContentExit = exit,
+        sizeTransform = null
+    )
 }
