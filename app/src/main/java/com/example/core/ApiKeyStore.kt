@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-private const val PREFS_NAME = "vocalab_local_api_prefs"
+internal const val API_KEY_PREFS_NAME = "vocalab_local_api_prefs"
 internal const val KEY_CUSTOM_API_KEY = "custom_ai_studio_api_key"
 internal const val KEY_ROUTE_MODE = "ai_route_mode"
 internal const val KEY_ROUTE_DEFAULT_MIGRATED_V1 = "route_default_migrated_v1"
@@ -46,7 +46,7 @@ fun shouldShowPublicKeyOnboardingCard(
 
 class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
     constructor(context: Context) : this(
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(API_KEY_PREFS_NAME, Context.MODE_PRIVATE)
     )
 
     private val _state: MutableStateFlow<ApiConnectionState>

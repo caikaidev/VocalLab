@@ -2,6 +2,7 @@ package com.example.data.audio
 
 import com.example.data.model.PhraseLevel
 import com.example.data.model.PracticePhrase
+import com.example.data.model.TtsEngineMode
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.random.Random
@@ -138,23 +139,26 @@ fun earTrainingTtsCacheKey(accentCode: String, englishText: String): String =
 
 /**
  * Persistent disk cache key for Ear Training phrase audio:
- * `phrase:<phraseId>|<ACCENT>|<sha256_16(trimmedEnglishText)>`
+ * `engine:<ENGINE>|phrase:<phraseId>|<ACCENT>|<sha256_16(trimmedEnglishText)>`
  *
- * Includes `phraseId`, `accentCode`, and a content hash of `englishText` so
- * curriculum copy edits invalidate stale cached audio automatically.
+ * Includes `engine`, `phraseId`, `accentCode`, and a content hash of `englishText` so
+ * different TTS engines never cross-serve cached audio and curriculum copy edits
+ * invalidate stale cached audio automatically.
  */
 fun earTrainingPhraseCacheKey(
     phraseId: String,
     accentCode: String,
-    englishText: String
+    englishText: String,
+    engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS
 ): String {
+    val normalizedEngine = engine.code.trim().uppercase(Locale.US)
     val normalizedId = phraseId.trim()
     val normalizedAccent = accentCode.trim().uppercase(Locale.US)
     val normalizedText = englishText.trim()
     val digest = MessageDigest.getInstance("SHA-256")
         .digest(normalizedText.toByteArray(Charsets.UTF_8))
     val textHash = digest.take(8).joinToString("") { "%02x".format(it) }
-    return "phrase:$normalizedId|$normalizedAccent|$textHash"
+    return "engine:$normalizedEngine|phrase:$normalizedId|$normalizedAccent|$textHash"
 }
 
 /**

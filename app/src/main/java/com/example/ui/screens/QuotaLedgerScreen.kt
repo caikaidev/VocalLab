@@ -81,6 +81,7 @@ fun QuotaLedgerScreen(
     val summary by viewModel.usageSummary.collectAsStateWithLifecycle()
     val logsState by viewModel.usageLogsState.collectAsStateWithLifecycle()
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
+    val serviceProfiles by viewModel.serviceProfiles.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
 
     var showPricingSheet by remember { mutableStateOf(false) }
@@ -108,7 +109,9 @@ fun QuotaLedgerScreen(
             onSelectRouteMode = { viewModel.selectAiRouteMode(it) },
             onSaveInAppKey = { viewModel.saveInAppApiKey(it) },
             onClearInAppKey = { viewModel.clearInAppApiKey() },
-            onVerifyKey = { viewModel.verifyApiKey(it) }
+            onVerifyKey = { viewModel.verifyApiKey(it) },
+            serviceProfiles = serviceProfiles,
+            onSaveRelayConfig = { baseUrl, token -> viewModel.saveTextRelayConfig(baseUrl, token) }
         )
     }
 
@@ -131,7 +134,8 @@ fun QuotaLedgerScreen(
         item {
             ApiChannelStatusCard(
                 connectionState = apiConnection,
-                onOpenBindingSheet = { showKeyBindingSheet = true }
+                onOpenBindingSheet = { showKeyBindingSheet = true },
+                serviceProfiles = serviceProfiles
             )
         }
 

@@ -2,6 +2,7 @@ package com.example.data.audio
 
 import com.example.data.model.PhraseLevel
 import com.example.data.model.PracticePhrase
+import com.example.data.model.TtsEngineMode
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -33,11 +34,16 @@ class TtsAudioCacheTest {
     )
 
     @Test
-    fun `earTrainingPhraseCacheKey encodes phraseId accent and text hash and invalidates on text edit`() {
+    fun `earTrainingPhraseCacheKey encodes engine phraseId accent and text hash and invalidates on text edit`() {
         val k1 = earTrainingPhraseCacheKey("p1", "US", "Hello world.")
         val k2 = earTrainingPhraseCacheKey(" p1 ", "us", "  Hello world.  ")
         assertEquals(k1, k2)
-        assertTrue(k1.startsWith("phrase:p1|US|"))
+        assertTrue(k1.startsWith("engine:GEMINI_TTS|phrase:p1|US|"))
+
+        // Different engine -> different key (Gemini vs CF Relay isolated)
+        val cfKey = earTrainingPhraseCacheKey("p1", "US", "Hello world.", TtsEngineMode.CF_RELAY)
+        assertTrue(cfKey.startsWith("engine:CF_RELAY|phrase:p1|US|"))
+        assertNotEquals(k1, cfKey)
 
         // Different accent -> different key
         assertNotEquals(k1, earTrainingPhraseCacheKey("p1", "UK", "Hello world."))
@@ -47,6 +53,53 @@ class TtsAudioCacheTest {
 
         // Content edit -> invalidated (different key)
         assertNotEquals(k1, earTrainingPhraseCacheKey("p1", "US", "Hello brave new world."))
+    }
+
+    @Test
+    fun `ttsSpeechCacheKey and disk cache isolate GEMINI_TTS and CF_RELAY entries`() = runTest {
+        val geminiKey = ttsSpeechCacheKey(TtsEngineMode.GEMINI_TTS, "US", "Hello world.")
+        val cfKey = ttsSpeechCacheKey(TtsEngineMode.CF_RELAY, "US", "Hello world.")
+        assertEquals("engine:GEMINI_TTS|US|Hello world.", geminiKey)
+        assertEquals("engine:CF_RELAY|US|Hello world.", cfKey)
+        assertNotEquals(geminiKey, cfKey)
+
+        val dir = File(tempFolder.root, TTS_AUDIO_CACHE_DIR_NAME)
+        val cache = TtsAudioCache(
+            cacheDir = dir,
+            maxBytes = 1024L * 1024L,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val geminiBytes = byteArrayOf(1, 2, 3, 4)
+        val cfBytes = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 9, 9)
+
+        cache.put(geminiKey, geminiBytes, "audio/L16;codec=pcm;rate=24000")
+        assertTrue(cache.contains(geminiKey))
+        assertFalse(cache.contains(cfKey))
+        assertNull(cache.get(cfKey))
+
+        cache.put(cfKey, cfBytes, "audio/mpeg")
+        val geminiHit = cache.get(geminiKey)
+        val cfHit = cache.get(cfKey)
+        assertNotNull(geminiHit)
+        assertNotNull(cfHit)
+        assertArrayEquals(geminiBytes, geminiHit!!.bytes)
+        assertEquals("audio/L16;codec=pcm;rate=24000", geminiHit.mimeType)
+        assertArrayEquals(cfBytes, cfHit!!.bytes)
+        assertEquals("audio/mpeg", cfHit.mimeType)
+    }
+
+    @Test
+    fun `isCompressedAudio distinguishes mp3 from wav and raw pcm`() {
+        val id3Mp3 = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 0x03)
+        val syncMp3 = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
+        val riffWav = byteArrayOf('R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(), 0, 0)
+        val rawPcm = byteArrayOf(0x10, 0x20, 0x30, 0x40)
+
+        assertTrue(isCompressedAudio(id3Mp3, "audio/mpeg"))
+        assertTrue(isCompressedAudio(syncMp3, "application/octet-stream"))
+        assertTrue(isCompressedAudio(rawPcm, "audio/mp3"))
+        assertFalse(isCompressedAudio(riffWav, "audio/wav"))
+        assertFalse(isCompressedAudio(rawPcm, "audio/L16;codec=pcm;rate=24000"))
     }
 
     @Test
@@ -188,5 +241,11 @@ class TtsAudioCacheTest {
         )
         // Different accent -> 0 cached
         assertEquals(0, countCachedPhrases(phrases, "UK") { it in cachedSet })
+        // Different engine -> 0 cached
+        assertEquals(0, countCachedPhrases(phrases, "US", TtsEngineMode.CF_RELAY) { it in cachedSet })
+        assertEquals(
+            listOf("p1", "p2", "p3"),
+            filterUncachedPhrases(phrases, "US", TtsEngineMode.CF_RELAY) { it in cachedSet }.map { it.id }
+        )
     }
 }

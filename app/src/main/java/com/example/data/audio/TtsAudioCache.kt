@@ -2,6 +2,7 @@ package com.example.data.audio
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.TtsEngineMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +71,23 @@ fun formatCacheSize(bytes: Long): String {
 fun ttsCacheKeyDigest(cacheKey: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(cacheKey.toByteArray(Charsets.UTF_8))
     return digest.joinToString("") { "%02x".format(it) }.take(32)
+}
+
+/**
+ * Engine-scoped persistent disk cache key for general TTS playback (Accent Studio,
+ * Dialogue Coach, Word Lookup, Vocabulary Study):
+ * `engine:<ENGINE>|<ACCENT>|<trimmedText>`
+ *
+ * Isolates Gemini TTS and CF Relay audio so switching engines never cross-serves cached audio.
+ */
+fun ttsSpeechCacheKey(
+    engine: TtsEngineMode,
+    accentCode: String,
+    text: String
+): String {
+    val normalizedEngine = engine.code.trim().uppercase(Locale.US)
+    val normalizedAccent = accentCode.trim().uppercase(Locale.US)
+    return "engine:$normalizedEngine|$normalizedAccent|${text.trim()}"
 }
 
 /**

@@ -18,6 +18,7 @@ enum class AccentType(val code: String, val labelZh: String, val shortLabel: Str
 
 enum class TtsEngineMode(val code: String, val labelZh: String) {
     GEMINI_TTS("GEMINI_TTS", "Gemini 3.1 TTS（高拟真）"),
+    CF_RELAY("CF_RELAY", "CF 中转"),
     DEVICE_TTS("DEVICE_TTS", "系统本地朗读（零额度）");
 
     companion object {
