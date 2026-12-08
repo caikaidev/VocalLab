@@ -197,4 +197,50 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("confirm_clear_imported_phrases_button").performClick()
         assertTrue(clearedImported)
     }
+
+    @Test
+    fun settingsScreen_apiChannelCardAndSheetShowRecommendedBackupCopyAndRiskHint() {
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection,
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Firebase AI 通道").assertIsDisplayed()
+        composeRule.onNodeWithText("推荐").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(AiRouteMode.AI_STUDIO_KEY.badgeLabel).assertIsDisplayed()
+        composeRule.onNodeWithTag("direct_key_risk_hint")
+            .assertIsDisplayed()
+            .assertTextContains("直连 Key 易受网络出口 IP 变化影响触发风控，仅作应急使用。", substring = true)
+    }
 }

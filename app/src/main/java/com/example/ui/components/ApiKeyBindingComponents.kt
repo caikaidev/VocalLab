@@ -118,34 +118,32 @@ fun ApiChannelStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isDirectActive) "AI Studio Key 已生效" else "绑定 AI Studio Key",
+                        text = if (isDirectActive) "AI Studio Key 直连" else "Firebase AI 通道",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isDirectActive) {
-                        Surface(
-                            color = semantic.goodContainer,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = "AI Pro 赠金",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.good,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                    Surface(
+                        color = if (isDirectActive) semantic.fairContainer else semantic.goodContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = if (isDirectActive) "备用" else "推荐",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDirectActive) semantic.fair else semantic.good,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
                 }
                 Text(
                     text = when {
                         isDirectActive -> "${connectionState.keySource.labelZh} · ${connectionState.maskedKeyPreview}"
-                        connectionState.keySource != KeySource.NONE -> "已检测到密钥，当前处于 Firebase 默认通道"
-                        else -> "绑定个人 AI Studio 密钥，优先使用你的 AI Pro API 赠金"
+                        connectionState.keySource != KeySource.NONE -> "授权登录（当前生效）· 已存备用密钥 ${connectionState.maskedKeyPreview}"
+                        else -> "授权登录（默认生效），可按需配置备用 AI Studio Key"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -156,7 +154,7 @@ fun ApiChannelStatusCard(
                 onClick = onOpenBindingSheet,
                 modifier = Modifier.testTag("open_api_key_binding_button")
             ) {
-                Text(if (isDirectActive) "管理" else "绑定")
+                Text("管理")
             }
         }
     }
@@ -194,11 +192,11 @@ fun ApiKeyBindingBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "AI Studio Key 快捷绑定",
+                text = "AI 请求通道与备用密钥",
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "安装包内不包含任何内置密钥。你可在下方粘贴个人 AI Studio API Key（仅保存在当前设备私有存储，不参与云备份、绝不上传服务器），随时可切回免密钥的 Firebase 默认通道。",
+                text = "推荐使用 Firebase AI（授权登录），免配置密钥且连接稳定。如需应急使用，可在下方保存个人 AI Studio API Key（仅存于本机私有存储，不参与云备份、绝不上传服务器），保存后不会自动切换通道，你可随时在上方手动切换。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -206,7 +204,7 @@ fun ApiKeyBindingBottomSheet(
             // Route Mode Selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "请求通道",
+                    text = "请求通道 · ${connectionState.routeMode.labelZh}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -234,6 +232,12 @@ fun ApiKeyBindingBottomSheet(
                         }
                     }
                 }
+                Text(
+                    text = "直连 Key 易受网络出口 IP 变化影响触发风控，仅作应急使用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("direct_key_risk_hint")
+                )
             }
 
             // Current Key Source Status
@@ -336,7 +340,7 @@ fun ApiKeyBindingBottomSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "密钥验证成功（延迟 ${testState.latencyMs}ms），AI Pro 赠金通道已就绪！",
+                                text = "备用密钥验证成功（延迟 ${testState.latencyMs}ms），如需使用可在上方手动切换至直连。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.good
                             )
@@ -392,7 +396,7 @@ fun ApiKeyBindingBottomSheet(
                         .height(48.dp)
                         .testTag("save_api_key_button")
                 ) {
-                    Text(if (keyDraft.isNotBlank()) "保存并启用" else "启用直连")
+                    Text(if (keyDraft.isNotBlank()) "保存密钥" else "切换至直连")
                 }
             }
 

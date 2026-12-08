@@ -51,8 +51,9 @@
 ## 5. AI 调用与数据
 
 - 双路线（用户可在 App 内切换）：
+  - **路线优先级（2026-12-08 用户在主聊拍板）**：优先用授权登录路线（Firebase AI Logic / Google 登录这套），直连 API Key 降为次选。背景：me.caikai 账号下 AI Studio 项目 MyProject（gen-lang-client-0489774105）于 2026-12-08 被 Google 停权（理由 hijacked resources），12-04 那把直连 key 将按申诉整改删除，直连路线近期本来也会断。切换默认前置条件：先小量验一发 Firebase 路线在发布包上能否通（评分/TTS 各一发）；申诉未结案期间调用保持低调小量、不跑量。
   - Firebase AI Logic 路线（默认）：经 Firebase 调 Gemini。模型别名见 `data/ai/GeminiAiService.kt`（评分/对话 gemini-4-hydrogen、轻量任务 gemini-3.5-flash-lite、TTS gemini-3.1-flash-tts-preview）。已知问题：发布包 App Check attestation 被判 invalid（票 #7），待核 Firebase 控制台 App Check 注册（包名 + 发布证书 SHA）。
-  - 直连路线：用户自填 AI Studio API Key，经 REST 直调（`data/ai/DirectGeminiRestClient.kt`，gemini-3.5-flash-lite 等），绕开 App Check。
+  - 直连路线（次选，仅应急保留）：用户自填 AI Studio API Key，经 REST 直调（`data/ai/DirectGeminiRestClient.kt`，gemini-3.5-flash-lite 等），绕开 App Check。2026-12-08 用户补充：其调用走 VPS 出口且 IP 会变化，与停权触发形态一致、太容易被封，此路线对其使用形态不可持续；Firebase 验不通时优先修 App Check，不回退直连当默认。
 - 提示词正文以代码为准：评分与对话提示词在 `data/ai/` 与 ViewModel 附近；对话提示词硬约束 = 每轮只纠 1 处 + 恰好一个追问。
 - Firestore 结构：`users/{uid}` 文档（绑定/额度状态）、`users/{uid}/practice_sessions`（练习记录，字段见 §4.4 对应 PracticeSession 模型）、`users/{uid}/usage_logs`（用量流水）。登录 = Firebase Auth。换平台时数据层按此结构对接即可实现多端同步。
 
@@ -80,6 +81,7 @@
 - v3.11.0（2026-12-06）：T32 评分标准重构（可懂度转写匹配为主尺、个人进步线 +10 四态、薄弱词跨 3 句毕业）；T34 评分报告底部弹层（约 80% 高、手写揭晓移入弹层、主按钮固定底部栏）；T33 打字模式（选词拼句+填空，mode=TYPING 独立落库、本地判分零成本离线，不进发音统计）。
 - v3.11.1（2026-12-07）：T35 修复释义/意群提示收起末段抖动（根因：折叠区与触发按钮间的 spacedBy 间距在收起动画中不收缩、末帧瞬间消失；改间距内化为内容顶边距随动画归零 + 统一无过冲 tween）。
 - v3.12.0（2026-12-07）：T12 日常用话（13 条入库、PhraseLevel 新增 DAILY、练习卡先藏英文：先复述录音对照、再展开目标句跟读评分；句子库列表对 DAILY 默认显示中文防剧透）；T26 跟读转对话（14 条句子映射到情景，练习卡与评分报告双入口「用这个主题聊聊」，跳转对话页以原句为主题由教练开场提问）。
+- v3.18.0（2026-12-08）：T49 今日复习单一落点——推荐内容只在复习页呈现，跟读页顶部紧凑条降为一行纯入口「今日复习 · N 句待练 →」（计数与复习页同源 todayReviewItems，无推荐不显示），点击切复习页 Tab；派生逻辑与复习页完整区零改动。同版含 T50 代码落地：一次性迁移使老装机升级首启即落 Firebase 路线、绑 Key 不再自动切直连、文案标推荐/备用；§5 路线口径同步（Firebase 授权登录为默认、直连降次选仅应急）。Firebase 路线在真机发布包上的通断待装后验一发（App Check #7 为已知风险点）。
 - v3.17.0（2026-12-08）：T48 语料导入——标准 JSON 格式（必填 englishText/chineseMeaning/titleZh，可选 id/level/ipaUs/ipaUk/focusHintZh/chunks，chunks 须拼接校验）导入本地 ImportedPhraseStore；PhraseLevel 新增 IMPORTED「导入语料」；句子库弹层文件导入 + 粘贴 JSON 双入口，预览将导入 N/跳过 M 逐条原因（判重含内置与同批、id 冲突自动改名）；导入句与内置一视同仁进跟读/进度/复习/磨耳朵（含断点指纹失效与预下载联动），可单条删除，设置页存储组可清空全部导入；>2MB/非 JSON 报错不崩。格式说明在 ~/workspace/your_files/VocalLab语料导入格式说明.md。
 - v3.16.0（2026-12-08）：界面减负批——T46 底部 Tab 纯图标化（去文字标签、MD3 药丸指示、高度下降）+ Tab 切换 MD3 fade-through 过渡（淡出 150ms/淡入+0.92 缩放、无横滑、减少动态效果时直切、各页状态由 SaveableStateProvider 保持）；T47 统一设置页（顶栏齿轮入口，账号与连接/语音/费用/存储/关于五组，设置项自复习页设置区整段迁出只搬家不改逻辑，T45 触顶深链改指设置页费用组），复习页回归纯学习内容（复习推荐/档案/生词本/薄弱词/历史）。
 - v3.15.0（2026-12-08，合并包，原定 v3.14.0 未单独发版）：体验打磨批——T42 录音实时电平（Recorder amplitude 接入录音坞与对话坞，15 柱平滑波形，快升慢降）；T40 磨耳朵断点续播（听单类别/顺序/位置持久化，事件驱动节流落盘，播完自动清，教材变更失效回退）；T41 磨耳朵离线预下载（TTS 音频落盘缓存全应用共用一层，100MB LRU，磨耳朵页预下载本单带进度/可取消/失败重试，复习页设置区看占用与清缓存）。T45 月度费用上限（默认 $6、设置可调，按本地自然月汇总既有用量，统一守卫触顶暂停全部 AI 生成并弹窗提示去设置调整，缓存播放与本地功能不受影响，预下载触顶停在当前句）。T43 生词本（查词小卡一键收藏词+音标+语境释义+来源句，本地存储，复习 Tab 独立区与子页，与薄弱词分离）；T44 生词渐进学习（≤5 词/次，四阶：认识→辨义四选一→原句挖空→跟读原句；掌握度状态机 新词→学习中→已掌握须跨天两过；本地出题零 AI，TTS 触顶/断网降级只看不听）。
