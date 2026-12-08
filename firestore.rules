@@ -38,7 +38,7 @@ service cloud.firestore {
     function isValidUserSettings(data, userId) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId == userId &&
              data.targetAccent is string && data.targetAccent in ['US', 'UK'] &&
-             data.ttsEngine is string && data.ttsEngine in ['GEMINI_TTS', 'DEVICE_TTS'] &&
+             data.ttsEngine is string && data.ttsEngine in ['GEMINI_TTS', 'CF_RELAY', 'DEVICE_TTS'] &&
              data.currency is string && data.currency in ['USD', 'CNY'] &&
              isNumber(data.usdToCnyRate) && data.usdToCnyRate >= 0.1 && data.usdToCnyRate <= 100.0 &&
              isNumber(data.monthlyBudgetUsd) && data.monthlyBudgetUsd >= 0.01 && data.monthlyBudgetUsd <= 10000.0 &&

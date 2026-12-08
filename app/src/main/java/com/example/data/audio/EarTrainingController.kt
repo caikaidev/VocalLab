@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -15,7 +16,12 @@ import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapExceededException
 import com.example.core.MonthlyCostCapGuard
 import com.example.core.MonthlyCostCapRuntime
+import com.example.core.ServiceProfileRuntime
+import com.example.core.ServiceProfileType
 import com.example.core.mergePhrases
+import com.example.data.ai.CfRelayTtsClient
+import com.example.data.ai.CfRelayTtsException
+import com.example.data.ai.DirectGeminiRestClient
 import com.example.data.ai.GeminiAiService
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
@@ -465,9 +471,29 @@ class EarTrainingPlaybackCoordinator(
                             onSessionEnded?.invoke()
                             return@launch
                         }
+                        if (err is CfRelayTtsException && err.isConfigurationError) {
+                            Log.w(TAG, "Ear training CF relay TTS configuration missing: ${err.message}")
+                            flushListeningClock()
+                            backend.stopActiveAudio()
+                            val paused = _state.value.copy(
+                                status = EarTrainingPlaybackStatus.PAUSED,
+                                phase = EarTrainingPhase.IDLE,
+                                statusMessage = err.message,
+                                hasResumableCheckpoint = false
+                            )
+                            _state.value = paused
+                            persistCheckpointFromState(paused, immediate = true)
+                            onSessionEnded?.invoke()
+                            return@launch
+                        }
                         Log.w(TAG, "TTS failed for phrase ${phrase.id}, skipping", err)
                         val newSkipped = _state.value.skippedCount + 1
-                        val skipMsg = "已跳过 $newSkipped 句（语音加载失败）"
+                        val failureReason = if (err is CfRelayTtsException) {
+                            err.message
+                        } else {
+                            "语音加载失败"
+                        }
+                        val skipMsg = "已跳过 $newSkipped 句（$failureReason）"
                         val hasMore = snapshot.currentIndex < snapshot.playlist.lastIndex
                         if (hasMore) {
                             _state.update {
@@ -488,7 +514,7 @@ class EarTrainingPlaybackCoordinator(
                                 )
                             }
                             val endMsg = if (newSkipped >= snapshot.playlist.size) {
-                                "语音加载失败，本轮已结束（共跳过 $newSkipped 句）"
+                                "${failureReason}，本轮已结束（共跳过 $newSkipped 句）"
                             } else {
                                 "本轮磨耳朵已完成（已跳过 $newSkipped 句）"
                             }
@@ -739,7 +765,8 @@ class AndroidEarTrainingSpeechBackend(
     private val aiService: GeminiAiService,
     private val repository: VocaLabRepository,
     private val usageScope: CoroutineScope,
-    private val costCapGuard: MonthlyCostCapGuard? = null
+    private val costCapGuard: MonthlyCostCapGuard? = null,
+    private val cfRelayTtsClient: CfRelayTtsClient = CfRelayTtsClient()
 ) : EarTrainingSpeechBackend {
 
     private val appContext = context.applicationContext
@@ -749,6 +776,10 @@ class AndroidEarTrainingSpeechBackend(
 
     @Volatile
     private var activeTrack: AudioTrack? = null
+    @Volatile
+    private var activeMediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var activeMediaPlayerCompletion: CompletableDeferred<Boolean>? = null
 
     private var deviceTts: TextToSpeech? = null
     @Volatile
@@ -764,7 +795,8 @@ class AndroidEarTrainingSpeechBackend(
     override suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio {
         val settings = currentSettings
         val accent = settings.accentEnum
-        if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+        val engine = settings.ttsEngineEnum
+        if (engine == TtsEngineMode.DEVICE_TTS) {
             ensureDeviceTtsInitialized()
             return ResolvedPhraseAudio.DeviceSpeech(
                 text = phrase.englishText,
@@ -772,9 +804,18 @@ class AndroidEarTrainingSpeechBackend(
             )
         }
 
-        val cacheKey = earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText)
+        val cacheKey = earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText, engine)
         ttsCache.get(cacheKey)?.let { cached ->
             return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
+        }
+
+        if (engine == TtsEngineMode.CF_RELAY) {
+            val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText)
+            if (audio.audioBytes.isEmpty()) {
+                throw CfRelayTtsException("CF 中转 TTS 返回空音频")
+            }
+            ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
+            return ResolvedPhraseAudio.Pcm(audio.audioBytes, audio.mimeType)
         }
 
         val synthesized = aiService.synthesizeSpeech(
@@ -817,6 +858,17 @@ class AndroidEarTrainingSpeechBackend(
         } catch (_: Exception) {
         }
         try {
+            activeMediaPlayerCompletion?.complete(false)
+            activeMediaPlayerCompletion = null
+            activeMediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            activeMediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        activeMediaPlayer = null
+        try {
             deviceTts?.stop()
         } catch (_: Exception) {
         }
@@ -835,6 +887,10 @@ class AndroidEarTrainingSpeechBackend(
         mimeType: String,
         speed: Float
     ) = withContext(Dispatchers.IO) {
+        if (isCompressedAudio(audioBytes, mimeType)) {
+            playCompressedBlocking(audioBytes, speed)
+            return@withContext
+        }
         var track: AudioTrack? = null
         try {
             val parsed = extractPcmPayload(audioBytes, mimeType)
@@ -906,6 +962,68 @@ class AndroidEarTrainingSpeechBackend(
             }
             if (activeTrack === track) {
                 activeTrack = null
+            }
+        }
+    }
+
+    private suspend fun playCompressedBlocking(
+        audioBytes: ByteArray,
+        speed: Float
+    ) {
+        val completion = CompletableDeferred<Boolean>()
+        var mediaPlayer: MediaPlayer? = null
+        try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(ByteArrayMediaDataSource(audioBytes))
+                setOnCompletionListener { completion.complete(true) }
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
+                    completion.complete(false)
+                    true
+                }
+                prepare()
+            }
+            mediaPlayer = mp
+            activeMediaPlayer = mp
+            activeMediaPlayerCompletion = completion
+
+            if (speed != 1.0f) {
+                runCatching {
+                    mp.playbackParams = PlaybackParams()
+                        .setSpeed(speed)
+                        .setPitch(1.0f)
+                }.onFailure { err ->
+                    Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                }
+            }
+            if (!mp.isPlaying) {
+                mp.start()
+            }
+            val ok = completion.await()
+            if (!ok && currentCoroutineContext().isActive) {
+                throw IllegalStateException("音频解码异常")
+            }
+        } finally {
+            activeMediaPlayerCompletion?.complete(false)
+            if (activeMediaPlayerCompletion === completion) {
+                activeMediaPlayerCompletion = null
+            }
+            try {
+                mediaPlayer?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                mediaPlayer?.release()
+            } catch (_: Exception) {
+            }
+            if (activeMediaPlayer === mediaPlayer) {
+                activeMediaPlayer = null
             }
         }
     }
@@ -1057,14 +1175,24 @@ object EarTrainingRuntime {
                 val cache = ttsCache(appContext)
                 val earStore = store(appContext)
                 val apiKeyStore = ApiKeyStore(appContext)
+                val serviceProfileStore = ServiceProfileRuntime.store(appContext)
                 val costCapGuard = MonthlyCostCapRuntime.guard(appContext)
                 val backend = AndroidEarTrainingSpeechBackend(
                     context = appContext,
                     ttsCache = cache,
-                    aiService = GeminiAiService(apiKeyStore, costCapGuard = costCapGuard),
+                    aiService = GeminiAiService(
+                        apiKeyStore = apiKeyStore,
+                        directClient = DirectGeminiRestClient(
+                            profileProvider = { type -> serviceProfileStore.resolveProfile(type) }
+                        ),
+                        costCapGuard = costCapGuard
+                    ),
                     repository = VocaLabRepository(appContext),
                     usageScope = runtimeScope,
-                    costCapGuard = costCapGuard
+                    costCapGuard = costCapGuard,
+                    cfRelayTtsClient = CfRelayTtsClient(
+                        ttsProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TTS) }
+                    )
                 ).also { sharedBackend = it }
                 EarTrainingPlaybackCoordinator(
                     scope = runtimeScope,

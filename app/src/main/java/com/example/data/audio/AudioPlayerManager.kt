@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -11,6 +13,7 @@ import android.util.Log
 import com.example.core.MonthlyCostCapExceededException
 import com.example.data.model.AccentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +30,60 @@ import java.util.Locale
 
 private const val TAG = "AudioPlayerManager"
 
+internal fun isCompressedAudio(bytes: ByteArray, mimeType: String): Boolean {
+    if (bytes.size >= 4 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte()
+    ) {
+        return false
+    }
+    val lowerMime = mimeType.lowercase(Locale.US)
+    if (lowerMime.contains("mpeg") ||
+        lowerMime.contains("mp3") ||
+        lowerMime.contains("ogg") ||
+        lowerMime.contains("opus") ||
+        lowerMime.contains("aac") ||
+        lowerMime.contains("mp4") ||
+        lowerMime.contains("m4a") ||
+        lowerMime.contains("flac") ||
+        lowerMime.contains("webm")
+    ) {
+        return true
+    }
+    if (bytes.size >= 3 &&
+        bytes[0] == 'I'.code.toByte() &&
+        bytes[1] == 'D'.code.toByte() &&
+        bytes[2] == '3'.code.toByte()
+    ) {
+        return true
+    }
+    if (bytes.size >= 2 &&
+        bytes[0] == 0xFF.toByte() &&
+        (bytes[1].toInt() and 0xE0) == 0xE0
+    ) {
+        return true
+    }
+    return false
+}
+
+internal class ByteArrayMediaDataSource(
+    private val data: ByteArray
+) : MediaDataSource() {
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position < 0 || position >= data.size) return -1
+        val available = (data.size - position).toInt()
+        val toRead = minOf(size, available)
+        System.arraycopy(data, position.toInt(), buffer, offset, toRead)
+        return toRead
+    }
+
+    override fun getSize(): Long = data.size.toLong()
+
+    override fun close() {}
+}
+
 class AudioPlayerManager(
     context: Context,
     val ttsCache: TtsAudioCache = TtsAudioCache(context.applicationContext)
@@ -39,6 +96,10 @@ class AudioPlayerManager(
     private var playJob: Job? = null
     @Volatile
     private var activeTrack: AudioTrack? = null
+    @Volatile
+    private var activeMediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var activeMediaPlayerCompletion: CompletableDeferred<Boolean>? = null
 
     private var deviceTts: TextToSpeech? = null
     @Volatile
@@ -82,34 +143,169 @@ class AudioPlayerManager(
         playJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
             try {
-                val parsed = extractPcmPayload(audioBytes, mimeType)
-                val (builtTrack, chunkSize) = buildStartedTrack(
-                    sampleRate = parsed.sampleRate,
-                    channels = parsed.channels,
-                    slowMode = slowMode
-                )
-                track = builtTrack
-                activeTrack = track
+                if (isCompressedAudio(audioBytes, mimeType)) {
+                    playCompressedBlocking(
+                        audioBytes = audioBytes,
+                        speed = if (slowMode) 0.82f else 1.0f
+                    )
+                } else {
+                    val parsed = extractPcmPayload(audioBytes, mimeType)
+                    val (builtTrack, chunkSize) = buildStartedTrack(
+                        sampleRate = parsed.sampleRate,
+                        channels = parsed.channels,
+                        slowMode = slowMode
+                    )
+                    track = builtTrack
+                    activeTrack = track
 
-                val pcm = parsed.pcmBytes
-                var offset = 0
-                while (offset < pcm.size && currentCoroutineContext().isActive) {
-                    val toWrite = minOf(chunkSize, pcm.size - offset)
-                    val written = track.write(pcm, offset, toWrite)
-                    if (written <= 0) break
-                    offset += written
-                }
+                    val pcm = parsed.pcmBytes
+                    var offset = 0
+                    while (offset < pcm.size && currentCoroutineContext().isActive) {
+                        val toWrite = minOf(chunkSize, pcm.size - offset)
+                        val written = track.write(pcm, offset, toWrite)
+                        if (written <= 0) break
+                        offset += written
+                    }
 
-                if (currentCoroutineContext().isActive) {
-                    delay(180L)
+                    if (currentCoroutineContext().isActive) {
+                        delay(180L)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AudioTrack playback error", e)
+                Log.e(TAG, "Audio playback error", e)
                 onError("语音播放失败：${e.localizedMessage ?: "音频解码异常"}")
             } finally {
                 releaseTrackQuietly(track, key)
+            }
+        }
+    }
+
+    /**
+     * Fetches a complete audio payload (MP3, WAV, or PCM) asynchronously and plays it with
+     * unified lifecycle, stop/cancel handling, and local slow-speed support.
+     */
+    fun playFetchedAudio(
+        scope: CoroutineScope,
+        key: String,
+        slowMode: Boolean,
+        onAudioReady: () -> Unit,
+        onError: (String) -> Unit,
+        onFinally: () -> Unit = {},
+        audioProducer: suspend () -> Pair<ByteArray, String>
+    ) {
+        stop()
+        _playingKey.value = key
+
+        playJob = scope.launch(Dispatchers.IO) {
+            var track: AudioTrack? = null
+            try {
+                val (audioBytes, mimeType) = audioProducer()
+                if (!currentCoroutineContext().isActive) return@launch
+                if (audioBytes.isEmpty()) {
+                    throw IllegalStateException("音频内容为空，无法播放。")
+                }
+                onAudioReady()
+
+                if (isCompressedAudio(audioBytes, mimeType)) {
+                    playCompressedBlocking(
+                        audioBytes = audioBytes,
+                        speed = if (slowMode) 0.82f else 1.0f
+                    )
+                } else {
+                    val parsed = extractPcmPayload(audioBytes, mimeType)
+                    val (builtTrack, chunkSize) = buildStartedTrack(
+                        sampleRate = parsed.sampleRate,
+                        channels = parsed.channels,
+                        slowMode = slowMode
+                    )
+                    track = builtTrack
+                    activeTrack = track
+
+                    val pcm = parsed.pcmBytes
+                    var offset = 0
+                    while (offset < pcm.size && currentCoroutineContext().isActive) {
+                        val toWrite = minOf(chunkSize, pcm.size - offset)
+                        val written = track.write(pcm, offset, toWrite)
+                        if (written <= 0) break
+                        offset += written
+                    }
+
+                    if (currentCoroutineContext().isActive) {
+                        delay(180L)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Fetched TTS playback error", e)
+                onError(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "语音合成失败")
+            } finally {
+                releaseTrackQuietly(track, key)
+                onFinally()
+            }
+        }
+    }
+
+    private suspend fun playCompressedBlocking(
+        audioBytes: ByteArray,
+        speed: Float
+    ) {
+        val completion = CompletableDeferred<Boolean>()
+        var mediaPlayer: MediaPlayer? = null
+        try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(ByteArrayMediaDataSource(audioBytes))
+                setOnCompletionListener { completion.complete(true) }
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
+                    completion.complete(false)
+                    true
+                }
+                prepare()
+            }
+            mediaPlayer = mp
+            activeMediaPlayer = mp
+            activeMediaPlayerCompletion = completion
+
+            if (speed != 1.0f) {
+                runCatching {
+                    mp.playbackParams = PlaybackParams()
+                        .setSpeed(speed)
+                        .setPitch(1.0f)
+                }.onFailure { err ->
+                    Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                }
+            }
+            if (!mp.isPlaying) {
+                mp.start()
+            }
+            val ok = completion.await()
+            if (!ok && currentCoroutineContext().isActive) {
+                throw IllegalStateException("音频解码异常")
+            }
+        } finally {
+            activeMediaPlayerCompletion?.complete(false)
+            if (activeMediaPlayerCompletion === completion) {
+                activeMediaPlayerCompletion = null
+            }
+            try {
+                mediaPlayer?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                mediaPlayer?.release()
+            } catch (_: Exception) {
+            }
+            if (activeMediaPlayer === mediaPlayer) {
+                activeMediaPlayer = null
             }
         }
     }
@@ -282,6 +478,17 @@ class AudioPlayerManager(
             activeTrack?.stop()
         } catch (_: Exception) {
         }
+        try {
+            activeMediaPlayerCompletion?.complete(false)
+            activeMediaPlayerCompletion = null
+            activeMediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            activeMediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        activeMediaPlayer = null
         try {
             deviceTts?.stop()
         } catch (_: Exception) {

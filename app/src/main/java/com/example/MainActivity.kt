@@ -74,9 +74,12 @@ import com.example.core.ApiKeyStore
 import com.example.core.FluencyDrillStore
 import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapRuntime
+import com.example.core.ServiceProfileRuntime
+import com.example.core.ServiceProfileType
 import com.example.core.VocabularyBookStore
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
+import com.example.data.ai.DirectGeminiRestClient
 import com.example.data.ai.GeminiAiService
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
@@ -192,6 +195,7 @@ private fun VocaLabAuthenticatedShell(
         factory = viewModelFactory {
             initializer {
                 val apiKeyStore = ApiKeyStore(appContext)
+                val serviceProfileStore = ServiceProfileRuntime.store(appContext)
                 val monthlyCostCapStore = MonthlyCostCapRuntime.store(appContext)
                 val monthlyCostCapGuard = MonthlyCostCapRuntime.guard(appContext)
                 VocaLabViewModel(
@@ -199,8 +203,12 @@ private fun VocaLabAuthenticatedShell(
                     userId = currentUserId,
                     repository = VocaLabRepository(appContext),
                     apiKeyStore = apiKeyStore,
+                    serviceProfileStore = serviceProfileStore,
                     aiService = GeminiAiService(
                         apiKeyStore = apiKeyStore,
+                        directClient = DirectGeminiRestClient(
+                            profileProvider = { type -> serviceProfileStore.resolveProfile(type) }
+                        ),
                         costCapGuard = monthlyCostCapGuard
                     ),
                     recorder = AudioRecorderManager(),

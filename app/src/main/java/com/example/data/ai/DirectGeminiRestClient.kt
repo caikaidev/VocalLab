@@ -1,10 +1,13 @@
 package com.example.data.ai
 
 import android.util.Base64
-import android.util.Log
+import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
+import com.example.core.ServiceProfile
+import com.example.core.ServiceProfileType
+import com.example.core.defaultModelFor
+import com.example.core.defaultServiceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -19,9 +22,35 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-private const val REST_TAG = "DirectGeminiRest"
-private const val GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+internal const val GEMINI_API_PATH_PREFIX = "/v1beta/models"
+internal const val RELAY_TOKEN_HEADER = "x-relay-token"
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+internal fun resolveGeminiEndpointUrl(baseUrl: String?, path: String): String {
+    val origin = baseUrl?.trim()?.trimEnd('/').takeUnless { it.isNullOrEmpty() }
+        ?: OFFICIAL_GEMINI_API_ORIGIN
+    val normalizedPath = if (path.startsWith("/")) path else "/$path"
+    return "$origin$normalizedPath"
+}
+
+internal fun buildHttpErrorMessage(
+    statusCode: Int,
+    errorDetail: String,
+    isUsingRelay: Boolean
+): String {
+    val detailSuffix = errorDetail.trim().let { if (it.isNotEmpty()) "：$it" else "" }
+    return when (statusCode) {
+        400 -> "AI Studio 请求参数或密钥格式错误 (400)$detailSuffix"
+        401 -> if (isUsingRelay) {
+            "中转令牌不正确或中转未授权，请检查中转令牌与中转服务配置 (401)$detailSuffix"
+        } else {
+            "AI Studio API Key 无效或未授权 (401)$detailSuffix"
+        }
+        403 -> "AI Studio API Key 无效或无权访问该模型 (403)$detailSuffix"
+        429 -> "AI Studio API 配额/频率受限 (429)$detailSuffix"
+        else -> "AI Studio 接口错误 ($statusCode)$detailSuffix"
+    }
+}
 
 data class RestTokenCounts(
     val promptTokens: Long,
@@ -48,20 +77,61 @@ class DirectGeminiHttpException(
     override val message: String
 ) : Exception(message)
 
-class DirectGeminiRestClient {
+class DirectGeminiRestClient(
+    private val profileProvider: (ServiceProfileType) -> ServiceProfile = { type ->
+        defaultServiceProfile(type)
+    },
+    private val httpClientOverride: OkHttpClient? = null
+) {
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        httpClientOverride ?: OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
     }
 
-    suspend fun verifyApiKey(apiKey: String): Result<Long> {
-        val cleaned = apiKey.trim()
+    fun resolveProfile(type: ServiceProfileType): ServiceProfile {
+        val raw = profileProvider(type)
+        return ServiceProfile(
+            baseUrl = raw.effectiveBaseUrl,
+            apiKey = raw.apiKey.trim(),
+            model = raw.model.trim().ifEmpty { defaultModelFor(type) },
+            relayToken = raw.effectiveRelayToken
+        )
+    }
+
+    fun hasApiKey(type: ServiceProfileType): Boolean = resolveProfile(type).hasApiKey
+
+    internal fun buildPostRequest(
+        path: String,
+        bodyJson: JSONObject,
+        profile: ServiceProfile
+    ): Request {
+        val url = resolveGeminiEndpointUrl(profile.baseUrl, path)
+        val builder = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", profile.apiKey.trim())
+            .addHeader("Content-Type", "application/json")
+        val token = profile.effectiveRelayToken
+        if (token != null) {
+            builder.addHeader(RELAY_TOKEN_HEADER, token)
+        }
+        return builder
+            .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+    }
+
+    suspend fun verifyApiKey(
+        apiKey: String? = null,
+        profileType: ServiceProfileType = ServiceProfileType.TEXT
+    ): Result<Long> {
+        val baseProfile = resolveProfile(profileType)
+        val cleaned = apiKey?.trim()?.ifBlank { null } ?: baseProfile.apiKey.trim()
         if (cleaned.isBlank()) {
             return Result.failure(IllegalArgumentException("API Key 不能为空"))
         }
+        val effectiveProfile = baseProfile.copy(apiKey = cleaned)
         val startMs = System.currentTimeMillis()
         return try {
             val bodyJson = JSONObject().apply {
@@ -84,8 +154,7 @@ class DirectGeminiRestClient {
             }
             withTimeout(15_000L) {
                 executePost(
-                    apiKey = cleaned,
-                    modelName = "gemini-3.5-flash-lite",
+                    profile = effectiveProfile,
                     bodyJson = bodyJson
                 )
             }
@@ -98,19 +167,20 @@ class DirectGeminiRestClient {
     }
 
     suspend fun generateStructuredAudioJson(
-        apiKey: String,
-        primaryModel: String,
-        fallbackModel: String,
-        primaryTimeoutMs: Long,
-        fallbackTimeoutMs: Long,
+        timeoutMs: Long,
         systemInstruction: String,
         audioWavBytes: ByteArray,
         userPromptText: String,
-        responseSchemaJson: JSONObject
+        responseSchemaJson: JSONObject,
+        thinkingLevel: String = "LOW"
     ): RestTextResult {
+        val profile = resolveProfile(ServiceProfileType.TEXT)
+        if (!profile.hasApiKey) {
+            throw IllegalStateException("未配置文本模型 API Key")
+        }
         val encodedAudio = Base64.encodeToString(audioWavBytes, Base64.NO_WRAP)
 
-        fun buildPayload(thinkingLevel: String): JSONObject = JSONObject().apply {
+        val payload = JSONObject().apply {
             put(
                 "systemInstruction",
                 JSONObject().put(
@@ -152,55 +222,32 @@ class DirectGeminiRestClient {
             )
         }
 
-        val (responseJson, executedModel) = try {
-            val json = withTimeout(primaryTimeoutMs) {
-                executePost(apiKey, primaryModel, buildPayload("LOW"))
-            }
-            json to primaryModel
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(REST_TAG, "Direct primary model timed out; failing over to $fallbackModel", e)
-            val json = withTimeout(fallbackTimeoutMs) {
-                executePost(apiKey, fallbackModel, buildPayload("MINIMAL"))
-            }
-            json to fallbackModel
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: DirectGeminiHttpException) {
-            if (e.statusCode in listOf(429, 503, 504)) {
-                Log.w(REST_TAG, "Direct primary model returned ${e.statusCode}; failing over", e)
-                val json = withTimeout(fallbackTimeoutMs) {
-                    executePost(apiKey, fallbackModel, buildPayload("MINIMAL"))
-                }
-                json to fallbackModel
-            } else {
-                throw e
-            }
+        val responseJson = withTimeout(timeoutMs) {
+            executePost(profile = profile, bodyJson = payload)
         }
 
         val text = extractTextFromResponse(responseJson)
         val tokens = extractTokenCounts(responseJson.optJSONObject("usageMetadata"))
         return RestTextResult(
             text = text,
-            modelName = executedModel,
+            modelName = profile.model,
             tokens = tokens
         )
     }
 
     suspend fun generateStructuredTextJson(
-        apiKey: String,
-        primaryModel: String,
-        fallbackModel: String,
-        primaryTimeoutMs: Long,
-        fallbackTimeoutMs: Long,
+        timeoutMs: Long,
         systemInstruction: String,
         userPromptText: String,
         responseSchemaJson: JSONObject,
         maxOutputTokens: Int = 512,
-        primaryThinkingLevel: String = "MINIMAL",
-        fallbackThinkingLevel: String = "LOW"
+        thinkingLevel: String = "MINIMAL"
     ): RestTextResult {
-        fun buildPayload(thinkingLevel: String): JSONObject = JSONObject().apply {
+        val profile = resolveProfile(ServiceProfileType.TEXT)
+        if (!profile.hasApiKey) {
+            throw IllegalStateException("未配置文本模型 API Key")
+        }
+        val payload = JSONObject().apply {
             put(
                 "systemInstruction",
                 JSONObject().put(
@@ -231,49 +278,29 @@ class DirectGeminiRestClient {
             )
         }
 
-        val (responseJson, executedModel) = try {
-            val json = withTimeout(primaryTimeoutMs) {
-                executePost(apiKey, primaryModel, buildPayload(primaryThinkingLevel))
-            }
-            json to primaryModel
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(REST_TAG, "Direct text model $primaryModel timed out; failing over to $fallbackModel", e)
-            val json = withTimeout(fallbackTimeoutMs) {
-                executePost(apiKey, fallbackModel, buildPayload(fallbackThinkingLevel))
-            }
-            json to fallbackModel
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: DirectGeminiHttpException) {
-            if (e.statusCode in listOf(429, 503, 504)) {
-                Log.w(REST_TAG, "Direct text model $primaryModel returned ${e.statusCode}; failing over", e)
-                val json = withTimeout(fallbackTimeoutMs) {
-                    executePost(apiKey, fallbackModel, buildPayload(fallbackThinkingLevel))
-                }
-                json to fallbackModel
-            } else {
-                throw e
-            }
+        val responseJson = withTimeout(timeoutMs) {
+            executePost(profile = profile, bodyJson = payload)
         }
 
         val text = extractTextFromResponse(responseJson)
         val tokens = extractTokenCounts(responseJson.optJSONObject("usageMetadata"))
         return RestTextResult(
             text = text,
-            modelName = executedModel,
+            modelName = profile.model,
             tokens = tokens
         )
     }
 
     suspend fun synthesizeSpeechAudio(
-        apiKey: String,
-        ttsModel: String,
         timeoutMs: Long,
         promptText: String,
         voiceName: String = "Kore",
         onAudioChunk: (suspend (ByteArray, String) -> Unit)? = null
     ): RestAudioResult {
+        val profile = resolveProfile(ServiceProfileType.TTS)
+        if (!profile.hasApiKey) {
+            throw IllegalStateException("未配置朗读 TTS API Key")
+        }
         val payload = JSONObject().apply {
             put(
                 "contents",
@@ -304,13 +331,11 @@ class DirectGeminiRestClient {
 
         return withTimeout(timeoutMs) {
             withContext(Dispatchers.IO) {
-                val url = "$GEMINI_API_BASE/$ttsModel:streamGenerateContent?alt=sse"
-                val request = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", apiKey)
-                    .addHeader("Content-Type", "application/json")
-                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                val request = buildPostRequest(
+                    path = "$GEMINI_API_PATH_PREFIX/${profile.model}:streamGenerateContent?alt=sse",
+                    bodyJson = payload,
+                    profile = profile
+                )
 
                 val allBytes = ByteArrayOutputStream()
                 var detectedMimeType = "audio/L16;codec=pcm;rate=24000"
@@ -326,12 +351,11 @@ class DirectGeminiRestClient {
                             } catch (_: Exception) {
                                 rawBody.take(200)
                             }
-                            val friendly = when (response.code) {
-                                400 -> "AI Studio 请求参数或密钥格式错误 (400)：$errorDetail"
-                                401, 403 -> "AI Studio API Key 无效或无权访问该模型 (${response.code})：$errorDetail"
-                                429 -> "AI Studio API 配额/频率受限 (429)：$errorDetail"
-                                else -> "AI Studio 接口错误 (${response.code})：$errorDetail"
-                            }
+                            val friendly = buildHttpErrorMessage(
+                                statusCode = response.code,
+                                errorDetail = errorDetail,
+                                isUsingRelay = profile.hasCustomBaseUrl
+                            )
                             throw DirectGeminiHttpException(response.code, friendly)
                         }
 
@@ -413,7 +437,7 @@ class DirectGeminiRestClient {
                 RestAudioResult(
                     audioBytes = finalBytes,
                     mimeType = detectedMimeType,
-                    modelName = ttsModel,
+                    modelName = profile.model,
                     tokens = extractTokenCounts(lastUsage)
                 )
             }
@@ -421,17 +445,14 @@ class DirectGeminiRestClient {
     }
 
     private suspend fun executePost(
-        apiKey: String,
-        modelName: String,
+        profile: ServiceProfile,
         bodyJson: JSONObject
     ): JSONObject = withContext(Dispatchers.IO) {
-        val url = "$GEMINI_API_BASE/$modelName:generateContent"
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-goog-api-key", apiKey)
-            .addHeader("Content-Type", "application/json")
-            .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        val request = buildPostRequest(
+            path = "$GEMINI_API_PATH_PREFIX/${profile.model}:generateContent",
+            bodyJson = bodyJson,
+            profile = profile
+        )
 
         httpClient.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
@@ -441,12 +462,11 @@ class DirectGeminiRestClient {
                 } catch (_: Exception) {
                     rawBody.take(200)
                 }
-                val friendly = when (response.code) {
-                    400 -> "AI Studio 请求参数或密钥格式错误 (400)：$errorDetail"
-                    401, 403 -> "AI Studio API Key 无效或无权访问该模型 (${response.code})：$errorDetail"
-                    429 -> "AI Studio API 配额/频率受限 (429)：$errorDetail"
-                    else -> "AI Studio 接口错误 (${response.code})：$errorDetail"
-                }
+                val friendly = buildHttpErrorMessage(
+                    statusCode = response.code,
+                    errorDetail = errorDetail,
+                    isUsingRelay = profile.hasCustomBaseUrl
+                )
                 throw DirectGeminiHttpException(response.code, friendly)
             }
             if (rawBody.isBlank()) {

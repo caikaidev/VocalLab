@@ -1,0 +1,280 @@
+package com.example.data.ai
+
+import android.content.Context
+import android.util.Base64
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.DEFAULT_TEXT_MODEL
+import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
+import com.example.core.ServiceProfile
+import com.example.core.ServiceProfileStore
+import com.example.core.ServiceProfileType
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DirectGeminiRestClientRelayTest {
+
+    @Test
+    fun `resolveGeminiEndpointUrl handles empty, trailing slash, and normal baseUrl`() {
+        val generatePath = "$GEMINI_API_PATH_PREFIX/gemini-2.5-flash:generateContent"
+        val ttsPath = "$GEMINI_API_PATH_PREFIX/gemini-2.5-flash-preview-tts:streamGenerateContent?alt=sse"
+
+        // Empty / null / blank -> official endpoint
+        assertEquals(
+            "$OFFICIAL_GEMINI_API_ORIGIN$generatePath",
+            resolveGeminiEndpointUrl(null, generatePath)
+        )
+        assertEquals(
+            "$OFFICIAL_GEMINI_API_ORIGIN$generatePath",
+            resolveGeminiEndpointUrl("", generatePath)
+        )
+        assertEquals(
+            "$OFFICIAL_GEMINI_API_ORIGIN$ttsPath",
+            resolveGeminiEndpointUrl("   ", ttsPath)
+        )
+
+        // Trailing slash(es) stripped without double slash
+        assertEquals(
+            "https://my-worker.workers.dev$generatePath",
+            resolveGeminiEndpointUrl("https://my-worker.workers.dev/", generatePath)
+        )
+        assertEquals(
+            "https://my-worker.workers.dev$ttsPath",
+            resolveGeminiEndpointUrl("https://my-worker.workers.dev///", ttsPath)
+        )
+
+        // Normal baseUrl
+        assertEquals(
+            "https://my-worker.workers.dev$generatePath",
+            resolveGeminiEndpointUrl("https://my-worker.workers.dev", generatePath)
+        )
+        assertEquals(
+            "https://my-worker.workers.dev/proxy$generatePath",
+            resolveGeminiEndpointUrl("https://my-worker.workers.dev/proxy/", generatePath)
+        )
+    }
+
+    @Test
+    fun `buildPostRequest injects x-relay-token only when relayToken is non-empty and keeps api key header`() {
+        val client = DirectGeminiRestClient()
+        val body = JSONObject().put("contents", "test")
+        val path = "$GEMINI_API_PATH_PREFIX/gemini-2.5-flash:generateContent"
+
+        val withToken = client.buildPostRequest(
+            path = path,
+            bodyJson = body,
+            profile = ServiceProfile(
+                baseUrl = "https://relay.example.workers.dev/",
+                apiKey = "AIzaTestKey123",
+                model = "gemini-2.5-flash",
+                relayToken = "my-secret-token"
+            )
+        )
+        assertEquals("https://relay.example.workers.dev$path", withToken.url.toString())
+        assertEquals("AIzaTestKey123", withToken.header("x-goog-api-key"))
+        assertEquals("my-secret-token", withToken.header(RELAY_TOKEN_HEADER))
+
+        val withoutToken = client.buildPostRequest(
+            path = path,
+            bodyJson = body,
+            profile = ServiceProfile(
+                baseUrl = "https://relay.example.workers.dev",
+                apiKey = "AIzaTestKey123",
+                model = "gemini-2.5-flash",
+                relayToken = "   "
+            )
+        )
+        assertEquals("https://relay.example.workers.dev$path", withoutToken.url.toString())
+        assertEquals("AIzaTestKey123", withoutToken.header("x-goog-api-key"))
+        assertNull(withoutToken.header(RELAY_TOKEN_HEADER))
+    }
+
+    @Test
+    fun `directClient selects TEXT profile and model for text calls and TTS profile and model for Gemini TTS`() = runTest {
+        val capturedRequests = mutableListOf<Request>()
+        val encodedAudio = Base64.encodeToString(byteArrayOf(1, 2, 3, 4), Base64.NO_WRAP)
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedRequests.add(req)
+                val body = if (req.url.toString().contains("streamGenerateContent")) {
+                    """data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"$encodedAudio"}}]}}]}"""
+                } else {
+                    """{"candidates":[{"content":{"parts":[{"text":"{\"ok\":true}"}]}}]}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val textProfile = ServiceProfile(
+            baseUrl = "https://text-relay.workers.dev",
+            apiKey = "AIzaSyTextProfileKey123456",
+            model = "custom-text-model-v1",
+            relayToken = "tok-text"
+        )
+        val ttsProfile = ServiceProfile(
+            baseUrl = "https://tts-relay.workers.dev",
+            apiKey = "AIzaSyTtsProfileKey654321",
+            model = "custom-tts-model-v2",
+            relayToken = "tok-tts"
+        )
+
+        val restClient = DirectGeminiRestClient(
+            profileProvider = { type ->
+                when (type) {
+                    ServiceProfileType.TEXT -> textProfile
+                    ServiceProfileType.TTS -> ttsProfile
+                }
+            },
+            httpClientOverride = mockClient
+        )
+
+        // 1. Audio scoring / dialogue turn -> TEXT profile
+        val audioTextResult = restClient.generateStructuredAudioJson(
+            timeoutMs = 5_000L,
+            systemInstruction = "score",
+            audioWavBytes = byteArrayOf(9, 8, 7),
+            userPromptText = "evaluate",
+            responseSchemaJson = DirectGeminiRestClient.pronunciationSchemaJson()
+        )
+        assertEquals("custom-text-model-v1", audioTextResult.modelName)
+        assertEquals(
+            "https://text-relay.workers.dev/v1beta/models/custom-text-model-v1:generateContent",
+            capturedRequests[0].url.toString()
+        )
+        assertEquals("AIzaSyTextProfileKey123456", capturedRequests[0].header("x-goog-api-key"))
+        assertEquals("tok-text", capturedRequests[0].header(RELAY_TOKEN_HEADER))
+
+        // 2. Word lookup / dialogue opening -> TEXT profile
+        val lookupResult = restClient.generateStructuredTextJson(
+            timeoutMs = 5_000L,
+            systemInstruction = "lookup",
+            userPromptText = "define",
+            responseSchemaJson = DirectGeminiRestClient.wordLookupSchemaJson()
+        )
+        assertEquals("custom-text-model-v1", lookupResult.modelName)
+        assertEquals(
+            "https://text-relay.workers.dev/v1beta/models/custom-text-model-v1:generateContent",
+            capturedRequests[1].url.toString()
+        )
+        assertEquals("AIzaSyTextProfileKey123456", capturedRequests[1].header("x-goog-api-key"))
+        assertEquals("tok-text", capturedRequests[1].header(RELAY_TOKEN_HEADER))
+
+        // 3. Gemini TTS -> TTS profile
+        val ttsResult = restClient.synthesizeSpeechAudio(
+            timeoutMs = 5_000L,
+            promptText = "Read aloud: hello"
+        )
+        assertEquals("custom-tts-model-v2", ttsResult.modelName)
+        assertEquals(
+            "https://tts-relay.workers.dev/v1beta/models/custom-tts-model-v2:streamGenerateContent?alt=sse",
+            capturedRequests[2].url.toString()
+        )
+        assertEquals("AIzaSyTtsProfileKey654321", capturedRequests[2].header("x-goog-api-key"))
+        assertEquals("tok-tts", capturedRequests[2].header(RELAY_TOKEN_HEADER))
+    }
+
+    @Test
+    fun `relay 401 returns readable unauthorized message for generateContent and TTS requests`() = runTest {
+        var capturedRequest: Request? = null
+        val mock401Client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                capturedRequest = chain.request()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(401)
+                    .message("Unauthorized")
+                    .body("invalid relay token".toResponseBody("text/plain".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_direct_rest_linked_401", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = ServiceProfileStore(prefs = prefs)
+        store.saveTextProfile(
+            rawBaseUrl = "https://cf-relay.workers.dev/",
+            rawApiKey = "AIzaSyTestKey1234567890",
+            rawModel = "",
+            rawRelayToken = "wrong-token"
+        )
+        store.saveTtsLinkedModel("gemini-3.1-flash-tts-preview")
+
+        val restClient = DirectGeminiRestClient(
+            profileProvider = { type -> store.resolveProfile(type) },
+            httpClientOverride = mock401Client
+        )
+
+        // 1. generateContent path (verifyApiKey uses TEXT profile + default text model)
+        val verifyResult = restClient.verifyApiKey()
+        assertTrue(verifyResult.isFailure)
+        val verifyErr = verifyResult.exceptionOrNull()
+        assertTrue(verifyErr is DirectGeminiHttpException)
+        assertEquals(401, (verifyErr as DirectGeminiHttpException).statusCode)
+        assertTrue(
+            "Expected readable relay 401 message, got: ${verifyErr.message}",
+            verifyErr.message.contains("中转令牌不正确或中转未授权")
+        )
+        assertEquals(
+            "https://cf-relay.workers.dev/v1beta/models/$DEFAULT_TEXT_MODEL:generateContent",
+            capturedRequest?.url?.toString()
+        )
+        assertEquals("wrong-token", capturedRequest?.header(RELAY_TOKEN_HEADER))
+        assertEquals("AIzaSyTestKey1234567890", capturedRequest?.header("x-goog-api-key"))
+
+        // 2. TTS streamGenerateContent path (linked to TEXT baseUrl/key/token, using TTS model)
+        try {
+            restClient.synthesizeSpeechAudio(
+                timeoutMs = 5_000L,
+                promptText = "Hello world"
+            )
+            fail("Expected DirectGeminiHttpException(401) for TTS")
+        } catch (e: DirectGeminiHttpException) {
+            assertEquals(401, e.statusCode)
+            assertTrue(
+                "Expected readable relay 401 message for TTS, got: ${e.message}",
+                e.message.contains("中转令牌不正确或中转未授权")
+            )
+        }
+        assertEquals(
+            "https://cf-relay.workers.dev/v1beta/models/gemini-3.1-flash-tts-preview:streamGenerateContent?alt=sse",
+            capturedRequest?.url?.toString()
+        )
+        assertEquals("wrong-token", capturedRequest?.header(RELAY_TOKEN_HEADER))
+        assertEquals("AIzaSyTestKey1234567890", capturedRequest?.header("x-goog-api-key"))
+    }
+
+    @Test
+    fun `official endpoint 401 keeps api key unauthorized message`() {
+        val message = buildHttpErrorMessage(
+            statusCode = 401,
+            errorDetail = "API key not valid",
+            isUsingRelay = false
+        )
+        assertTrue(message.contains("AI Studio API Key 无效或未授权"))
+    }
+}

@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -29,6 +32,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +43,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -52,13 +57,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
+import com.example.core.DEFAULT_TEXT_MODEL
+import com.example.core.DEFAULT_TTS_MODEL
 import com.example.core.KeySource
+import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
+import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfilesConfig
+import com.example.core.validateRelayBaseUrl
 import com.example.ui.ApiKeyTestState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
@@ -158,6 +170,7 @@ fun PublicKeyOnboardingCard(
 fun ApiChannelStatusCard(
     connectionState: ApiConnectionState,
     onOpenBindingSheet: () -> Unit,
+    serviceProfiles: ServiceProfilesConfig = ServiceProfilesConfig(),
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticScoreColors.current
@@ -243,6 +256,16 @@ fun ApiChannelStatusCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (serviceProfiles.text.hasCustomBaseUrl) {
+                    Text(
+                        text = "自定义中转：${serviceProfiles.text.baseUrl}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("api_channel_relay_summary")
+                    )
+                }
             }
 
             FilledTonalButton(
@@ -250,6 +273,464 @@ fun ApiChannelStatusCard(
                 modifier = Modifier.testTag("open_api_key_binding_button")
             ) {
                 Text("管理")
+            }
+        }
+    }
+}
+
+@Composable
+fun ServiceProfilesCard(
+    serviceProfiles: ServiceProfilesConfig,
+    onSaveTextProfile: (baseUrl: String, apiKey: String, model: String, relayToken: String?) -> RelayBaseUrlValidation,
+    onSetLinkTtsToText: (Boolean) -> Unit,
+    onSaveTtsLinkedModel: (String) -> Unit,
+    onSaveTtsProfile: (baseUrl: String, apiKey: String, model: String, relayToken: String?) -> RelayBaseUrlValidation,
+    modifier: Modifier = Modifier
+) {
+    val clipboard = LocalClipboardManager.current
+    val semantic = LocalSemanticScoreColors.current
+
+    var textBaseUrlDraft by remember(serviceProfiles.text.baseUrl) {
+        mutableStateOf(serviceProfiles.text.baseUrl)
+    }
+    var textApiKeyDraft by remember(serviceProfiles.text.apiKey) {
+        mutableStateOf(serviceProfiles.text.apiKey)
+    }
+    var textModelDraft by remember(serviceProfiles.text.model) {
+        mutableStateOf(serviceProfiles.text.model)
+    }
+    var textRelayTokenDraft by remember(serviceProfiles.text.relayToken) {
+        mutableStateOf(serviceProfiles.text.relayToken.orEmpty())
+    }
+    var showTextApiKey by remember { mutableStateOf(false) }
+    var showTextRelayToken by remember { mutableStateOf(false) }
+    var textBaseUrlError by remember { mutableStateOf<String?>(null) }
+    var textSavedNotice by remember { mutableStateOf<String?>(null) }
+
+    var ttsBaseUrlDraft by remember(serviceProfiles.tts.baseUrl) {
+        mutableStateOf(serviceProfiles.tts.baseUrl)
+    }
+    var ttsApiKeyDraft by remember(serviceProfiles.tts.apiKey) {
+        mutableStateOf(serviceProfiles.tts.apiKey)
+    }
+    var ttsModelDraft by remember(serviceProfiles.tts.model) {
+        mutableStateOf(serviceProfiles.tts.model)
+    }
+    var ttsRelayTokenDraft by remember(serviceProfiles.tts.relayToken) {
+        mutableStateOf(serviceProfiles.tts.relayToken.orEmpty())
+    }
+    var showTtsApiKey by remember { mutableStateOf(false) }
+    var showTtsRelayToken by remember { mutableStateOf(false) }
+    var ttsBaseUrlError by remember { mutableStateOf<String?>(null) }
+    var ttsSavedNotice by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("service_profiles_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Section 1: 文本模型（评分/对话）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("text_profile_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "文本模型（评分/对话）",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "用于发音评分、对话教练与查词（仅直连路线生效，留空使用官方默认端点与模型）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = textBaseUrlDraft,
+                    onValueChange = {
+                        textBaseUrlDraft = it
+                        textBaseUrlError = null
+                        textSavedNotice = null
+                    },
+                    label = { Text("端点地址（可选）") },
+                    placeholder = { Text("默认：$OFFICIAL_GEMINI_API_ORIGIN") },
+                    singleLine = true,
+                    isError = textBaseUrlError != null,
+                    supportingText = {
+                        if (textBaseUrlError != null) {
+                            Text(
+                                text = textBaseUrlError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("text_profile_base_url_error")
+                            )
+                        } else {
+                            Text("留空默认官方端点 $OFFICIAL_GEMINI_API_ORIGIN")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_profile_base_url_input")
+                )
+
+                OutlinedTextField(
+                    value = textApiKeyDraft,
+                    onValueChange = {
+                        textApiKeyDraft = it.trim()
+                        textSavedNotice = null
+                    },
+                    label = { Text("API Key") },
+                    placeholder = { Text("AIza...（仅存本机）") },
+                    singleLine = true,
+                    visualTransformation = if (showTextApiKey) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        Row {
+                            IconButton(
+                                onClick = {
+                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                    if (pasted.isNotEmpty()) {
+                                        textApiKeyDraft = pasted
+                                        textSavedNotice = null
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = "粘贴文本 API Key"
+                                )
+                            }
+                            IconButton(onClick = { showTextApiKey = !showTextApiKey }) {
+                                Icon(
+                                    imageVector = if (showTextApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showTextApiKey) "隐藏密钥" else "显示密钥"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_profile_api_key_input")
+                )
+
+                OutlinedTextField(
+                    value = textModelDraft,
+                    onValueChange = {
+                        textModelDraft = it
+                        textSavedNotice = null
+                    },
+                    label = { Text("模型名（可选）") },
+                    placeholder = { Text("默认：$DEFAULT_TEXT_MODEL") },
+                    supportingText = { Text("留空默认 $DEFAULT_TEXT_MODEL") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_profile_model_input")
+                )
+
+                OutlinedTextField(
+                    value = textRelayTokenDraft,
+                    onValueChange = {
+                        textRelayTokenDraft = it
+                        textSavedNotice = null
+                    },
+                    label = { Text("中转令牌（可选）") },
+                    placeholder = { Text("对应 x-relay-token，无需可留空") },
+                    singleLine = true,
+                    visualTransformation = if (showTextRelayToken) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showTextRelayToken = !showTextRelayToken }) {
+                            Icon(
+                                imageVector = if (showTextRelayToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showTextRelayToken) "隐藏中转令牌" else "显示中转令牌"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_profile_relay_token_input")
+                )
+
+                textSavedNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.good,
+                        modifier = Modifier.testTag("text_profile_saved_notice")
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        when (
+                            val result = onSaveTextProfile(
+                                textBaseUrlDraft,
+                                textApiKeyDraft,
+                                textModelDraft,
+                                textRelayTokenDraft.trim().ifEmpty { null }
+                            )
+                        ) {
+                            is RelayBaseUrlValidation.Invalid -> {
+                                textBaseUrlError = result.messageZh
+                                textSavedNotice = null
+                            }
+                            is RelayBaseUrlValidation.Valid -> {
+                                textBaseUrlDraft = result.normalizedBaseUrl
+                                textApiKeyDraft = textApiKeyDraft.trim()
+                                textModelDraft = textModelDraft.trim()
+                                textRelayTokenDraft = textRelayTokenDraft.trim()
+                                textBaseUrlError = null
+                                textSavedNotice = "文本模型配置已保存并立即生效"
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_text_profile_button")
+                ) {
+                    Text("保存文本配置")
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            // Section 2: 朗读 TTS
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tts_profile_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "朗读 TTS",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "与文本配置共用连接",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "开启时复用文本的端点、API Key 与中转令牌",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = serviceProfiles.linkTtsToText,
+                        onCheckedChange = { linked ->
+                            ttsBaseUrlError = null
+                            ttsSavedNotice = null
+                            onSetLinkTtsToText(linked)
+                        },
+                        modifier = Modifier.testTag("link_tts_to_text_switch")
+                    )
+                }
+
+                if (!serviceProfiles.linkTtsToText) {
+                    OutlinedTextField(
+                        value = ttsBaseUrlDraft,
+                        onValueChange = {
+                            ttsBaseUrlDraft = it
+                            ttsBaseUrlError = null
+                            ttsSavedNotice = null
+                        },
+                        label = { Text("TTS 端点地址（可选）") },
+                        placeholder = { Text("默认：$OFFICIAL_GEMINI_API_ORIGIN") },
+                        singleLine = true,
+                        isError = ttsBaseUrlError != null,
+                        supportingText = {
+                            if (ttsBaseUrlError != null) {
+                                Text(
+                                    text = ttsBaseUrlError.orEmpty(),
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("tts_profile_base_url_error")
+                                )
+                            } else {
+                                Text("留空默认官方端点 $OFFICIAL_GEMINI_API_ORIGIN")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tts_profile_base_url_input")
+                    )
+
+                    OutlinedTextField(
+                        value = ttsApiKeyDraft,
+                        onValueChange = {
+                            ttsApiKeyDraft = it.trim()
+                            ttsSavedNotice = null
+                        },
+                        label = { Text("TTS API Key") },
+                        placeholder = { Text("AIza...（独立于文本配置，仅存本机）") },
+                        singleLine = true,
+                        visualTransformation = if (showTtsApiKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) {
+                                            ttsApiKeyDraft = pasted
+                                            ttsSavedNotice = null
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPaste,
+                                        contentDescription = "粘贴 TTS API Key"
+                                    )
+                                }
+                                IconButton(onClick = { showTtsApiKey = !showTtsApiKey }) {
+                                    Icon(
+                                        imageVector = if (showTtsApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (showTtsApiKey) "隐藏密钥" else "显示密钥"
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tts_profile_api_key_input")
+                    )
+
+                    OutlinedTextField(
+                        value = ttsRelayTokenDraft,
+                        onValueChange = {
+                            ttsRelayTokenDraft = it
+                            ttsSavedNotice = null
+                        },
+                        label = { Text("TTS 中转令牌（可选）") },
+                        placeholder = { Text("对应 x-relay-token，无需可留空") },
+                        singleLine = true,
+                        visualTransformation = if (showTtsRelayToken) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showTtsRelayToken = !showTtsRelayToken }) {
+                                Icon(
+                                    imageVector = if (showTtsRelayToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showTtsRelayToken) "隐藏中转令牌" else "显示中转令牌"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tts_profile_relay_token_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = ttsModelDraft,
+                    onValueChange = {
+                        ttsModelDraft = it
+                        ttsSavedNotice = null
+                    },
+                    label = { Text("TTS 模型名（可选）") },
+                    placeholder = { Text("默认：$DEFAULT_TTS_MODEL") },
+                    supportingText = {
+                        Text(
+                            if (serviceProfiles.linkTtsToText) {
+                                "留空默认 $DEFAULT_TTS_MODEL（端点/Key/令牌跟随文本配置）"
+                            } else {
+                                "留空默认 $DEFAULT_TTS_MODEL"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tts_profile_model_input")
+                )
+
+                ttsSavedNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.good,
+                        modifier = Modifier.testTag("tts_profile_saved_notice")
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        if (serviceProfiles.linkTtsToText) {
+                            ttsModelDraft = ttsModelDraft.trim()
+                            ttsBaseUrlError = null
+                            onSaveTtsLinkedModel(ttsModelDraft)
+                            ttsSavedNotice = "朗读 TTS 模型配置已保存"
+                        } else {
+                            when (
+                                val result = onSaveTtsProfile(
+                                    ttsBaseUrlDraft,
+                                    ttsApiKeyDraft,
+                                    ttsModelDraft,
+                                    ttsRelayTokenDraft.trim().ifEmpty { null }
+                                )
+                            ) {
+                                is RelayBaseUrlValidation.Invalid -> {
+                                    ttsBaseUrlError = result.messageZh
+                                    ttsSavedNotice = null
+                                }
+                                is RelayBaseUrlValidation.Valid -> {
+                                    ttsBaseUrlDraft = result.normalizedBaseUrl
+                                    ttsApiKeyDraft = ttsApiKeyDraft.trim()
+                                    ttsModelDraft = ttsModelDraft.trim()
+                                    ttsRelayTokenDraft = ttsRelayTokenDraft.trim()
+                                    ttsBaseUrlError = null
+                                    ttsSavedNotice = "朗读 TTS 配置已保存并立即生效"
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_tts_profile_button")
+                ) {
+                    Text("保存 TTS 配置")
+                }
             }
         }
     }
@@ -264,7 +745,11 @@ fun ApiKeyBindingBottomSheet(
     onSelectRouteMode: (AiRouteMode) -> Unit,
     onSaveInAppKey: (String) -> Unit,
     onClearInAppKey: () -> Unit,
-    onVerifyKey: (String?) -> Unit
+    onVerifyKey: (String?) -> Unit,
+    serviceProfiles: ServiceProfilesConfig = ServiceProfilesConfig(),
+    onSaveRelayConfig: (String, String) -> RelayBaseUrlValidation = { baseUrl, _ ->
+        validateRelayBaseUrl(baseUrl)
+    }
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -275,6 +760,15 @@ fun ApiKeyBindingBottomSheet(
 
     var keyDraft by remember { mutableStateOf("") }
     var showKeyText by remember { mutableStateOf(false) }
+    var relayBaseUrlDraft by remember(serviceProfiles.text.baseUrl) {
+        mutableStateOf(serviceProfiles.text.baseUrl)
+    }
+    var relayTokenDraft by remember(serviceProfiles.text.relayToken) {
+        mutableStateOf(serviceProfiles.text.relayToken.orEmpty())
+    }
+    var showRelayToken by remember { mutableStateOf(false) }
+    var relayValidationError by remember { mutableStateOf<String?>(null) }
+    var relaySavedNotice by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -283,6 +777,7 @@ fun ApiKeyBindingBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -515,6 +1010,115 @@ fun ApiKeyBindingBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("清除本机粘贴的 API Key")
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            // Custom Relay Config (Direct Route Only)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("relay_config_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "自定义中转（CF Worker · 仅直连路线生效）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                OutlinedTextField(
+                    value = relayBaseUrlDraft,
+                    onValueChange = {
+                        relayBaseUrlDraft = it
+                        relayValidationError = null
+                        relaySavedNotice = null
+                    },
+                    label = { Text("自定义中转地址（可选）") },
+                    placeholder = { Text("https://your-worker.workers.dev") },
+                    singleLine = true,
+                    isError = relayValidationError != null,
+                    supportingText = {
+                        if (relayValidationError != null) {
+                            Text(
+                                text = relayValidationError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("relay_base_url_error")
+                            )
+                        } else {
+                            Text("留空 = 官方端点 $OFFICIAL_GEMINI_API_ORIGIN 直连")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relay_base_url_input")
+                )
+
+                OutlinedTextField(
+                    value = relayTokenDraft,
+                    onValueChange = {
+                        relayTokenDraft = it
+                        relaySavedNotice = null
+                    },
+                    label = { Text("中转令牌（可选）") },
+                    placeholder = { Text("对应请求头 x-relay-token，无需令牌可留空") },
+                    singleLine = true,
+                    visualTransformation = if (showRelayToken) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showRelayToken = !showRelayToken }) {
+                            Icon(
+                                imageVector = if (showRelayToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showRelayToken) "隐藏中转令牌" else "显示中转令牌"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relay_token_input")
+                )
+
+                relaySavedNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.good,
+                        modifier = Modifier.testTag("relay_config_saved_notice")
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        when (val result = onSaveRelayConfig(relayBaseUrlDraft, relayTokenDraft)) {
+                            is RelayBaseUrlValidation.Invalid -> {
+                                relayValidationError = result.messageZh
+                                relaySavedNotice = null
+                            }
+                            is RelayBaseUrlValidation.Valid -> {
+                                relayBaseUrlDraft = result.normalizedBaseUrl
+                                relayTokenDraft = relayTokenDraft.trim()
+                                relayValidationError = null
+                                relaySavedNotice = if (result.normalizedBaseUrl.isNotEmpty()) {
+                                    "自定义中转配置已保存并立即生效"
+                                } else {
+                                    "已恢复官方端点直连"
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_relay_config_button")
+                ) {
+                    Text("保存中转配置")
                 }
             }
 

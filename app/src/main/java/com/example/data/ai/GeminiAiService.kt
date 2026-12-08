@@ -1,8 +1,10 @@
 package com.example.data.ai
 
 import android.util.Log
+import com.example.core.AiRouteMode
 import com.example.core.ApiKeyStore
 import com.example.core.MonthlyCostCapGuard
+import com.example.core.ServiceProfileType
 import com.example.data.model.AccentType
 import com.example.data.model.DialogueScenario
 import com.example.data.model.DialogueTurn
@@ -384,8 +386,14 @@ class GeminiAiService(
     private val ttsUsModel by lazy { buildTtsModel("Kore") }
     private val ttsUkModel by lazy { buildTtsModel("Aoede") }
 
-    suspend fun verifyDirectApiKey(apiKey: String): Result<Long> =
-        directClient.verifyApiKey(apiKey)
+    private fun shouldUseDirectRoute(profileType: ServiceProfileType): Boolean =
+        apiKeyStore.state.value.routeMode == AiRouteMode.AI_STUDIO_KEY &&
+            directClient.hasApiKey(profileType)
+
+    suspend fun verifyDirectApiKey(
+        apiKey: String? = null,
+        profileType: ServiceProfileType = ServiceProfileType.TEXT
+    ): Result<Long> = directClient.verifyApiKey(apiKey = apiKey, profileType = profileType)
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
@@ -482,18 +490,14 @@ class GeminiAiService(
             Provide word-level feedback for the important words in the target sentence in order.
         """.trimIndent()
 
-        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
-        val execution = if (!directKey.isNullOrBlank()) {
+        val execution = if (shouldUseDirectRoute(ServiceProfileType.TEXT)) {
             val rest = directClient.generateStructuredAudioJson(
-                apiKey = directKey,
-                primaryModel = PRIMARY_MODEL,
-                fallbackModel = FALLBACK_MODEL,
-                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                timeoutMs = PRIMARY_TIMEOUT_MS,
                 systemInstruction = pronunciationSystemPrompt,
                 audioWavBytes = audioWavBytes,
                 userPromptText = promptText,
-                responseSchemaJson = DirectGeminiRestClient.pronunciationSchemaJson()
+                responseSchemaJson = DirectGeminiRestClient.pronunciationSchemaJson(),
+                thinkingLevel = "LOW"
             )
             StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
         } else {
@@ -570,20 +574,14 @@ class GeminiAiService(
             accentSpec = accentSpec
         )
 
-        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
-        val execution = if (!directKey.isNullOrBlank()) {
+        val execution = if (shouldUseDirectRoute(ServiceProfileType.TEXT)) {
             val rest = directClient.generateStructuredTextJson(
-                apiKey = directKey,
-                primaryModel = PRIMARY_MODEL,
-                fallbackModel = FALLBACK_MODEL,
-                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                timeoutMs = PRIMARY_TIMEOUT_MS,
                 systemInstruction = dialogueOpeningSystemPrompt,
                 userPromptText = promptText,
                 responseSchemaJson = DirectGeminiRestClient.dialogueOpeningSchemaJson(),
                 maxOutputTokens = 1024,
-                primaryThinkingLevel = "LOW",
-                fallbackThinkingLevel = "MINIMAL"
+                thinkingLevel = "LOW"
             )
             StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
         } else {
@@ -636,18 +634,14 @@ class GeminiAiService(
             seedPhraseText = seedPhraseText
         )
 
-        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
-        val execution = if (!directKey.isNullOrBlank()) {
+        val execution = if (shouldUseDirectRoute(ServiceProfileType.TEXT)) {
             val rest = directClient.generateStructuredAudioJson(
-                apiKey = directKey,
-                primaryModel = PRIMARY_MODEL,
-                fallbackModel = FALLBACK_MODEL,
-                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                timeoutMs = PRIMARY_TIMEOUT_MS,
                 systemInstruction = dialogueSystemPrompt,
                 audioWavBytes = audioWavBytes,
                 userPromptText = promptText,
-                responseSchemaJson = DirectGeminiRestClient.dialogueSchemaJson()
+                responseSchemaJson = DirectGeminiRestClient.dialogueSchemaJson(),
+                thinkingLevel = "LOW"
             )
             StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
         } else {
@@ -715,20 +709,14 @@ class GeminiAiService(
             Provide the General American (GA) IPA (no ː, use ɚ/ɝ), the contextual Simplified Chinese meaning in this sentence, and an optional brief Chinese usage tip.
         """.trimIndent()
 
-        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
-        val execution = if (!directKey.isNullOrBlank()) {
+        val execution = if (shouldUseDirectRoute(ServiceProfileType.TEXT)) {
             val rest = directClient.generateStructuredTextJson(
-                apiKey = directKey,
-                primaryModel = FALLBACK_MODEL,
-                fallbackModel = PRIMARY_MODEL,
-                primaryTimeoutMs = WORD_LOOKUP_PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = WORD_LOOKUP_FALLBACK_TIMEOUT_MS,
+                timeoutMs = WORD_LOOKUP_PRIMARY_TIMEOUT_MS,
                 systemInstruction = wordLookupSystemPrompt,
                 userPromptText = promptText,
                 responseSchemaJson = DirectGeminiRestClient.wordLookupSchemaJson(),
                 maxOutputTokens = 512,
-                primaryThinkingLevel = "MINIMAL",
-                fallbackThinkingLevel = "LOW"
+                thinkingLevel = "MINIMAL"
             )
             StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
         } else {
@@ -764,11 +752,8 @@ class GeminiAiService(
             "Read aloud clearly in American English: $text"
         }
 
-        val directKey = if (apiKeyStore.shouldUseDirectKey()) apiKeyStore.getEffectiveApiKey() else null
-        if (!directKey.isNullOrBlank()) {
+        if (shouldUseDirectRoute(ServiceProfileType.TTS)) {
             val restAudio = directClient.synthesizeSpeechAudio(
-                apiKey = directKey,
-                ttsModel = TTS_MODEL,
                 timeoutMs = TTS_TIMEOUT_MS,
                 promptText = promptText,
                 voiceName = voiceName,

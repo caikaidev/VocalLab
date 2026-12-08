@@ -62,10 +62,13 @@ import com.example.BuildConfig
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.DEFAULT_MONTHLY_COST_CAP_USD
+import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfilesConfig
 import com.example.core.exceedsAccountHardCapHint
 import com.example.core.formatUsdCap
 import com.example.core.formatUsdSpent
 import com.example.core.parseMonthlyCostCapInput
+import com.example.core.validateRelayBaseUrl
 import com.example.data.audio.DEFAULT_TTS_CACHE_MAX_BYTES
 import com.example.data.audio.formatCacheSize
 import com.example.data.model.AccentType
@@ -76,6 +79,7 @@ import com.example.ui.SyncState
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
+import com.example.ui.components.ServiceProfilesCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 private const val SETTINGS_ACCOUNT_GROUP_INDEX = 0
@@ -93,6 +97,7 @@ fun SettingsScreen(
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
+    val serviceProfiles by viewModel.serviceProfiles.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
@@ -125,6 +130,16 @@ fun SettingsScreen(
         onSaveInAppKey = { viewModel.saveInAppApiKey(it) },
         onClearInAppKey = { viewModel.clearInAppApiKey() },
         onVerifyKey = { viewModel.verifyApiKey(it) },
+        serviceProfiles = serviceProfiles,
+        onSaveRelayConfig = { baseUrl, token -> viewModel.saveTextRelayConfig(baseUrl, token) },
+        onSaveTextProfile = { baseUrl, apiKey, model, relayToken ->
+            viewModel.saveTextProfile(baseUrl, apiKey, model, relayToken)
+        },
+        onSetLinkTtsToText = { viewModel.setLinkTtsToText(it) },
+        onSaveTtsLinkedModel = { viewModel.saveTtsLinkedModel(it) },
+        onSaveTtsProfile = { baseUrl, apiKey, model, relayToken ->
+            viewModel.saveTtsProfile(baseUrl, apiKey, model, relayToken)
+        },
         onSwitchAccent = { viewModel.switchAccent(it) },
         onSwitchTtsEngine = { viewModel.switchTtsEngine(it) },
         onUpdateMonthlyCostCapUsd = { viewModel.updateMonthlyCostCapUsd(it) },
@@ -165,6 +180,18 @@ internal fun SettingsScreenContent(
     onOpenQuotaLedger: () -> Unit,
     onClearTtsAudioCache: () -> Unit,
     onSignOut: () -> Unit,
+    serviceProfiles: ServiceProfilesConfig = ServiceProfilesConfig(),
+    onSaveRelayConfig: (String, String) -> RelayBaseUrlValidation = { baseUrl, _ ->
+        validateRelayBaseUrl(baseUrl)
+    },
+    onSaveTextProfile: (String, String, String, String?) -> RelayBaseUrlValidation = { baseUrl, _, _, _ ->
+        validateRelayBaseUrl(baseUrl)
+    },
+    onSetLinkTtsToText: (Boolean) -> Unit = {},
+    onSaveTtsLinkedModel: (String) -> Unit = {},
+    onSaveTtsProfile: (String, String, String, String?) -> RelayBaseUrlValidation = { baseUrl, _, _, _ ->
+        validateRelayBaseUrl(baseUrl)
+    },
     importedPhraseCount: Int = 0,
     onClearImportedPhrases: () -> Unit = {},
     appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -243,7 +270,9 @@ internal fun SettingsScreenContent(
             onSelectRouteMode = onSelectRouteMode,
             onSaveInAppKey = onSaveInAppKey,
             onClearInAppKey = onClearInAppKey,
-            onVerifyKey = onVerifyKey
+            onVerifyKey = onVerifyKey,
+            serviceProfiles = serviceProfiles,
+            onSaveRelayConfig = onSaveRelayConfig
         )
     }
 
@@ -392,7 +421,16 @@ internal fun SettingsScreenContent(
 
                 ApiChannelStatusCard(
                     connectionState = apiConnection,
-                    onOpenBindingSheet = { showKeyBindingSheet = true }
+                    onOpenBindingSheet = { showKeyBindingSheet = true },
+                    serviceProfiles = serviceProfiles
+                )
+
+                ServiceProfilesCard(
+                    serviceProfiles = serviceProfiles,
+                    onSaveTextProfile = onSaveTextProfile,
+                    onSetLinkTtsToText = onSetLinkTtsToText,
+                    onSaveTtsLinkedModel = onSaveTtsLinkedModel,
+                    onSaveTtsProfile = onSaveTtsProfile
                 )
             }
         }
@@ -464,17 +502,24 @@ internal fun SettingsScreenContent(
                                         shape = SegmentedButtonDefaults.itemShape(
                                             index = idx,
                                             count = TtsEngineMode.entries.size
-                                        )
+                                        ),
+                                        modifier = Modifier.testTag("tts_engine_option_${engine.code}")
                                     ) {
                                         Text(
-                                            text = if (engine == TtsEngineMode.GEMINI_TTS) "Gemini TTS" else "系统朗读(省流)",
-                                            style = MaterialTheme.typography.labelMedium
+                                            text = when (engine) {
+                                                TtsEngineMode.GEMINI_TTS -> "Gemini TTS"
+                                                TtsEngineMode.CF_RELAY -> "CF 中转"
+                                                TtsEngineMode.DEVICE_TTS -> "系统本地"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
                             Text(
-                                text = "Gemini 3.1 Flash TTS 音色最自然且支持缓存复用；切换系统本地朗读可实现零朗读 Token 消耗。",
+                                text = "Gemini 3.1 Flash TTS 音色最自然；CF 中转经自有 Worker 合成，不消耗 Gemini 额度；系统本地零网络零额度。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

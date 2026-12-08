@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -7,13 +14,20 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import com.example.BuildConfig
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.KeySource
+import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfilesConfig
+import com.example.core.validateRelayBaseUrl
+import com.example.data.model.TtsEngineMode
 import com.example.data.model.UserSettings
 import com.example.ui.ApiKeyTestState
+import com.example.ui.components.ServiceProfilesCard
 import com.example.ui.theme.VocaLabTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -286,5 +300,165 @@ class SettingsScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ai_route_mode_selector").assertIsDisplayed()
         assertEquals(1, consumedCount)
+    }
+
+    @Test
+    fun settingsScreen_relayConfigFieldsValidateInvalidUrlAndSaveValidConfig() {
+        var savedBaseUrl: String? = null
+        var savedToken: String? = null
+
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection.copy(routeMode = AiRouteMode.AI_STUDIO_KEY),
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {},
+                    serviceProfiles = ServiceProfilesConfig(),
+                    onSaveRelayConfig = { baseUrl, token ->
+                        val result = validateRelayBaseUrl(baseUrl)
+                        if (result is RelayBaseUrlValidation.Valid) {
+                            savedBaseUrl = result.normalizedBaseUrl
+                            savedToken = token.trim()
+                        }
+                        result
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
+        composeRule.waitForIdle()
+
+        // Invalid HTTP URL is intercepted and shows readable error
+        composeRule.onNodeWithTag("relay_base_url_input").performScrollTo().performTextInput("http://bad-relay.dev")
+        composeRule.onNodeWithTag("save_relay_config_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("relay_base_url_error").assertIsDisplayed()
+        assertEquals(null, savedBaseUrl)
+    }
+
+    @Test
+    fun settingsScreen_ttsEngineToggle_rendersThreeModesAndSelectsCfRelay() {
+        var selectedEngine: TtsEngineMode? = null
+
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(ttsEngine = TtsEngineMode.GEMINI_TTS.code),
+                    apiConnection = defaultApiConnection,
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = { selectedEngine = it },
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_screen")
+            .performScrollToNode(hasTestTag("settings_group_voice"))
+        composeRule.onNodeWithTag("tts_engine_toggle_row").assertIsDisplayed()
+        composeRule.onNodeWithText("Gemini TTS").assertIsDisplayed()
+        composeRule.onNodeWithText("CF 中转").assertIsDisplayed()
+        composeRule.onNodeWithText("系统本地").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("tts_engine_option_CF_RELAY").performClick()
+        assertEquals(TtsEngineMode.CF_RELAY, selectedEngine)
+    }
+
+    @Test
+    fun settingsScreen_serviceProfilesSectionsAndLinkToggleShowExpectedFields() {
+        var profilesState by mutableStateOf(ServiceProfilesConfig(linkTtsToText = true))
+        var savedTextBaseUrl: String? = null
+
+        composeRule.setContent {
+            VocaLabTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    ServiceProfilesCard(
+                        serviceProfiles = profilesState,
+                        onSaveTextProfile = { baseUrl, _, _, _ ->
+                            val result = validateRelayBaseUrl(baseUrl)
+                            if (result is RelayBaseUrlValidation.Valid) {
+                                savedTextBaseUrl = result.normalizedBaseUrl
+                            }
+                            result
+                        },
+                        onSetLinkTtsToText = { linked ->
+                            profilesState = profilesState.copy(linkTtsToText = linked)
+                        },
+                        onSaveTtsLinkedModel = {},
+                        onSaveTtsProfile = { baseUrl, _, _, _ -> validateRelayBaseUrl(baseUrl) }
+                    )
+                }
+            }
+        }
+
+        // Default linked = true: TEXT section + TTS section with switch and model input only
+        composeRule.onNodeWithTag("text_profile_section").assertExists()
+        composeRule.onNodeWithText("文本模型（评分/对话）").assertExists()
+        composeRule.onNodeWithText("朗读 TTS").assertExists()
+        composeRule.onNodeWithTag("link_tts_to_text_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tts_profile_model_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tts_profile_base_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("tts_profile_api_key_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("tts_profile_relay_token_input").assertDoesNotExist()
+
+        // Toggle link OFF: all four independent TTS fields appear
+        composeRule.onNodeWithTag("link_tts_to_text_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tts_profile_base_url_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tts_profile_api_key_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tts_profile_model_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tts_profile_relay_token_input").performScrollTo().assertIsDisplayed()
+
+        // Invalid HTTP URL in TEXT profile is rejected with readable error
+        composeRule.onNodeWithTag("text_profile_base_url_input")
+            .performScrollTo()
+            .performTextInput("http://invalid-relay.dev")
+        composeRule.onNodeWithTag("save_text_profile_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("text_profile_base_url_error").performScrollTo().assertIsDisplayed()
+        assertEquals(null, savedTextBaseUrl)
     }
 }

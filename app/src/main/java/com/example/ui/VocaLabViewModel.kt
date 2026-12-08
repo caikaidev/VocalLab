@@ -21,6 +21,10 @@ import com.example.core.MonthlyCostEntry
 import com.example.core.PHRASE_IMPORT_MAX_BYTES
 import com.example.core.PhraseImportParseResult
 import com.example.core.PhraseImportTooLargeException
+import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfileStore
+import com.example.core.ServiceProfileType
+import com.example.core.ServiceProfilesConfig
 import com.example.core.VocabularyBookStore
 import com.example.core.VocabularyEntry
 import com.example.core.VocabularyMasteryState
@@ -32,6 +36,7 @@ import com.example.core.mergePhrases
 import com.example.core.normalizeVocabularyWordKey
 import com.example.core.parsePhraseImportJson
 import com.example.core.readUtf8WithinLimit
+import com.example.data.ai.CfRelayTtsClient
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
@@ -45,6 +50,7 @@ import com.example.data.audio.EarTrainingRuntime
 import com.example.data.audio.EarTrainingState
 import com.example.data.audio.SessionAudioStore
 import com.example.data.audio.buildEarTrainingPlaylist
+import com.example.data.audio.ttsSpeechCacheKey
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
@@ -195,6 +201,7 @@ class VocaLabViewModel(
     private val userId: String,
     private val repository: VocaLabRepository,
     private val apiKeyStore: ApiKeyStore,
+    private val serviceProfileStore: ServiceProfileStore,
     private val aiService: GeminiAiService,
     private val recorder: AudioRecorderManager,
     private val player: AudioPlayerManager,
@@ -204,7 +211,10 @@ class VocaLabViewModel(
     private val vocabularyBookStore: VocabularyBookStore,
     private val importedPhraseStore: ImportedPhraseStore,
     private val monthlyCostCapStore: MonthlyCostCapStore,
-    private val monthlyCostCapGuard: MonthlyCostCapGuard
+    private val monthlyCostCapGuard: MonthlyCostCapGuard,
+    private val cfRelayTtsClient: CfRelayTtsClient = CfRelayTtsClient(
+        ttsProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TTS) }
+    )
 ) : ViewModel() {
 
     private data class PendingAccentAttempt(
@@ -239,6 +249,7 @@ class VocaLabViewModel(
     val syncRetrying: StateFlow<Boolean> = _syncRetrying.asStateFlow()
 
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
+    val serviceProfiles: StateFlow<ServiceProfilesConfig> = serviceProfileStore.config
     val publicKeyOnboardingDismissed: StateFlow<Boolean> = apiKeyStore.publicKeyOnboardingDismissed
     val monthlyCostCapUsd: StateFlow<Double> = monthlyCostCapStore.capUsd
     val costCapViolation: StateFlow<MonthlyCostCapViolation?> = monthlyCostCapGuard.activeViolation
@@ -308,18 +319,27 @@ class VocaLabViewModel(
         scope = viewModelScope,
         ttsCache = ttsAudioCache,
         synthesizePhrase = { phrase, accent ->
-            val synthesized = aiService.synthesizeSpeech(
-                text = phrase.englishText,
-                accent = accent,
-                label = "磨耳朵预下载 · ${phrase.titleZh}",
-                settings = userSettings.value,
-                onAudioChunk = null
-            )
-            recordUsageAsync(synthesized.usage)
-            CachedAudioEntry(
-                bytes = synthesized.audioBytes,
-                mimeType = synthesized.mimeType
-            )
+            val settings = userSettings.value
+            if (settings.ttsEngineEnum == TtsEngineMode.CF_RELAY) {
+                val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText)
+                CachedAudioEntry(
+                    bytes = audio.audioBytes,
+                    mimeType = audio.mimeType
+                )
+            } else {
+                val synthesized = aiService.synthesizeSpeech(
+                    text = phrase.englishText,
+                    accent = accent,
+                    label = "磨耳朵预下载 · ${phrase.titleZh}",
+                    settings = settings,
+                    onAudioChunk = null
+                )
+                recordUsageAsync(synthesized.usage)
+                CachedAudioEntry(
+                    bytes = synthesized.audioBytes,
+                    mimeType = synthesized.mimeType
+                )
+            }
         }
     )
     val earTrainingPreloadState: StateFlow<EarTrainingPreloadState> = earTrainingPreloader.state
@@ -641,14 +661,15 @@ class VocaLabViewModel(
         viewModelScope.launch {
             combine(
                 earTrainingState.map { it.category to it.playlist }.distinctUntilChanged(),
-                userSettings.map { it.accentEnum }.distinctUntilChanged(),
+                userSettings.map { it.accentEnum to it.ttsEngineEnum }.distinctUntilChanged(),
                 ttsAudioCache.cacheRevision,
                 allPhrases
-            ) { (category, _), accent, _, phrases ->
+            ) { (category, _), (accent, engine), _, phrases ->
                 val targetPhrases = buildEarTrainingPlaylist(phrases, category, shuffle = false)
-                Triple(category, targetPhrases, accent)
-            }.collect { (category, targetPhrases, accent) ->
-                earTrainingPreloader.refreshStatus(category, accent, targetPhrases)
+                Triple(category, targetPhrases, accent to engine)
+            }.collect { (category, targetPhrases, accentAndEngine) ->
+                val (accent, engine) = accentAndEngine
+                earTrainingPreloader.refreshStatus(category, accent, targetPhrases, engine = engine)
             }
         }
     }
@@ -938,7 +959,8 @@ class VocaLabViewModel(
             return
         }
 
-        val cacheKey = "${settings.accentEnum.code}|${text.trim()}"
+        val engine = settings.ttsEngineEnum
+        val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
         viewModelScope.launch {
             val cached = player.ttsCache.get(cacheKey)
             if (cached != null) {
@@ -953,6 +975,34 @@ class VocaLabViewModel(
                         _vocabularyStudyTtsNotice.value = "缓存音频播放失败，已降级为只看不听模式，可继续学习"
                     }
                 )
+                return@launch
+            }
+
+            if (engine == TtsEngineMode.CF_RELAY) {
+                _vocabularyStudyTtsNotice.value = null
+                _ttsLoadingKey.value = audioKey
+                player.playFetchedAudio(
+                    scope = viewModelScope,
+                    key = audioKey,
+                    slowMode = false,
+                    onAudioReady = {
+                        if (_ttsLoadingKey.value == audioKey) {
+                            _ttsLoadingKey.value = null
+                        }
+                    },
+                    onError = { msg ->
+                        _vocabularyStudyTtsNotice.value = msg
+                    },
+                    onFinally = {
+                        if (_ttsLoadingKey.value == audioKey) {
+                            _ttsLoadingKey.value = null
+                        }
+                    }
+                ) {
+                    val audio = cfRelayTtsClient.synthesizeSpeech(text)
+                    player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
+                    audio.audioBytes to audio.mimeType
+                }
                 return@launch
             }
 
@@ -1044,7 +1094,8 @@ class VocaLabViewModel(
         earTrainingPreloader.startPreload(
             category = state.category,
             accent = userSettings.value.accentEnum,
-            phrases = phrases
+            phrases = phrases,
+            engine = userSettings.value.ttsEngineEnum
         )
     }
 
@@ -1066,7 +1117,8 @@ class VocaLabViewModel(
         earTrainingPreloader.retryFailed(
             category = state.category,
             accent = userSettings.value.accentEnum,
-            phrases = phrases
+            phrases = phrases,
+            engine = userSettings.value.ttsEngineEnum
         )
     }
 
@@ -2614,8 +2666,9 @@ class VocaLabViewModel(
             return
         }
 
-        // Key by accent + text ONLY so 1.0x and 0.8x reuse the exact same cached audio instantaneously
-        val cacheKey = "${settings.accentEnum.code}|${text.trim()}"
+        // Key by engine + accent + text so 1.0x and 0.8x reuse cached audio while isolating engines
+        val engine = settings.ttsEngineEnum
+        val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
         viewModelScope.launch {
             val cached = player.ttsCache.get(cacheKey)
             if (cached != null) {
@@ -2627,6 +2680,31 @@ class VocaLabViewModel(
                     slowMode = slow,
                     onError = { msg -> _toastMessage.value = msg }
                 )
+                return@launch
+            }
+
+            if (engine == TtsEngineMode.CF_RELAY) {
+                _ttsLoadingKey.value = audioKey
+                player.playFetchedAudio(
+                    scope = viewModelScope,
+                    key = audioKey,
+                    slowMode = slow,
+                    onAudioReady = {
+                        if (_ttsLoadingKey.value == audioKey) {
+                            _ttsLoadingKey.value = null
+                        }
+                    },
+                    onError = { msg -> _toastMessage.value = msg },
+                    onFinally = {
+                        if (_ttsLoadingKey.value == audioKey) {
+                            _ttsLoadingKey.value = null
+                        }
+                    }
+                ) {
+                    val audio = cfRelayTtsClient.synthesizeSpeech(text)
+                    player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
+                    audio.audioBytes to audio.mimeType
+                }
                 return@launch
             }
 
@@ -2807,7 +2885,10 @@ class VocaLabViewModel(
     }
 
     fun selectAiRouteMode(mode: AiRouteMode) {
-        if (mode == AiRouteMode.AI_STUDIO_KEY && apiKeyStore.getEffectiveApiKey().isNullOrBlank()) {
+        val hasAnyDirectKey = serviceProfileStore.resolveProfile(ServiceProfileType.TEXT).hasApiKey ||
+            serviceProfileStore.resolveProfile(ServiceProfileType.TTS).hasApiKey ||
+            !apiKeyStore.getEffectiveApiKey().isNullOrBlank()
+        if (mode == AiRouteMode.AI_STUDIO_KEY && !hasAnyDirectKey) {
             _toastMessage.value = "请先在下方输入或粘贴你的个人 AI Studio API Key"
             return
         }
@@ -2822,6 +2903,7 @@ class VocaLabViewModel(
             return
         }
         apiKeyStore.saveInAppApiKey(cleaned)
+        serviceProfileStore.updateTextApiKey(cleaned)
         _apiKeyTestState.value = ApiKeyTestState.Idle
         _toastMessage.value = if (apiKeyStore.state.value.routeMode == AiRouteMode.AI_STUDIO_KEY) {
             "AI Studio Key 已在本机保存并生效"
@@ -2833,12 +2915,85 @@ class VocaLabViewModel(
 
     fun clearInAppApiKey() {
         apiKeyStore.clearInAppApiKey()
+        serviceProfileStore.updateTextApiKey("")
         _apiKeyTestState.value = ApiKeyTestState.Idle
         _toastMessage.value = "已清除本机保存的 API Key"
     }
 
+    fun saveTextRelayConfig(rawBaseUrl: String, rawRelayToken: String): RelayBaseUrlValidation {
+        val result = serviceProfileStore.saveTextRelayConfig(rawBaseUrl, rawRelayToken)
+        if (result is RelayBaseUrlValidation.Valid) {
+            _apiKeyTestState.value = ApiKeyTestState.Idle
+            _toastMessage.value = if (result.normalizedBaseUrl.isNotEmpty()) {
+                "自定义中转配置已保存并立即生效"
+            } else {
+                "已恢复官方端点直连"
+            }
+        }
+        return result
+    }
+
+    fun saveTextProfile(
+        rawBaseUrl: String,
+        rawApiKey: String,
+        rawModel: String,
+        rawRelayToken: String?
+    ): RelayBaseUrlValidation {
+        val result = serviceProfileStore.saveTextProfile(
+            rawBaseUrl = rawBaseUrl,
+            rawApiKey = rawApiKey,
+            rawModel = rawModel,
+            rawRelayToken = rawRelayToken
+        )
+        if (result is RelayBaseUrlValidation.Valid) {
+            val cleanedKey = rawApiKey.trim()
+            if (cleanedKey.isNotEmpty()) {
+                apiKeyStore.saveInAppApiKey(cleanedKey)
+            } else if (apiKeyStore.state.value.hasInAppKey) {
+                apiKeyStore.clearInAppApiKey()
+            }
+            _apiKeyTestState.value = ApiKeyTestState.Idle
+            _toastMessage.value = "文本模型配置已保存并立即生效"
+        }
+        return result
+    }
+
+    fun setLinkTtsToText(linked: Boolean) {
+        serviceProfileStore.setLinkTtsToText(linked)
+        _toastMessage.value = if (linked) {
+            "朗读 TTS 已开启与文本配置共用"
+        } else {
+            "朗读 TTS 已切换为独立配置"
+        }
+    }
+
+    fun saveTtsLinkedModel(rawModel: String) {
+        serviceProfileStore.saveTtsLinkedModel(rawModel)
+        _toastMessage.value = "朗读 TTS 模型配置已保存"
+    }
+
+    fun saveTtsProfile(
+        rawBaseUrl: String,
+        rawApiKey: String,
+        rawModel: String,
+        rawRelayToken: String?
+    ): RelayBaseUrlValidation {
+        val result = serviceProfileStore.saveTtsProfile(
+            rawBaseUrl = rawBaseUrl,
+            rawApiKey = rawApiKey,
+            rawModel = rawModel,
+            rawRelayToken = rawRelayToken
+        )
+        if (result is RelayBaseUrlValidation.Valid) {
+            _toastMessage.value = "朗读 TTS 配置已保存并立即生效"
+        }
+        return result
+    }
+
     fun verifyApiKey(candidateKey: String?) {
-        val keyToTest = candidateKey?.trim()?.ifBlank { null } ?: apiKeyStore.getEffectiveApiKey()
+        val keyToTest = candidateKey?.trim()?.ifBlank { null }
+            ?: serviceProfileStore.resolveProfile(ServiceProfileType.TEXT).apiKey.ifBlank { null }
+            ?: apiKeyStore.getEffectiveApiKey()
         if (keyToTest.isNullOrBlank()) {
             _apiKeyTestState.value = ApiKeyTestState.Failed("当前没有可验证的 API Key")
             return

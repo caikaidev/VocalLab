@@ -1,8 +1,10 @@
 package com.example.data.audio
 
 import com.example.core.MonthlyCostCapExceededException
+import com.example.data.ai.CfRelayTtsException
 import com.example.data.model.AccentType
 import com.example.data.model.PracticePhrase
+import com.example.data.model.TtsEngineMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,6 +27,7 @@ enum class EarTrainingPreloadStatus {
 data class EarTrainingPreloadState(
     val category: EarTrainingCategory = EarTrainingCategory.ALL,
     val accentCode: String = AccentType.US.code,
+    val engineCode: String = TtsEngineMode.GEMINI_TTS.code,
     val totalCount: Int = 0,
     val cachedCount: Int = 0,
     val failedPhraseIds: List<String> = emptyList(),
@@ -57,11 +60,12 @@ data class EarTrainingPreloadState(
 fun countCachedPhrases(
     phrases: List<PracticePhrase>,
     accentCode: String,
+    engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS,
     isKeyCached: (String) -> Boolean
 ): Int {
     if (phrases.isEmpty()) return 0
     return phrases.distinctBy { it.id }.count { phrase ->
-        isKeyCached(earTrainingPhraseCacheKey(phrase.id, accentCode, phrase.englishText))
+        isKeyCached(earTrainingPhraseCacheKey(phrase.id, accentCode, phrase.englishText, engine))
     }
 }
 
@@ -71,11 +75,12 @@ fun countCachedPhrases(
 fun filterUncachedPhrases(
     phrases: List<PracticePhrase>,
     accentCode: String,
+    engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS,
     isKeyCached: (String) -> Boolean
 ): List<PracticePhrase> {
     if (phrases.isEmpty()) return emptyList()
     return phrases.distinctBy { it.id }.filter { phrase ->
-        !isKeyCached(earTrainingPhraseCacheKey(phrase.id, accentCode, phrase.englishText))
+        !isKeyCached(earTrainingPhraseCacheKey(phrase.id, accentCode, phrase.englishText, engine))
     }
 }
 
@@ -98,10 +103,13 @@ class EarTrainingPreloader(
     fun refreshStatus(
         category: EarTrainingCategory,
         accent: AccentType,
-        phrases: List<PracticePhrase>
+        phrases: List<PracticePhrase>,
+        engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS
     ) {
         val current = _state.value
-        val scopeChanged = current.category != category || current.accentCode != accent.code
+        val scopeChanged = current.category != category ||
+            current.accentCode != accent.code ||
+            current.engineCode != engine.code
         if (downloadJob?.isActive == true) {
             if (!scopeChanged) return
             downloadJob?.cancel()
@@ -112,7 +120,7 @@ class EarTrainingPreloader(
         refreshJob?.cancel()
         refreshJob = scope.launch {
             val keyById = uniquePhrases.associate { phrase ->
-                phrase.id to earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText)
+                phrase.id to earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText, engine)
             }
             val cachedSet = ttsCache.cachedKeys(keyById.values)
             val cachedCount = keyById.values.count { it in cachedSet }
@@ -139,6 +147,7 @@ class EarTrainingPreloader(
             _state.value = EarTrainingPreloadState(
                 category = category,
                 accentCode = accent.code,
+                engineCode = engine.code,
                 totalCount = uniquePhrases.size,
                 cachedCount = cachedCount,
                 failedPhraseIds = preservedFailed,
@@ -156,7 +165,8 @@ class EarTrainingPreloader(
         category: EarTrainingCategory,
         accent: AccentType,
         phrases: List<PracticePhrase>,
-        onlyFailed: Boolean = false
+        onlyFailed: Boolean = false,
+        engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS
     ) {
         val uniquePhrases = phrases.distinctBy { it.id }
         refreshJob?.cancel()
@@ -168,6 +178,7 @@ class EarTrainingPreloader(
             _state.value = EarTrainingPreloadState(
                 category = category,
                 accentCode = accent.code,
+                engineCode = engine.code,
                 totalCount = 0,
                 cachedCount = 0,
                 status = EarTrainingPreloadStatus.IDLE
@@ -178,7 +189,8 @@ class EarTrainingPreloader(
         val previousFailedSet = if (
             onlyFailed &&
             _state.value.category == category &&
-            _state.value.accentCode == accent.code
+            _state.value.accentCode == accent.code &&
+            _state.value.engineCode == engine.code
         ) {
             _state.value.failedPhraseIds.toSet()
         } else {
@@ -187,7 +199,7 @@ class EarTrainingPreloader(
 
         downloadJob = scope.launch {
             val keyById = uniquePhrases.associate { phrase ->
-                phrase.id to earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText)
+                phrase.id to earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText, engine)
             }
             val initialCachedSet = ttsCache.cachedKeys(keyById.values)
             var cachedCount = keyById.values.count { it in initialCachedSet }
@@ -203,6 +215,7 @@ class EarTrainingPreloader(
                 _state.value = EarTrainingPreloadState(
                     category = category,
                     accentCode = accent.code,
+                    engineCode = engine.code,
                     totalCount = uniquePhrases.size,
                     cachedCount = cachedCount,
                     failedPhraseIds = emptyList(),
@@ -218,6 +231,7 @@ class EarTrainingPreloader(
             _state.value = EarTrainingPreloadState(
                 category = category,
                 accentCode = accent.code,
+                engineCode = engine.code,
                 totalCount = uniquePhrases.size,
                 cachedCount = cachedCount,
                 failedPhraseIds = emptyList(),
@@ -256,6 +270,12 @@ class EarTrainingPreloader(
                         stoppedByCostCap = true
                         lastError = e.message
                         break
+                    } catch (e: CfRelayTtsException) {
+                        failedIds.add(phrase.id)
+                        lastError = e.message
+                        if (e.isConfigurationError) {
+                            break
+                        }
                     } catch (e: Exception) {
                         failedIds.add(phrase.id)
                         lastError = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "语音合成失败"
@@ -281,6 +301,7 @@ class EarTrainingPreloader(
                 _state.value = EarTrainingPreloadState(
                     category = category,
                     accentCode = accent.code,
+                    engineCode = engine.code,
                     totalCount = uniquePhrases.size,
                     cachedCount = finalCachedCount,
                     failedPhraseIds = failedIds.toList(),
@@ -302,13 +323,15 @@ class EarTrainingPreloader(
     fun retryFailed(
         category: EarTrainingCategory,
         accent: AccentType,
-        phrases: List<PracticePhrase>
+        phrases: List<PracticePhrase>,
+        engine: TtsEngineMode = TtsEngineMode.GEMINI_TTS
     ) {
         startPreload(
             category = category,
             accent = accent,
             phrases = phrases,
-            onlyFailed = true
+            onlyFailed = true,
+            engine = engine
         )
     }
 
