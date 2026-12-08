@@ -70,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.audio.DEFAULT_TTS_CACHE_MAX_BYTES
+import com.example.data.audio.formatCacheSize
 import com.example.data.model.AccentType
 import com.example.data.model.PracticeSession
 import com.example.data.model.TtsEngineMode
@@ -112,6 +114,7 @@ fun ProfileScreen(
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val archiveStats by viewModel.archiveStats.collectAsStateWithLifecycle()
+    val audioCacheSizeBytes by viewModel.ttsAudioCacheSizeBytes.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
@@ -435,7 +438,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "账号、额度与云端同步",
+                                text = "账号、额度、音频缓存与云端同步",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -515,6 +518,62 @@ fun ProfileScreen(
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
                                         )
+                                    }
+                                }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_audio_cache_section")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "音频缓存",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "离线音频缓存",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "当前占用 ${formatCacheSize(audioCacheSizeBytes)} / ${formatCacheSize(DEFAULT_TTS_CACHE_MAX_BYTES)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.testTag("profile_audio_cache_usage")
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.clearTtsAudioCache() },
+                                            enabled = audioCacheSizeBytes > 0L,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("profile_clear_audio_cache_button")
+                                        ) {
+                                            Text("清除音频缓存")
+                                        }
                                     }
                                 }
 

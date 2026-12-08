@@ -42,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 private const val TAG = "EarTrainingController"
+internal const val DEFAULT_CHECKPOINT_THROTTLE_MS = 1_500L
 
 sealed interface ResolvedPhraseAudio {
     data class Pcm(val bytes: ByteArray, val mimeType: String) : ResolvedPhraseAudio
@@ -63,7 +64,10 @@ class EarTrainingPlaybackCoordinator(
     private val rhythm: EarTrainingRhythmConfig = EarTrainingRhythmConfig(),
     private val delayFn: suspend (Long) -> Unit = { delay(it) },
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    private val checkpointStorage: EarTrainingCheckpointStorage = NoOpEarTrainingCheckpointStorage,
+    private val checkpointThrottleMs: Long = DEFAULT_CHECKPOINT_THROTTLE_MS,
+    private val checkpointDelayFn: suspend (Long) -> Unit = { delay(it) }
 ) {
     private val _state = MutableStateFlow(EarTrainingState())
     val state: StateFlow<EarTrainingState> = _state.asStateFlow()
@@ -73,18 +77,88 @@ class EarTrainingPlaybackCoordinator(
 
     private var playbackJob: Job? = null
     private var playSessionStartedAtMs: Long? = null
+    private var checkpointFlushJob: Job? = null
+    private var pendingCheckpoint: EarTrainingCheckpoint? = null
+    private var lastPersistedCheckpoint: EarTrainingCheckpoint? = null
+    private var lastCheckpointPersistAtMs: Long? = null
 
     fun ensurePlaylistLoaded() {
         val current = _state.value
         val available = phraseProvider()
         if (current.playlist.isEmpty() && available.isNotEmpty()) {
+            val saved = checkpointStorage.loadCheckpoint()
+            if (saved != null) {
+                when (val restored = resolveEarTrainingCheckpoint(saved, available, random)) {
+                    is CheckpointRestoreResult.Valid -> {
+                        lastPersistedCheckpoint = saved
+                        _state.value = current.copy(
+                            category = restored.category,
+                            shuffleEnabled = restored.shuffleEnabled,
+                            playlist = restored.playlist,
+                            currentIndex = restored.currentIndex,
+                            hasResumableCheckpoint = true
+                        )
+                        return
+                    }
+                    CheckpointRestoreResult.Invalid -> {
+                        clearCheckpointInternal()
+                    }
+                }
+            }
             val playlist = buildEarTrainingPlaylist(
                 allPhrases = available,
                 category = current.category,
                 shuffle = current.shuffleEnabled,
                 random = random
             )
-            _state.value = current.copy(playlist = playlist, currentIndex = 0)
+            _state.value = current.copy(
+                playlist = playlist,
+                currentIndex = 0,
+                hasResumableCheckpoint = false
+            )
+        }
+    }
+
+    /**
+     * Restores a valid persisted checkpoint when entering the Ear Training tab while idle
+     * (e.g., after a previous stop or process restart). Never interrupts active playback or pause.
+     */
+    fun restoreCheckpointIfIdle() {
+        val current = _state.value
+        if (current.isActive || current.hasResumableCheckpoint) return
+        val available = phraseProvider()
+        if (available.isEmpty()) return
+        val saved = checkpointStorage.loadCheckpoint() ?: return
+        when (val restored = resolveEarTrainingCheckpoint(saved, available, random)) {
+            is CheckpointRestoreResult.Valid -> {
+                lastPersistedCheckpoint = saved
+                _state.value = current.copy(
+                    category = restored.category,
+                    shuffleEnabled = restored.shuffleEnabled,
+                    playlist = restored.playlist,
+                    currentIndex = restored.currentIndex,
+                    status = EarTrainingPlaybackStatus.IDLE,
+                    phase = EarTrainingPhase.IDLE,
+                    statusMessage = null,
+                    hasResumableCheckpoint = true
+                )
+            }
+            CheckpointRestoreResult.Invalid -> {
+                clearCheckpointInternal()
+                val fallback = buildEarTrainingPlaylist(
+                    allPhrases = available,
+                    category = current.category,
+                    shuffle = current.shuffleEnabled,
+                    random = random
+                )
+                _state.value = current.copy(
+                    playlist = fallback,
+                    currentIndex = 0,
+                    status = EarTrainingPlaybackStatus.IDLE,
+                    phase = EarTrainingPhase.IDLE,
+                    hasResumableCheckpoint = false
+                )
+            }
         }
     }
 
@@ -99,7 +173,7 @@ class EarTrainingPlaybackCoordinator(
             random = random
         )
         cancelActivePlaybackOnly()
-        _state.value = current.copy(
+        val updated = current.copy(
             category = category,
             playlist = rebuilt,
             currentIndex = 0,
@@ -113,12 +187,18 @@ class EarTrainingPlaybackCoordinator(
             phase = EarTrainingPhase.IDLE,
             skippedCount = 0,
             lastSkipMessage = null,
-            statusMessage = null
+            statusMessage = null,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
         if (wasPlaying && rebuilt.isNotEmpty()) {
+            persistCheckpointFromState(updated, immediate = false)
             launchPlaybackLoop()
-        } else if (rebuilt.isEmpty() && current.isActive) {
-            finishSession(EarTrainingPlaybackStatus.IDLE, null)
+        } else {
+            clearCheckpointInternal()
+            if (rebuilt.isEmpty() && current.isActive) {
+                finishSession(EarTrainingPlaybackStatus.IDLE, null)
+            }
         }
     }
 
@@ -134,7 +214,7 @@ class EarTrainingPlaybackCoordinator(
             random = random
         )
         var nextIndex = 0
-        if (current.isActive && currentPhraseId != null) {
+        if ((current.isActive || current.hasResumableCheckpoint) && currentPhraseId != null) {
             val foundIdx = rebuilt.indexOfFirst { it.id == currentPhraseId }
             if (foundIdx >= 0) {
                 if (enabled && foundIdx > 0) {
@@ -149,13 +229,18 @@ class EarTrainingPlaybackCoordinator(
             }
         }
         cancelActivePlaybackOnly()
-        _state.value = current.copy(
+        val updated = current.copy(
             shuffleEnabled = enabled,
             playlist = rebuilt,
             currentIndex = nextIndex,
             phase = EarTrainingPhase.IDLE,
-            statusMessage = null
+            statusMessage = null,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
+        if (wasPlaying || current.isPaused || current.hasResumableCheckpoint) {
+            persistCheckpointFromState(updated, immediate = false)
+        }
         if (wasPlaying && rebuilt.isNotEmpty()) {
             launchPlaybackLoop()
         }
@@ -175,14 +260,17 @@ class EarTrainingPlaybackCoordinator(
         val resetCounters = current.status == EarTrainingPlaybackStatus.IDLE ||
             current.status == EarTrainingPlaybackStatus.COMPLETED
 
-        _state.value = current.copy(
+        val updated = current.copy(
             currentIndex = startIndex,
             status = EarTrainingPlaybackStatus.PLAYING,
             phase = EarTrainingPhase.IDLE,
             skippedCount = if (resetCounters) 0 else current.skippedCount,
             lastSkipMessage = if (resetCounters) null else current.lastSkipMessage,
-            statusMessage = null
+            statusMessage = null,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
+        persistCheckpointFromState(updated, immediate = false)
         markListeningClockStart()
         launchPlaybackLoop()
     }
@@ -192,10 +280,13 @@ class EarTrainingPlaybackCoordinator(
         if (!current.isPlaying) return
         flushListeningClock()
         cancelActivePlaybackOnly()
-        _state.value = current.copy(
+        val updated = current.copy(
             status = EarTrainingPlaybackStatus.PAUSED,
-            phase = EarTrainingPhase.IDLE
+            phase = EarTrainingPhase.IDLE,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
+        persistCheckpointFromState(updated, immediate = true)
     }
 
     fun togglePlayPause() {
@@ -214,11 +305,14 @@ class EarTrainingPlaybackCoordinator(
 
         val wasPlaying = current.isPlaying
         cancelActivePlaybackOnly()
-        _state.value = current.copy(
+        val updated = current.copy(
             currentIndex = current.currentIndex + 1,
             phase = EarTrainingPhase.IDLE,
-            statusMessage = null
+            statusMessage = null,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
+        persistCheckpointFromState(updated, immediate = false)
         if (wasPlaying) {
             launchPlaybackLoop()
         }
@@ -232,11 +326,14 @@ class EarTrainingPlaybackCoordinator(
         val wasPlaying = current.isPlaying
         val targetIndex = (current.currentIndex - 1).coerceAtLeast(0)
         cancelActivePlaybackOnly()
-        _state.value = current.copy(
+        val updated = current.copy(
             currentIndex = targetIndex,
             phase = EarTrainingPhase.IDLE,
-            statusMessage = null
+            statusMessage = null,
+            hasResumableCheckpoint = false
         )
+        _state.value = updated
+        persistCheckpointFromState(updated, immediate = false)
         if (wasPlaying) {
             launchPlaybackLoop()
         }
@@ -244,6 +341,7 @@ class EarTrainingPlaybackCoordinator(
 
     fun stop() {
         flushListeningClock()
+        flushPendingCheckpoint()
         cancelActivePlaybackOnly()
         backend.clearSessionCache()
         _state.update { current ->
@@ -253,7 +351,8 @@ class EarTrainingPlaybackCoordinator(
                 phase = EarTrainingPhase.IDLE,
                 skippedCount = 0,
                 lastSkipMessage = null,
-                statusMessage = null
+                statusMessage = null,
+                hasResumableCheckpoint = false
             )
         }
         onSessionEnded?.invoke()
@@ -290,6 +389,7 @@ class EarTrainingPlaybackCoordinator(
                                     lastSkipMessage = skipMsg
                                 )
                             }
+                            persistCheckpointFromState(_state.value, immediate = false)
                             continue
                         } else {
                             _state.update {
@@ -374,6 +474,7 @@ class EarTrainingPlaybackCoordinator(
                                 phase = EarTrainingPhase.IDLE
                             )
                         }
+                        persistCheckpointFromState(_state.value, immediate = false)
                     } else {
                         val skipped = _state.value.skippedCount
                         val doneMsg = if (skipped > 0) {
@@ -404,6 +505,7 @@ class EarTrainingPlaybackCoordinator(
                     lastSkipMessage = skipMsg
                 )
             }
+            persistCheckpointFromState(_state.value, immediate = false)
             true
         } else {
             _state.update {
@@ -422,16 +524,99 @@ class EarTrainingPlaybackCoordinator(
 
     private fun finishSession(finalStatus: EarTrainingPlaybackStatus, message: String?) {
         flushListeningClock()
+        if (finalStatus == EarTrainingPlaybackStatus.COMPLETED) {
+            clearCheckpointInternal()
+        } else {
+            flushPendingCheckpoint()
+        }
         backend.stopActiveAudio()
         backend.clearSessionCache()
         _state.update {
             it.copy(
                 status = finalStatus,
                 phase = EarTrainingPhase.IDLE,
-                statusMessage = message
+                statusMessage = message,
+                hasResumableCheckpoint = false
             )
         }
         onSessionEnded?.invoke()
+    }
+
+    private fun buildCheckpointForState(state: EarTrainingState): EarTrainingCheckpoint? {
+        if (state.playlist.isEmpty()) return null
+        val canonical = buildEarTrainingPlaylist(
+            allPhrases = phraseProvider(),
+            category = state.category,
+            shuffle = false
+        )
+        val fingerprint = earTrainingPlaylistFingerprint(canonical)
+        if (fingerprint.isBlank()) return null
+        val idx = state.currentIndex.coerceIn(0, state.playlist.lastIndex)
+        return EarTrainingCheckpoint(
+            category = state.category,
+            shuffleEnabled = state.shuffleEnabled,
+            currentIndex = idx,
+            playlistFingerprint = fingerprint,
+            currentPhraseId = state.playlist.getOrNull(idx)?.id
+        )
+    }
+
+    private fun persistCheckpointFromState(state: EarTrainingState, immediate: Boolean) {
+        val checkpoint = buildCheckpointForState(state) ?: return
+        if (!immediate && checkpoint == lastPersistedCheckpoint && pendingCheckpoint == null) {
+            return
+        }
+        val now = elapsedRealtimeMs()
+        val lastAt = lastCheckpointPersistAtMs
+        val elapsed = if (lastAt == null) Long.MAX_VALUE else (now - lastAt).coerceAtLeast(0L)
+        if (immediate || checkpointThrottleMs <= 0L || elapsed >= checkpointThrottleMs) {
+            checkpointFlushJob?.cancel()
+            checkpointFlushJob = null
+            pendingCheckpoint = null
+            if (checkpoint != lastPersistedCheckpoint) {
+                checkpointStorage.saveCheckpoint(checkpoint)
+                lastPersistedCheckpoint = checkpoint
+                lastCheckpointPersistAtMs = now
+            }
+            return
+        }
+
+        pendingCheckpoint = checkpoint
+        if (checkpointFlushJob?.isActive != true) {
+            val remainingMs = (checkpointThrottleMs - elapsed).coerceAtLeast(1L)
+            checkpointFlushJob = scope.launch {
+                checkpointDelayFn(remainingMs)
+                val toWrite = pendingCheckpoint
+                pendingCheckpoint = null
+                checkpointFlushJob = null
+                if (toWrite != null && toWrite != lastPersistedCheckpoint) {
+                    checkpointStorage.saveCheckpoint(toWrite)
+                    lastPersistedCheckpoint = toWrite
+                    lastCheckpointPersistAtMs = elapsedRealtimeMs()
+                }
+            }
+        }
+    }
+
+    private fun flushPendingCheckpoint() {
+        checkpointFlushJob?.cancel()
+        checkpointFlushJob = null
+        val toWrite = pendingCheckpoint
+        pendingCheckpoint = null
+        if (toWrite != null && toWrite != lastPersistedCheckpoint) {
+            checkpointStorage.saveCheckpoint(toWrite)
+            lastPersistedCheckpoint = toWrite
+            lastCheckpointPersistAtMs = elapsedRealtimeMs()
+        }
+    }
+
+    private fun clearCheckpointInternal() {
+        checkpointFlushJob?.cancel()
+        checkpointFlushJob = null
+        pendingCheckpoint = null
+        lastPersistedCheckpoint = null
+        lastCheckpointPersistAtMs = null
+        checkpointStorage.clearCheckpoint()
     }
 
     private fun cancelActivePlaybackOnly() {
@@ -468,7 +653,6 @@ class AndroidEarTrainingSpeechBackend(
 ) : EarTrainingSpeechBackend {
 
     private val appContext = context.applicationContext
-    private val sessionAudioCache = ConcurrentHashMap<String, CachedAudioEntry>()
 
     @Volatile
     private var currentSettings: UserSettings = UserSettings()
@@ -498,12 +682,8 @@ class AndroidEarTrainingSpeechBackend(
             )
         }
 
-        val cacheKey = earTrainingTtsCacheKey(accent.code, phrase.englishText)
-        sessionAudioCache[cacheKey]?.let { cached ->
-            return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
-        }
+        val cacheKey = earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText)
         ttsCache.get(cacheKey)?.let { cached ->
-            sessionAudioCache[cacheKey] = cached
             return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
         }
 
@@ -517,12 +697,7 @@ class AndroidEarTrainingSpeechBackend(
         if (synthesized.audioBytes.isEmpty()) {
             throw IllegalStateException("TTS 返回空音频")
         }
-        val entry = CachedAudioEntry(
-            bytes = synthesized.audioBytes,
-            mimeType = synthesized.mimeType
-        )
-        sessionAudioCache[cacheKey] = entry
-        ttsCache.put(cacheKey, entry.bytes, entry.mimeType)
+        ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
 
         // Record API token usage only; never writes PracticeSession
         usageScope.launch {
@@ -531,7 +706,7 @@ class AndroidEarTrainingSpeechBackend(
             }
         }
 
-        return ResolvedPhraseAudio.Pcm(entry.bytes, entry.mimeType)
+        return ResolvedPhraseAudio.Pcm(synthesized.audioBytes, synthesized.mimeType)
     }
 
     override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
@@ -559,7 +734,7 @@ class AndroidEarTrainingSpeechBackend(
     }
 
     override fun clearSessionCache() {
-        sessionAudioCache.clear()
+        // Upgraded to single-layer persistent disk cache (TtsAudioCache); do not wipe offline audio on stop.
     }
 
     private suspend fun playPcmBlocking(
@@ -801,7 +976,8 @@ object EarTrainingRuntime {
                     phraseProvider = { CurriculumCatalog.phrases },
                     onListeningSecondsElapsed = { deltaSec ->
                         earStore.addListeningSeconds(deltaSec)
-                    }
+                    },
+                    checkpointStorage = earStore
                 ).also {
                     it.ensurePlaylistLoaded()
                     sharedCoordinator = it

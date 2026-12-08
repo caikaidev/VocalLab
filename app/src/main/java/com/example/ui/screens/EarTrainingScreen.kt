@@ -9,21 +9,28 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -33,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,6 +53,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +75,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.audio.EarTrainingCategory
 import com.example.data.audio.EarTrainingPhase
 import com.example.data.audio.EarTrainingPlaybackStatus
+import com.example.data.audio.EarTrainingPreloadState
+import com.example.data.audio.EarTrainingPreloadStatus
 import com.example.data.audio.EarTrainingState
+import com.example.data.model.TtsEngineMode
 import com.example.ui.VocaLabViewModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -78,6 +90,7 @@ fun EarTrainingScreen(
     val context = LocalContext.current
     val state by viewModel.earTrainingState.collectAsStateWithLifecycle()
     val totalMinutes by viewModel.earTrainingTotalMinutes.collectAsStateWithLifecycle()
+    val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
 
     var requestedNotifOnce by remember { mutableStateOf(false) }
@@ -108,11 +121,16 @@ fun EarTrainingScreen(
         state = state,
         totalMinutes = totalMinutes,
         accentShortLabel = settings.accentEnum.shortLabel,
+        preloadState = preloadState,
+        isDeviceTts = settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS,
         onSelectCategory = viewModel::selectEarTrainingCategory,
         onSetShuffle = viewModel::setEarTrainingShuffle,
         onPlayPause = handlePlayPauseClick,
         onPrevious = viewModel::previousEarTrainingPhrase,
         onNext = viewModel::nextEarTrainingPhrase,
+        onPreloadPlaylist = viewModel::preloadCurrentEarTrainingPlaylist,
+        onCancelPreload = viewModel::cancelEarTrainingPreload,
+        onRetryFailedPreload = viewModel::retryFailedEarTrainingPreload,
         modifier = modifier
     )
 }
@@ -133,10 +151,24 @@ internal fun earTrainingPlayerBarTitle(state: EarTrainingState): String {
     }
 }
 
+internal fun earTrainingResumePromptText(state: EarTrainingState): String? =
+    if (state.hasResumableCheckpoint &&
+        state.status == EarTrainingPlaybackStatus.IDLE &&
+        state.totalCount > 0
+    ) {
+        "继续上次：第 ${state.displayIndex}/${state.totalCount} 句"
+    } else {
+        null
+    }
+
 internal fun earTrainingPlayerBarStatusText(state: EarTrainingState): String = when (state.status) {
     EarTrainingPlaybackStatus.PAUSED -> "已暂停"
     EarTrainingPlaybackStatus.COMPLETED -> "已完成"
-    EarTrainingPlaybackStatus.IDLE -> "准备就绪"
+    EarTrainingPlaybackStatus.IDLE -> if (state.hasResumableCheckpoint && state.totalCount > 0) {
+        "待续播"
+    } else {
+        "准备就绪"
+    }
     EarTrainingPlaybackStatus.PLAYING -> when (state.phase) {
         EarTrainingPhase.LOADING_TTS -> "加载中"
         EarTrainingPhase.FOLLOW_PAUSE -> "跟读停顿"
@@ -147,16 +179,34 @@ internal fun earTrainingPlayerBarStatusText(state: EarTrainingState): String = w
     }
 }
 
+internal fun earTrainingPreloadActionLabel(preloadState: EarTrainingPreloadState): String = when {
+    preloadState.isAllCached -> "已下载"
+    preloadState.hasFailures -> "重试失败"
+    else -> "预下载本单"
+}
+
+internal fun earTrainingPreloadProgressText(preloadState: EarTrainingPreloadState): String =
+    if (preloadState.hasFailures) {
+        "已完成 ${preloadState.cachedCount}/${preloadState.totalCount} · 失败 ${preloadState.failedPhraseIds.size} 句"
+    } else {
+        "已完成 ${preloadState.cachedCount}/${preloadState.totalCount}"
+    }
+
 @Composable
 internal fun EarTrainingScreenContent(
     state: EarTrainingState,
     totalMinutes: Int,
     accentShortLabel: String,
+    preloadState: EarTrainingPreloadState = EarTrainingPreloadState(),
+    isDeviceTts: Boolean = false,
     onSelectCategory: (EarTrainingCategory) -> Unit,
     onSetShuffle: (Boolean) -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onPreloadPlaylist: () -> Unit = {},
+    onCancelPreload: () -> Unit = {},
+    onRetryFailedPreload: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -292,6 +342,63 @@ internal fun EarTrainingScreenContent(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                EarTrainingPreloadCard(
+                    preloadState = preloadState,
+                    isDeviceTts = isDeviceTts,
+                    onPreloadPlaylist = onPreloadPlaylist,
+                    onCancelPreload = onCancelPreload,
+                    onRetryFailedPreload = onRetryFailedPreload
+                )
+            }
+
+            val resumePromptText = earTrainingResumePromptText(state)
+            if (resumePromptText != null) {
+                Surface(
+                    onClick = onPlayPause,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ear_training_resume_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = resumePromptText,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("ear_training_resume_text")
+                            )
+                        }
+                        Text(
+                            text = "点此续播",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                 }
             }
 
@@ -600,6 +707,219 @@ internal fun EarTrainingPlayerBar(
                             modifier = Modifier.size(24.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EarTrainingPreloadCard(
+    preloadState: EarTrainingPreloadState,
+    isDeviceTts: Boolean,
+    onPreloadPlaylist: () -> Unit,
+    onCancelPreload: () -> Unit,
+    onRetryFailedPreload: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ear_training_preload_card")
+    ) {
+        if (isDeviceTts) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudDone,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "系统朗读已支持离线播放（切换 Gemini TTS 后可预下载本单）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            return@Surface
+        }
+
+        if (preloadState.isDownloading) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "预下载中 · ${earTrainingPreloadProgressText(preloadState)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("ear_training_preload_progress_text")
+                        )
+                    }
+                    TextButton(
+                        onClick = onCancelPreload,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("ear_training_preload_cancel_button")
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { preloadState.progressFraction },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .testTag("ear_training_preload_progress_bar")
+                )
+            }
+            return@Surface
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = when {
+                    preloadState.isAllCached -> Icons.Rounded.CloudDone
+                    preloadState.hasFailures -> Icons.Rounded.WarningAmber
+                    else -> Icons.Rounded.CloudDownload
+                },
+                contentDescription = null,
+                tint = when {
+                    preloadState.isAllCached -> MaterialTheme.colorScheme.primary
+                    preloadState.hasFailures -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = when {
+                        preloadState.isAllCached -> "本单已离线缓存"
+                        preloadState.hasFailures -> "预下载部分失败"
+                        else -> "离线预下载"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        preloadState.isAllCached -> "已完成 ${preloadState.cachedCount}/${preloadState.totalCount} 句，无网可播"
+                        preloadState.hasFailures -> earTrainingPreloadProgressText(preloadState)
+                        preloadState.status == EarTrainingPreloadStatus.CANCELLED && preloadState.cachedCount > 0 ->
+                            "已取消 · 已缓存 ${preloadState.cachedCount}/${preloadState.totalCount} 句"
+                        preloadState.cachedCount > 0 ->
+                            "已缓存 ${preloadState.cachedCount}/${preloadState.totalCount} 句"
+                        else ->
+                            "将本单 ${preloadState.totalCount} 句合成落盘，无网可播"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (preloadState.hasFailures) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("ear_training_preload_subtitle")
+                )
+            }
+
+            if (preloadState.isAllCached) {
+                FilledTonalButton(
+                    onClick = {},
+                    enabled = false,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ear_training_preload_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = earTrainingPreloadActionLabel(preloadState),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else if (preloadState.hasFailures) {
+                FilledTonalButton(
+                    onClick = onRetryFailedPreload,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ear_training_preload_retry_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = earTrainingPreloadActionLabel(preloadState),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onPreloadPlaylist,
+                    enabled = preloadState.totalCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ear_training_preload_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = earTrainingPreloadActionLabel(preloadState),
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }

@@ -13,11 +13,15 @@ import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
+import com.example.data.audio.CachedAudioEntry
 import com.example.data.audio.EarTrainingCategory
 import com.example.data.audio.EarTrainingPlaybackService
+import com.example.data.audio.EarTrainingPreloadState
+import com.example.data.audio.EarTrainingPreloader
 import com.example.data.audio.EarTrainingRuntime
 import com.example.data.audio.EarTrainingState
 import com.example.data.audio.SessionAudioStore
+import com.example.data.audio.buildEarTrainingPlaylist
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
@@ -81,6 +85,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -208,8 +213,30 @@ class VocaLabViewModel(
     // Ear Training (background audio service-backed) state
     private val earTrainingCoordinator = EarTrainingRuntime.coordinator(appContext)
     private val earTrainingStore = EarTrainingRuntime.store(appContext)
+    private val ttsAudioCache = EarTrainingRuntime.ttsCache(appContext)
     val earTrainingState: StateFlow<EarTrainingState> = earTrainingCoordinator.state
     val earTrainingTotalMinutes: StateFlow<Int> = earTrainingStore.totalMinutes
+    val ttsAudioCacheSizeBytes: StateFlow<Long> = ttsAudioCache.totalSizeBytes
+
+    private val earTrainingPreloader = EarTrainingPreloader(
+        scope = viewModelScope,
+        ttsCache = ttsAudioCache,
+        synthesizePhrase = { phrase, accent ->
+            val synthesized = aiService.synthesizeSpeech(
+                text = phrase.englishText,
+                accent = accent,
+                label = "磨耳朵预下载 · ${phrase.titleZh}",
+                settings = userSettings.value,
+                onAudioChunk = null
+            )
+            recordUsageAsync(synthesized.usage)
+            CachedAudioEntry(
+                bytes = synthesized.audioBytes,
+                mimeType = synthesized.mimeType
+            )
+        }
+    )
+    val earTrainingPreloadState: StateFlow<EarTrainingPreloadState> = earTrainingPreloader.state
 
     // Firestore-backed streams with two-tier Flow error unwrapping
     val userSettings: StateFlow<UserSettings> = repository.observeUserSettings()
@@ -499,8 +526,27 @@ class VocaLabViewModel(
     init {
         initializeDefaultPhraseFromSessions()
         viewModelScope.launch {
+            ttsAudioCache.refreshTotalSizeBytes()
+        }
+        viewModelScope.launch {
             userSettings.collect { settings ->
                 EarTrainingRuntime.updateSpeechConfig(appContext, settings)
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                earTrainingState.map { it.category to it.playlist }.distinctUntilChanged(),
+                userSettings.map { it.accentEnum }.distinctUntilChanged(),
+                ttsAudioCache.cacheRevision
+            ) { (category, playlist), accent, _ ->
+                Triple(category, playlist, accent)
+            }.collect { (category, playlist, accent) ->
+                val targetPhrases = if (playlist.isNotEmpty()) {
+                    playlist
+                } else {
+                    buildEarTrainingPlaylist(CurriculumCatalog.phrases, category, shuffle = false)
+                }
+                earTrainingPreloader.refreshStatus(category, accent, targetPhrases)
             }
         }
     }
@@ -540,6 +586,12 @@ class VocaLabViewModel(
         }
         if (tab == MainTab.EAR_TRAINING) {
             earTrainingCoordinator.ensurePlaylistLoaded()
+            earTrainingCoordinator.restoreCheckpointIfIdle()
+        }
+        if (tab == MainTab.PROFILE) {
+            viewModelScope.launch {
+                ttsAudioCache.refreshTotalSizeBytes()
+            }
         }
         _selectedTab.value = tab
     }
@@ -580,6 +632,55 @@ class VocaLabViewModel(
 
     fun stopEarTraining() {
         EarTrainingPlaybackService.stopPlayback(appContext)
+    }
+
+    fun preloadCurrentEarTrainingPlaylist() {
+        if (userSettings.value.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+            _toastMessage.value = "当前为系统朗读模式，已支持离线播放；切换至 Gemini TTS 后可预下载"
+            return
+        }
+        earTrainingCoordinator.ensurePlaylistLoaded()
+        val state = earTrainingState.value
+        val phrases = buildEarTrainingPlaylist(
+            allPhrases = CurriculumCatalog.phrases,
+            category = state.category,
+            shuffle = false
+        )
+        earTrainingPreloader.startPreload(
+            category = state.category,
+            accent = userSettings.value.accentEnum,
+            phrases = phrases
+        )
+    }
+
+    fun cancelEarTrainingPreload() {
+        earTrainingPreloader.cancel()
+    }
+
+    fun retryFailedEarTrainingPreload() {
+        if (userSettings.value.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+            _toastMessage.value = "当前为系统朗读模式，已支持离线播放；切换至 Gemini TTS 后可预下载"
+            return
+        }
+        val state = earTrainingState.value
+        val phrases = buildEarTrainingPlaylist(
+            allPhrases = CurriculumCatalog.phrases,
+            category = state.category,
+            shuffle = false
+        )
+        earTrainingPreloader.retryFailed(
+            category = state.category,
+            accent = userSettings.value.accentEnum,
+            phrases = phrases
+        )
+    }
+
+    fun clearTtsAudioCache() {
+        earTrainingPreloader.cancel()
+        viewModelScope.launch {
+            ttsAudioCache.clear()
+            _toastMessage.value = "已清除音频缓存"
+        }
     }
 
     fun clearToast() {

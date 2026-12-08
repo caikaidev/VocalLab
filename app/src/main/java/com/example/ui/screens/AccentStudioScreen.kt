@@ -1504,7 +1504,7 @@ private fun FloatingRecordingDock(
                         ) {
                             LiveWaveformBars(
                                 amplitude = amplitude,
-                                isRecording = true,
+                                isRecording = dockState == RecordingDockState.RECORDING,
                                 barHeight = 26.dp
                             )
                             Text(
