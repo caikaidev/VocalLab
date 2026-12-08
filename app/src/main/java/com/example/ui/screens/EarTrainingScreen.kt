@@ -131,6 +131,7 @@ fun EarTrainingScreen(
         onPreloadPlaylist = viewModel::preloadCurrentEarTrainingPlaylist,
         onCancelPreload = viewModel::cancelEarTrainingPreload,
         onRetryFailedPreload = viewModel::retryFailedEarTrainingPreload,
+        onOpenCostCapSettings = viewModel::openMonthlyCostCapSettings,
         modifier = modifier
     )
 }
@@ -181,6 +182,7 @@ internal fun earTrainingPlayerBarStatusText(state: EarTrainingState): String = w
 
 internal fun earTrainingPreloadActionLabel(preloadState: EarTrainingPreloadState): String = when {
     preloadState.isAllCached -> "已下载"
+    preloadState.isPausedByCostCap -> "去设置调整"
     preloadState.hasFailures -> "重试失败"
     else -> "预下载本单"
 }
@@ -207,6 +209,7 @@ internal fun EarTrainingScreenContent(
     onPreloadPlaylist: () -> Unit = {},
     onCancelPreload: () -> Unit = {},
     onRetryFailedPreload: () -> Unit = {},
+    onOpenCostCapSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -349,7 +352,8 @@ internal fun EarTrainingScreenContent(
                     isDeviceTts = isDeviceTts,
                     onPreloadPlaylist = onPreloadPlaylist,
                     onCancelPreload = onCancelPreload,
-                    onRetryFailedPreload = onRetryFailedPreload
+                    onRetryFailedPreload = onRetryFailedPreload,
+                    onOpenCostCapSettings = onOpenCostCapSettings
                 )
             }
 
@@ -720,6 +724,7 @@ internal fun EarTrainingPreloadCard(
     onPreloadPlaylist: () -> Unit,
     onCancelPreload: () -> Unit,
     onRetryFailedPreload: () -> Unit,
+    onOpenCostCapSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -818,13 +823,13 @@ internal fun EarTrainingPreloadCard(
             Icon(
                 imageVector = when {
                     preloadState.isAllCached -> Icons.Rounded.CloudDone
-                    preloadState.hasFailures -> Icons.Rounded.WarningAmber
+                    preloadState.isPausedByCostCap || preloadState.hasFailures -> Icons.Rounded.WarningAmber
                     else -> Icons.Rounded.CloudDownload
                 },
                 contentDescription = null,
                 tint = when {
                     preloadState.isAllCached -> MaterialTheme.colorScheme.primary
-                    preloadState.hasFailures -> MaterialTheme.colorScheme.error
+                    preloadState.isPausedByCostCap || preloadState.hasFailures -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier.size(20.dp)
@@ -837,6 +842,7 @@ internal fun EarTrainingPreloadCard(
                 Text(
                     text = when {
                         preloadState.isAllCached -> "本单已离线缓存"
+                        preloadState.isPausedByCostCap -> "费用达上限，预下载已暂停"
                         preloadState.hasFailures -> "预下载部分失败"
                         else -> "离线预下载"
                     },
@@ -848,6 +854,8 @@ internal fun EarTrainingPreloadCard(
                 Text(
                     text = when {
                         preloadState.isAllCached -> "已完成 ${preloadState.cachedCount}/${preloadState.totalCount} 句，无网可播"
+                        preloadState.isPausedByCostCap ->
+                            "已缓存 ${preloadState.cachedCount}/${preloadState.totalCount} 句 · 调整上限后可继续"
                         preloadState.hasFailures -> earTrainingPreloadProgressText(preloadState)
                         preloadState.status == EarTrainingPreloadStatus.CANCELLED && preloadState.cachedCount > 0 ->
                             "已取消 · 已缓存 ${preloadState.cachedCount}/${preloadState.totalCount} 句"
@@ -857,7 +865,7 @@ internal fun EarTrainingPreloadCard(
                             "将本单 ${preloadState.totalCount} 句合成落盘，无网可播"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (preloadState.hasFailures) {
+                    color = if (preloadState.isPausedByCostCap || preloadState.hasFailures) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -881,6 +889,17 @@ internal fun EarTrainingPreloadCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = earTrainingPreloadActionLabel(preloadState),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else if (preloadState.isPausedByCostCap) {
+                FilledTonalButton(
+                    onClick = onOpenCostCapSettings,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ear_training_preload_open_settings_button")
+                ) {
                     Text(
                         text = earTrainingPreloadActionLabel(preloadState),
                         style = MaterialTheme.typography.labelMedium

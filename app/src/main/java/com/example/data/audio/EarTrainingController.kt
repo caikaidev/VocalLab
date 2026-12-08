@@ -11,6 +11,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.core.ApiKeyStore
 import com.example.core.EarTrainingStore
+import com.example.core.MonthlyCostCapExceededException
+import com.example.core.MonthlyCostCapGuard
+import com.example.core.MonthlyCostCapRuntime
 import com.example.data.ai.GeminiAiService
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
@@ -376,6 +379,21 @@ class EarTrainingPlaybackCoordinator(
 
                     val resolvedAudio = audioResult.getOrElse { err ->
                         if (err is CancellationException) throw err
+                        if (err is MonthlyCostCapExceededException) {
+                            Log.i(TAG, "Ear training synthesis paused by monthly cost cap: ${err.message}")
+                            flushListeningClock()
+                            backend.stopActiveAudio()
+                            val paused = _state.value.copy(
+                                status = EarTrainingPlaybackStatus.PAUSED,
+                                phase = EarTrainingPhase.IDLE,
+                                statusMessage = err.message,
+                                hasResumableCheckpoint = false
+                            )
+                            _state.value = paused
+                            persistCheckpointFromState(paused, immediate = true)
+                            onSessionEnded?.invoke()
+                            return@launch
+                        }
                         Log.w(TAG, "TTS failed for phrase ${phrase.id}, skipping", err)
                         val newSkipped = _state.value.skippedCount + 1
                         val skipMsg = "已跳过 $newSkipped 句（语音加载失败）"
@@ -649,7 +667,8 @@ class AndroidEarTrainingSpeechBackend(
     private val ttsCache: TtsAudioCache,
     private val aiService: GeminiAiService,
     private val repository: VocaLabRepository,
-    private val usageScope: CoroutineScope
+    private val usageScope: CoroutineScope,
+    private val costCapGuard: MonthlyCostCapGuard? = null
 ) : EarTrainingSpeechBackend {
 
     private val appContext = context.applicationContext
@@ -700,8 +719,11 @@ class AndroidEarTrainingSpeechBackend(
         ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
 
         // Record API token usage only; never writes PracticeSession
+        val logId = UUID.randomUUID().toString()
+        costCapGuard?.recordPendingUsage(logId, synthesized.usage.costUsd)
         usageScope.launch {
-            repository.saveUsageLog(synthesized.usage).onFailure { err ->
+            repository.saveUsageLog(synthesized.usage, logId = logId).onFailure { err ->
+                costCapGuard?.removePendingUsage(logId)
                 Log.w(TAG, "Failed saving Ear Training TTS usage log", err)
             }
         }
@@ -963,12 +985,14 @@ object EarTrainingRuntime {
                 val cache = ttsCache(appContext)
                 val earStore = store(appContext)
                 val apiKeyStore = ApiKeyStore(appContext)
+                val costCapGuard = MonthlyCostCapRuntime.guard(appContext)
                 val backend = AndroidEarTrainingSpeechBackend(
                     context = appContext,
                     ttsCache = cache,
-                    aiService = GeminiAiService(apiKeyStore),
+                    aiService = GeminiAiService(apiKeyStore, costCapGuard = costCapGuard),
                     repository = VocaLabRepository(appContext),
-                    usageScope = runtimeScope
+                    usageScope = runtimeScope,
+                    costCapGuard = costCapGuard
                 ).also { sharedBackend = it }
                 EarTrainingPlaybackCoordinator(
                     scope = runtimeScope,

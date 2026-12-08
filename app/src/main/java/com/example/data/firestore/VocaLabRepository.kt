@@ -268,12 +268,16 @@ class VocaLabRepository(
         )
     }
 
-    suspend fun saveUsageLog(usage: TokenUsageResult): Result<Unit> {
+    suspend fun saveUsageLog(usage: TokenUsageResult, logId: String? = null): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/usage_logs"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid)
-                .collection("usage_logs").document()
+            val logsCollection = db.collection("users").document(uid).collection("usage_logs")
+            val docRef = if (!logId.isNullOrBlank()) {
+                logsCollection.document(logId)
+            } else {
+                logsCollection.document()
+            }
             docPath = docRef.path
 
             val payload = mapOf(

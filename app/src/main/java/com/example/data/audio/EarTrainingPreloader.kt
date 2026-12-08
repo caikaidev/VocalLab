@@ -1,5 +1,6 @@
 package com.example.data.audio
 
+import com.example.core.MonthlyCostCapExceededException
 import com.example.data.model.AccentType
 import com.example.data.model.PracticePhrase
 import kotlinx.coroutines.CancellationException
@@ -17,7 +18,8 @@ enum class EarTrainingPreloadStatus {
     DOWNLOADING,
     COMPLETED,
     CANCELLED,
-    PARTIAL_FAILED
+    PARTIAL_FAILED,
+    PAUSED_BY_COST_CAP
 }
 
 data class EarTrainingPreloadState(
@@ -34,6 +36,9 @@ data class EarTrainingPreloadState(
 
     val isAllCached: Boolean
         get() = totalCount > 0 && cachedCount >= totalCount && failedPhraseIds.isEmpty()
+
+    val isPausedByCostCap: Boolean
+        get() = status == EarTrainingPreloadStatus.PAUSED_BY_COST_CAP
 
     val hasFailures: Boolean
         get() = failedPhraseIds.isNotEmpty()
@@ -124,6 +129,8 @@ class EarTrainingPreloader(
                     EarTrainingPreloadStatus.COMPLETED
                 preservedFailed.isNotEmpty() ->
                     EarTrainingPreloadStatus.PARTIAL_FAILED
+                !scopeChanged && current.status == EarTrainingPreloadStatus.PAUSED_BY_COST_CAP && cachedCount < uniquePhrases.size ->
+                    EarTrainingPreloadStatus.PAUSED_BY_COST_CAP
                 !scopeChanged && current.status == EarTrainingPreloadStatus.CANCELLED && cachedCount < uniquePhrases.size ->
                     EarTrainingPreloadStatus.CANCELLED
                 else ->
@@ -136,7 +143,11 @@ class EarTrainingPreloader(
                 cachedCount = cachedCount,
                 failedPhraseIds = preservedFailed,
                 status = nextStatus,
-                lastErrorMessage = if (preservedFailed.isNotEmpty()) current.lastErrorMessage else null
+                lastErrorMessage = if (preservedFailed.isNotEmpty() || nextStatus == EarTrainingPreloadStatus.PAUSED_BY_COST_CAP) {
+                    current.lastErrorMessage
+                } else {
+                    null
+                }
             )
         }
     }
@@ -214,6 +225,7 @@ class EarTrainingPreloader(
                 lastErrorMessage = null
             )
 
+            var stoppedByCostCap = false
             try {
                 for (phrase in targetPhrases) {
                     ensureActive()
@@ -240,6 +252,10 @@ class EarTrainingPreloader(
                         cachedCount = (cachedCount + 1).coerceAtMost(uniquePhrases.size)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: MonthlyCostCapExceededException) {
+                        stoppedByCostCap = true
+                        lastError = e.message
+                        break
                     } catch (e: Exception) {
                         failedIds.add(phrase.id)
                         lastError = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "语音合成失败"
@@ -257,6 +273,7 @@ class EarTrainingPreloader(
                 val finalCachedSet = ttsCache.cachedKeys(keyById.values)
                 val finalCachedCount = keyById.values.count { it in finalCachedSet }
                 val finalStatus = when {
+                    stoppedByCostCap -> EarTrainingPreloadStatus.PAUSED_BY_COST_CAP
                     failedIds.isNotEmpty() -> EarTrainingPreloadStatus.PARTIAL_FAILED
                     finalCachedCount >= uniquePhrases.size -> EarTrainingPreloadStatus.COMPLETED
                     else -> EarTrainingPreloadStatus.IDLE
@@ -268,7 +285,7 @@ class EarTrainingPreloader(
                     cachedCount = finalCachedCount,
                     failedPhraseIds = failedIds.toList(),
                     status = finalStatus,
-                    lastErrorMessage = if (failedIds.isNotEmpty()) lastError else null
+                    lastErrorMessage = if (stoppedByCostCap || failedIds.isNotEmpty()) lastError else null
                 )
             } catch (_: CancellationException) {
                 _state.update {
@@ -293,6 +310,19 @@ class EarTrainingPreloader(
             phrases = phrases,
             onlyFailed = true
         )
+    }
+
+    fun clearCostCapPause() {
+        _state.update {
+            if (it.status == EarTrainingPreloadStatus.PAUSED_BY_COST_CAP) {
+                it.copy(
+                    status = if (it.isAllCached) EarTrainingPreloadStatus.COMPLETED else EarTrainingPreloadStatus.IDLE,
+                    lastErrorMessage = null
+                )
+            } else {
+                it
+            }
+        }
     }
 
     fun cancel() {

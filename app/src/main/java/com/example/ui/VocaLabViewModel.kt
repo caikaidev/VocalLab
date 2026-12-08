@@ -9,6 +9,20 @@ import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.ApiKeyStore
 import com.example.core.FluencyDrillStore
+import com.example.core.MonthlyCostCapCheckResult
+import com.example.core.MonthlyCostCapExceededException
+import com.example.core.MonthlyCostCapGuard
+import com.example.core.MonthlyCostCapStore
+import com.example.core.MonthlyCostCapViolation
+import com.example.core.MonthlyCostEntry
+import com.example.core.VocabularyBookStore
+import com.example.core.VocabularyEntry
+import com.example.core.VocabularyMasteryState
+import com.example.core.computeLocalCalendarMonthCostUsd
+import com.example.core.exceedsAccountHardCapHint
+import com.example.core.formatUsdCap
+import com.example.core.masteryStateOf
+import com.example.core.normalizeVocabularyWordKey
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
@@ -56,6 +70,9 @@ import com.example.ui.components.TYPING_MODE
 import com.example.ui.components.TodayReviewItem
 import com.example.ui.components.TypingPracticeUiState
 import com.example.ui.components.TypingStep
+import com.example.ui.components.VocabularyStudyItemResult
+import com.example.ui.components.VocabularyStudySession
+import com.example.ui.components.VocabularyStudyStage
 import com.example.ui.components.advanceAccuracyDrillStep
 import com.example.ui.components.advanceAccuracyFromListen
 import com.example.ui.components.computeArchiveStats
@@ -66,8 +83,10 @@ import com.example.ui.components.computeRecentFluencyAverage
 import com.example.ui.components.computeTodayReviewRecommendations
 import com.example.ui.components.computeTypingSessionResult
 import com.example.ui.components.computeWordMastery
+import com.example.ui.components.createVocabularyStudySession
 import com.example.ui.components.generateTypingExercise
 import com.example.ui.components.gradeFillBlank
+import com.example.ui.components.gradeMeaningQuiz
 import com.example.ui.components.gradeWordAssembly
 import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
@@ -165,7 +184,10 @@ class VocaLabViewModel(
     private val player: AudioPlayerManager,
     private val sessionAudioStore: SessionAudioStore,
     private val fluencyDrillStore: FluencyDrillStore,
-    private val accuracyDrillStore: AccuracyDrillStore
+    private val accuracyDrillStore: AccuracyDrillStore,
+    private val vocabularyBookStore: VocabularyBookStore,
+    private val monthlyCostCapStore: MonthlyCostCapStore,
+    private val monthlyCostCapGuard: MonthlyCostCapGuard
 ) : ViewModel() {
 
     private data class PendingAccentAttempt(
@@ -200,6 +222,11 @@ class VocaLabViewModel(
     val syncRetrying: StateFlow<Boolean> = _syncRetrying.asStateFlow()
 
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
+    val monthlyCostCapUsd: StateFlow<Double> = monthlyCostCapStore.capUsd
+    val costCapViolation: StateFlow<MonthlyCostCapViolation?> = monthlyCostCapGuard.activeViolation
+
+    private val _openCostCapEditorRequest = MutableStateFlow(0)
+    val openCostCapEditorRequest: StateFlow<Int> = _openCostCapEditorRequest.asStateFlow()
 
     private val _apiKeyTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
     val apiKeyTestState: StateFlow<ApiKeyTestState> = _apiKeyTestState.asStateFlow()
@@ -209,6 +236,18 @@ class VocaLabViewModel(
 
     private val _showQuotaLedger = MutableStateFlow(false)
     val showQuotaLedger: StateFlow<Boolean> = _showQuotaLedger.asStateFlow()
+
+    private val _showVocabularyBook = MutableStateFlow(false)
+    val showVocabularyBook: StateFlow<Boolean> = _showVocabularyBook.asStateFlow()
+
+    val vocabularyEntries: StateFlow<List<VocabularyEntry>> = vocabularyBookStore.entries
+    val vocabularyStudyCount: StateFlow<Int> = vocabularyBookStore.studySessionCount
+
+    private val _vocabularyStudySession = MutableStateFlow<VocabularyStudySession?>(null)
+    val vocabularyStudySession: StateFlow<VocabularyStudySession?> = _vocabularyStudySession.asStateFlow()
+
+    private val _vocabularyStudyTtsNotice = MutableStateFlow<String?>(null)
+    val vocabularyStudyTtsNotice: StateFlow<String?> = _vocabularyStudyTtsNotice.asStateFlow()
 
     // Ear Training (background audio service-backed) state
     private val earTrainingCoordinator = EarTrainingRuntime.coordinator(appContext)
@@ -524,7 +563,21 @@ class VocaLabViewModel(
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     init {
+        monthlyCostCapGuard.resetForUserSwitch()
         initializeDefaultPhraseFromSessions()
+        viewModelScope.launch {
+            usageLogsState.collect { state ->
+                if (state is SyncState.Ready) {
+                    val entries = state.data.map { log ->
+                        log.id to MonthlyCostEntry(
+                            timestampMillis = log.createdAt?.toDate()?.time,
+                            costUsd = log.costUsd
+                        )
+                    }
+                    monthlyCostCapGuard.syncUsageLogs(entries)
+                }
+            }
+        }
         viewModelScope.launch {
             ttsAudioCache.refreshTotalSizeBytes()
         }
@@ -573,7 +626,11 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        if (_vocabularyStudySession.value != null) {
+            exitVocabularyStudy()
+        }
         _showQuotaLedger.value = false
+        _showVocabularyBook.value = false
         if (tab != MainTab.ACCENT) {
             dismissWordLookup()
             if (_fluencyDrillSession.value != null) {
@@ -597,11 +654,292 @@ class VocaLabViewModel(
     }
 
     fun openQuotaLedger() {
+        if (_vocabularyStudySession.value != null) {
+            exitVocabularyStudy()
+        }
+        _showVocabularyBook.value = false
         _showQuotaLedger.value = true
     }
 
     fun closeQuotaLedger() {
         _showQuotaLedger.value = false
+    }
+
+    fun openVocabularyBook() {
+        _showQuotaLedger.value = false
+        _showVocabularyBook.value = true
+    }
+
+    fun closeVocabularyBook() {
+        if (_vocabularyStudySession.value != null) {
+            exitVocabularyStudy()
+        }
+        _showVocabularyBook.value = false
+    }
+
+    fun addWordToVocabularyBook(
+        word: String,
+        ipa: String,
+        meaning: String,
+        sourceSentence: String
+    ): Boolean {
+        val added = vocabularyBookStore.addWord(
+            word = word,
+            ipa = ipa,
+            meaning = meaning,
+            sourceSentence = sourceSentence
+        )
+        if (added) {
+            _toastMessage.value = "已加入生词本"
+        }
+        return added
+    }
+
+    fun removeVocabularyWord(word: String) {
+        val audioKey = vocabularyAudioKey(word)
+        if (playingAudioKey.value == audioKey) {
+            player.stop()
+        }
+        vocabularyBookStore.removeWord(word)
+    }
+
+    fun playVocabularyWord(entry: VocabularyEntry) {
+        playSpeech(
+            audioKey = vocabularyAudioKey(entry.word),
+            text = entry.word,
+            label = "生词本 · ${entry.word}"
+        )
+    }
+
+    fun resetVocabularyWordToLearning(word: String) {
+        if (vocabularyBookStore.resetMasteryToLearning(word)) {
+            _toastMessage.value = "已将「$word」重置回学习中"
+        }
+    }
+
+    // --- T44 Progressive Vocabulary Study Session ---
+
+    fun startVocabularyStudy() {
+        val session = createVocabularyStudySession(
+            allEntries = vocabularyBookStore.entries.value,
+            curriculumPhrases = CurriculumCatalog.phrases,
+            sessionSeed = vocabularyBookStore.studySessionCount.value.toLong()
+        )
+        if (session == null) {
+            _toastMessage.value = "当前无可学生词，请先去练句收藏"
+            return
+        }
+        stopDrillPlaybackAndClearTemp()
+        _vocabularyStudyTtsNotice.value = null
+        _vocabularyStudySession.value = session
+    }
+
+    fun exitVocabularyStudy() {
+        stopDrillPlaybackAndClearTemp()
+        _vocabularyStudyTtsNotice.value = null
+        _vocabularyStudySession.value = null
+    }
+
+    fun advanceVocabularyFromRecognize() {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.RECOGNIZE) return
+        player.stop()
+        _vocabularyStudyTtsNotice.value = null
+        _vocabularyStudySession.value = session.copy(stage = VocabularyStudyStage.MEANING_QUIZ)
+    }
+
+    fun submitVocabularyMeaningChoice(option: String) {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.MEANING_QUIZ) return
+        val item = session.currentItem ?: return
+        if (item.meaningGrade != null) return
+
+        val grade = gradeMeaningQuiz(
+            correctMeaning = item.meaningQuiz.correctMeaning,
+            selectedOption = option
+        )
+        val updatedItems = session.items.toMutableList()
+        updatedItems[session.currentIndex] = item.copy(meaningGrade = grade)
+        _vocabularyStudySession.value = session.copy(items = updatedItems)
+    }
+
+    fun advanceVocabularyFromMeaning() {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.MEANING_QUIZ) return
+        val item = session.currentItem ?: return
+        if (item.meaningGrade == null) return
+        _vocabularyStudySession.value = session.copy(stage = VocabularyStudyStage.SENTENCE_BLANK)
+    }
+
+    fun submitVocabularyBlankChoice(option: String) {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.SENTENCE_BLANK) return
+        val item = session.currentItem ?: return
+        if (item.blankGrade != null) return
+
+        val grade = gradeFillBlank(
+            correctWord = item.blankQuiz.correctWord,
+            selectedOption = option
+        )
+        val updatedItems = session.items.toMutableList()
+        updatedItems[session.currentIndex] = item.copy(blankGrade = grade)
+        _vocabularyStudySession.value = session.copy(items = updatedItems)
+    }
+
+    fun advanceVocabularyFromBlank() {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.SENTENCE_BLANK) return
+        val item = session.currentItem ?: return
+        if (item.blankGrade == null) return
+        stopDrillPlaybackAndClearTemp()
+        _vocabularyStudyTtsNotice.value = null
+        _vocabularyStudySession.value = session.copy(stage = VocabularyStudyStage.SHADOW_READ)
+    }
+
+    fun completeVocabularyShadowStep(skipped: Boolean) {
+        val session = _vocabularyStudySession.value ?: return
+        if (session.stage != VocabularyStudyStage.SHADOW_READ) return
+        val item = session.currentItem ?: return
+
+        val shadowRecorded = !skipped && _hasDrillTempRecording.value
+        stopDrillPlaybackAndClearTemp()
+        _vocabularyStudyTtsNotice.value = null
+
+        val passed = item.passedAllGradedStages
+        val transition = vocabularyBookStore.recordStudyResult(
+            word = item.entry.word,
+            passed = passed
+        )
+        val resultingState = transition?.newState ?: masteryStateOf(item.entry.mastery)
+        val newlyMastered = transition?.newlyMastered == true
+
+        val updatedItems = session.items.toMutableList()
+        updatedItems[session.currentIndex] = item.copy(shadowRecorded = shadowRecorded)
+
+        val itemResult = VocabularyStudyItemResult(
+            entry = item.entry.copy(mastery = resultingState.level),
+            meaningCorrect = item.meaningGrade?.isCorrect == true,
+            blankCorrect = item.blankGrade?.isCorrect == true,
+            shadowRecorded = shadowRecorded,
+            passed = passed,
+            resultingState = resultingState,
+            newlyMastered = newlyMastered
+        )
+        val updatedResults = session.results + itemResult
+
+        val nextIndex = session.currentIndex + 1
+        if (nextIndex < updatedItems.size) {
+            _vocabularyStudySession.value = session.copy(
+                items = updatedItems,
+                currentIndex = nextIndex,
+                stage = VocabularyStudyStage.RECOGNIZE,
+                results = updatedResults
+            )
+        } else {
+            if (!session.sessionCountRecorded) {
+                vocabularyBookStore.incrementStudySessionCount()
+            }
+            _vocabularyStudySession.value = session.copy(
+                items = updatedItems,
+                stage = VocabularyStudyStage.SUMMARY,
+                results = updatedResults,
+                sessionCountRecorded = true
+            )
+        }
+    }
+
+    /**
+     * Plays TTS during vocabulary study using the existing TTS channel and cache:
+     * - Device TTS plays locally without network or AI cost.
+     * - Gemini TTS checks disk cache first: cache hits always play normally even when offline or at T45 cap.
+     * - On cache miss: if T45 monthly cost cap is reached or network/synthesis fails, degrades cleanly to
+     *   read-only mode with an inline notice without blocking or interrupting the study session.
+     */
+    fun playVocabularyStudySpeech(
+        audioKey: String,
+        text: String,
+        label: String
+    ) {
+        if (text.isBlank()) return
+        if (playingAudioKey.value == audioKey) {
+            player.stop()
+            return
+        }
+        val settings = userSettings.value
+
+        if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+            _vocabularyStudyTtsNotice.value = null
+            player.speakWithDeviceTts(
+                key = audioKey,
+                text = text,
+                accent = settings.accentEnum,
+                slowMode = false,
+                onError = {
+                    _vocabularyStudyTtsNotice.value = "当前语音播放不可用，已降级为只看不听模式，可继续学习"
+                }
+            )
+            return
+        }
+
+        val cacheKey = "${settings.accentEnum.code}|${text.trim()}"
+        viewModelScope.launch {
+            val cached = player.ttsCache.get(cacheKey)
+            if (cached != null) {
+                _vocabularyStudyTtsNotice.value = null
+                player.playPcmOrWav(
+                    scope = viewModelScope,
+                    key = audioKey,
+                    audioBytes = cached.bytes,
+                    mimeType = cached.mimeType,
+                    slowMode = false,
+                    onError = {
+                        _vocabularyStudyTtsNotice.value = "缓存音频播放失败，已降级为只看不听模式，可继续学习"
+                    }
+                )
+                return@launch
+            }
+
+            if (monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Blocked) {
+                _vocabularyStudyTtsNotice.value = "本月 AI 费用已达上限，未缓存词已降级为只看不听模式（已缓存词仍可正常播）"
+                return@launch
+            }
+
+            _vocabularyStudyTtsNotice.value = null
+            _ttsLoadingKey.value = audioKey
+            player.playPcmStream(
+                scope = viewModelScope,
+                key = audioKey,
+                slowMode = false,
+                onFirstChunkPlaying = {
+                    if (_ttsLoadingKey.value == audioKey) {
+                        _ttsLoadingKey.value = null
+                    }
+                },
+                onError = {
+                    _vocabularyStudyTtsNotice.value = "当前离线或语音合成不可用，已降级为只看不听模式，可继续学习"
+                },
+                onFinally = {
+                    if (_ttsLoadingKey.value == audioKey) {
+                        _ttsLoadingKey.value = null
+                    }
+                }
+            ) { emitChunk ->
+                try {
+                    val synthesized = aiService.synthesizeSpeech(
+                        text = text,
+                        accent = settings.accentEnum,
+                        label = label,
+                        settings = settings,
+                        onAudioChunk = emitChunk
+                    )
+                    player.ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
+                    recordUsageAsync(synthesized.usage)
+                } catch (e: MonthlyCostCapExceededException) {
+                    _vocabularyStudyTtsNotice.value = "本月 AI 费用已达上限，未缓存词已降级为只看不听模式（已缓存词仍可正常播）"
+                    throw e
+                }
+            }
+        }
     }
 
     // --- Ear Training (磨耳朵) Controls ---
@@ -685,6 +1023,31 @@ class VocaLabViewModel(
 
     fun clearToast() {
         _toastMessage.value = null
+    }
+
+    fun dismissCostCapViolation() {
+        monthlyCostCapGuard.dismissViolation()
+    }
+
+    fun openMonthlyCostCapSettings() {
+        monthlyCostCapGuard.dismissViolation()
+        selectTab(MainTab.PROFILE)
+        _openCostCapEditorRequest.value += 1
+    }
+
+    fun updateMonthlyCostCapUsd(newCapUsd: Double) {
+        val saved = monthlyCostCapStore.setCapUsd(newCapUsd)
+        monthlyCostCapGuard.dismissViolation()
+        if (earTrainingPreloader.state.value.isPausedByCostCap &&
+            monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Allowed
+        ) {
+            earTrainingPreloader.clearCostCapPause()
+        }
+        _toastMessage.value = if (exceedsAccountHardCapHint(saved)) {
+            "月度上限已调整为 ${formatUsdCap(saved)}（账号侧硬上限为 $10，超出部分会被账号拦截）"
+        } else {
+            "月度费用上限已调整为 ${formatUsdCap(saved)}"
+        }
     }
 
     fun toggleSlowSpeech() {
@@ -1004,6 +1367,11 @@ class VocaLabViewModel(
                 _wordLookupState.value = WordLookupState.Success(result)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: MonthlyCostCapExceededException) {
+                _wordLookupState.value = WordLookupState.Error(
+                    word = cleanedWord,
+                    message = e.message ?: "已达月度费用上限，AI 生成已暂停"
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Word lookup failed for '$cleanedWord'", e)
                 _wordLookupState.value = WordLookupState.Error(
@@ -1285,6 +1653,9 @@ class VocaLabViewModel(
             _accentError.value = "口音分析超时，请检查网络后重试。"
         } catch (e: CancellationException) {
             throw e
+        } catch (e: MonthlyCostCapExceededException) {
+            _accentScoreFailed.value = true
+            _accentError.value = e.message
         } catch (e: Exception) {
             Log.e(TAG, "Pronunciation scoring failed", e)
             _accentScoreFailed.value = true
@@ -1507,6 +1878,7 @@ class VocaLabViewModel(
         _drillRecordingActive.value = false
         val startedInFluencyDrill = _fluencyDrillSession.value != null
         val startedInAccuracyDrill = _accuracyDrillSession.value != null
+        val startedInVocabularyStudy = _vocabularyStudySession.value != null
         val startedPhraseId = _selectedPhrase.value.id
         drillStopJob?.cancel()
         drillStopJob = viewModelScope.launch {
@@ -1514,8 +1886,10 @@ class VocaLabViewModel(
             val stillValid = when {
                 startedInFluencyDrill -> _fluencyDrillSession.value != null
                 startedInAccuracyDrill -> _accuracyDrillSession.value != null
+                startedInVocabularyStudy -> _vocabularyStudySession.value != null
                 else -> _fluencyDrillSession.value == null &&
                     _accuracyDrillSession.value == null &&
+                    _vocabularyStudySession.value == null &&
                     _customSentence.value.isBlank() &&
                     _studioPracticeMode.value == StudioPracticeMode.ACCENT &&
                     _selectedPhrase.value.id == startedPhraseId
@@ -1802,6 +2176,17 @@ class VocaLabViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: MonthlyCostCapExceededException) {
+                if (dialogueSessionToken != sessionToken) return@launch
+                _dialogueTurns.value = listOf(
+                    DialogueTurn(
+                        id = "opening_${scenario.id}",
+                        speaker = "coach",
+                        englishText = scenario.openingLineEn,
+                        chineseHint = scenario.openingLineZh
+                    )
+                )
+                _dialogueError.value = e.message
             } catch (e: TimeoutCancellationException) {
                 Log.w(TAG, "Seeded dialogue opening timed out; falling back to default opening", e)
                 if (dialogueSessionToken != sessionToken) return@launch
@@ -1975,6 +2360,10 @@ class VocaLabViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: MonthlyCostCapExceededException) {
+                if (dialogueSessionToken == sessionToken) {
+                    _dialogueError.value = e.message
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Dialogue evaluation failed", e)
                 if (dialogueSessionToken == sessionToken) {
@@ -2051,15 +2440,22 @@ class VocaLabViewModel(
                     }
                 }
             ) { emitChunk ->
-                val synthesized = aiService.synthesizeSpeech(
-                    text = text,
-                    accent = settings.accentEnum,
-                    label = label,
-                    settings = settings,
-                    onAudioChunk = emitChunk
-                )
-                player.ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
-                recordUsageAsync(synthesized.usage)
+                try {
+                    val synthesized = aiService.synthesizeSpeech(
+                        text = text,
+                        accent = settings.accentEnum,
+                        label = label,
+                        settings = settings,
+                        onAudioChunk = emitChunk
+                    )
+                    player.ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
+                    recordUsageAsync(synthesized.usage)
+                } catch (e: MonthlyCostCapExceededException) {
+                    if (monthlyCostCapGuard.activeViolation.value == null) {
+                        _toastMessage.value = e.message ?: "已达月度费用上限，AI 朗读已暂停"
+                    }
+                    throw e
+                }
             }
         }
     }
@@ -2251,15 +2647,19 @@ class VocaLabViewModel(
     }
 
     private fun recordUsageAsync(usage: TokenUsageResult) {
+        val logId = UUID.randomUUID().toString()
+        monthlyCostCapGuard.recordPendingUsage(logId, usage.costUsd)
         viewModelScope.launch {
-            repository.saveUsageLog(usage).onFailure { err ->
+            repository.saveUsageLog(usage, logId = logId).onFailure { err ->
+                monthlyCostCapGuard.removePendingUsage(logId)
                 Log.w(TAG, "Failed to save usage log to Firestore", err)
             }
         }
     }
 
     private fun computeUsageSummary(logs: List<UsageLog>): UsageDashboardSummary {
-        val cal = Calendar.getInstance()
+        val nowMillis = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val todayYear = cal.get(Calendar.YEAR)
         val todayMonth = cal.get(Calendar.MONTH)
         val todayDay = cal.get(Calendar.DAY_OF_YEAR)
@@ -2267,7 +2667,15 @@ class VocaLabViewModel(
         var todayTokens = 0L
         var todayCost = 0.0
         var monthTokens = 0L
-        var monthCost = 0.0
+        val monthCost = computeLocalCalendarMonthCostUsd(
+            entries = logs.map { log ->
+                MonthlyCostEntry(
+                    timestampMillis = log.createdAt?.toDate()?.time,
+                    costUsd = log.costUsd
+                )
+            },
+            nowMillis = nowMillis
+        )
         var scoringCost = 0.0
         var dialogueCost = 0.0
         var ttsCost = 0.0
@@ -2278,7 +2686,7 @@ class VocaLabViewModel(
         val bucketTokens = LongArray(7)
         val weekdayNames = arrayOf("日", "一", "二", "三", "四", "五", "六")
         for (offset in 6 downTo 0) {
-            val c = Calendar.getInstance()
+            val c = Calendar.getInstance().apply { timeInMillis = nowMillis }
             c.add(Calendar.DAY_OF_YEAR, -offset)
             val label = if (offset == 0) "今" else "周${weekdayNames[c.get(Calendar.DAY_OF_WEEK) - 1]}"
             dayBuckets.add(Triple(label, c.get(Calendar.YEAR), c.get(Calendar.DAY_OF_YEAR)))
@@ -2286,7 +2694,7 @@ class VocaLabViewModel(
 
         val itemCal = Calendar.getInstance()
         for (log in logs) {
-            val millis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            val millis = log.createdAt?.toDate()?.time ?: nowMillis
             itemCal.timeInMillis = millis
             val y = itemCal.get(Calendar.YEAR)
             val m = itemCal.get(Calendar.MONTH)
@@ -2298,7 +2706,6 @@ class VocaLabViewModel(
             }
             if (y == todayYear && m == todayMonth) {
                 monthTokens += log.totalTokens
-                monthCost += log.costUsd
                 when (log.operationEnum) {
                     UsageOperation.ACCENT_SCORING -> scoringCost += log.costUsd
                     UsageOperation.DIALOGUE_TURN -> dialogueCost += log.costUsd
@@ -2350,3 +2757,5 @@ class VocaLabViewModel(
         super.onCleared()
     }
 }
+
+fun vocabularyAudioKey(word: String): String = "vocab_${normalizeVocabularyWordKey(word)}"

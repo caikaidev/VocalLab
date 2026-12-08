@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -66,6 +69,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AccuracyDrillStore
 import com.example.core.ApiKeyStore
 import com.example.core.FluencyDrillStore
+import com.example.core.MonthlyCostCapRuntime
+import com.example.core.VocabularyBookStore
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
 import com.example.data.ai.GeminiAiService
@@ -84,6 +89,8 @@ import com.example.ui.screens.DialogueCoachScreen
 import com.example.ui.screens.EarTrainingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QuotaLedgerScreen
+import com.example.ui.screens.VocabularyBookScreen
+import com.example.ui.screens.VocabularyStudyOverlay
 import com.example.ui.theme.VocaLabTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -178,17 +185,25 @@ private fun VocaLabAuthenticatedShell(
         factory = viewModelFactory {
             initializer {
                 val apiKeyStore = ApiKeyStore(appContext)
+                val monthlyCostCapStore = MonthlyCostCapRuntime.store(appContext)
+                val monthlyCostCapGuard = MonthlyCostCapRuntime.guard(appContext)
                 VocaLabViewModel(
                     appContext = appContext,
                     userId = currentUserId,
                     repository = VocaLabRepository(appContext),
                     apiKeyStore = apiKeyStore,
-                    aiService = GeminiAiService(apiKeyStore),
+                    aiService = GeminiAiService(
+                        apiKeyStore = apiKeyStore,
+                        costCapGuard = monthlyCostCapGuard
+                    ),
                     recorder = AudioRecorderManager(),
                     player = AudioPlayerManager(appContext, EarTrainingRuntime.ttsCache(appContext)),
                     sessionAudioStore = SessionAudioStore(appContext),
                     fluencyDrillStore = FluencyDrillStore(appContext),
-                    accuracyDrillStore = AccuracyDrillStore(appContext)
+                    accuracyDrillStore = AccuracyDrillStore(appContext),
+                    vocabularyBookStore = VocabularyBookStore(appContext),
+                    monthlyCostCapStore = monthlyCostCapStore,
+                    monthlyCostCapGuard = monthlyCostCapGuard
                 )
             }
         }
@@ -196,12 +211,42 @@ private fun VocaLabAuthenticatedShell(
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val showQuotaLedger by viewModel.showQuotaLedger.collectAsStateWithLifecycle()
+    val showVocabularyBook by viewModel.showVocabularyBook.collectAsStateWithLifecycle()
     val fluencyDrillSession by viewModel.fluencyDrillSession.collectAsStateWithLifecycle()
     val accuracyDrillSession by viewModel.accuracyDrillSession.collectAsStateWithLifecycle()
+    val vocabularyStudySession by viewModel.vocabularyStudySession.collectAsStateWithLifecycle()
     val isDrillOverlayOpen = (fluencyDrillSession != null || accuracyDrillSession != null) && selectedTab == MainTab.ACCENT
     val isQuotaLedgerOpen = showQuotaLedger && selectedTab == MainTab.PROFILE
-    val hidePrimaryChrome = isDrillOverlayOpen || isQuotaLedgerOpen
+    val isVocabularyBookOpen = showVocabularyBook && selectedTab == MainTab.PROFILE && !isQuotaLedgerOpen
+    val isVocabularyStudyOpen = vocabularyStudySession != null && isVocabularyBookOpen
+    val hidePrimaryChrome = isDrillOverlayOpen || isQuotaLedgerOpen || isVocabularyBookOpen
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val costCapViolation by viewModel.costCapViolation.collectAsStateWithLifecycle()
+
+    costCapViolation?.let { violation ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCostCapViolation() },
+            title = { Text("月度费用已达上限") },
+            text = { Text(violation.message) },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.openMonthlyCostCapSettings() },
+                    modifier = Modifier.testTag("cost_cap_alert_open_settings_button")
+                ) {
+                    Text("去设置调整")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissCostCapViolation() },
+                    modifier = Modifier.testTag("cost_cap_alert_dismiss_button")
+                ) {
+                    Text("知道了")
+                }
+            },
+            modifier = Modifier.testTag("cost_cap_exceeded_dialog")
+        )
+    }
 
     LaunchedEffect(openEarTrainingTrigger) {
         if (openEarTrainingTrigger > 0) {
@@ -211,6 +256,10 @@ private fun VocaLabAuthenticatedShell(
 
     BackHandler(enabled = isQuotaLedgerOpen) {
         viewModel.closeQuotaLedger()
+    }
+
+    BackHandler(enabled = isVocabularyBookOpen && !isVocabularyStudyOpen) {
+        viewModel.closeVocabularyBook()
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -230,14 +279,14 @@ private fun VocaLabAuthenticatedShell(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                if (!isDrillOverlayOpen) {
+                if (!isDrillOverlayOpen && !isVocabularyStudyOpen) {
                     TopAppBar(
                         title = {
                             Text(
-                                text = if (isQuotaLedgerOpen) {
-                                    "额度与费用"
-                                } else {
-                                    when (selectedTab) {
+                                text = when {
+                                    isQuotaLedgerOpen -> "额度与费用"
+                                    isVocabularyBookOpen -> "生词本"
+                                    else -> when (selectedTab) {
                                         MainTab.ACCENT -> "VocaLab"
                                         MainTab.DIALOGUE -> "情景对话"
                                         MainTab.EAR_TRAINING -> "磨耳朵"
@@ -252,6 +301,16 @@ private fun VocaLabAuthenticatedShell(
                                 IconButton(
                                     onClick = { viewModel.closeQuotaLedger() },
                                     modifier = Modifier.testTag("quota_ledger_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "返回复习"
+                                    )
+                                }
+                            } else if (isVocabularyBookOpen) {
+                                IconButton(
+                                    onClick = { viewModel.closeVocabularyBook() },
+                                    modifier = Modifier.testTag("vocabulary_book_back_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -360,14 +419,24 @@ private fun VocaLabAuthenticatedShell(
                             MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
                             MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
                             MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
-                            MainTab.PROFILE -> if (isQuotaLedgerOpen) {
-                                QuotaLedgerScreen(viewModel = viewModel)
-                            } else {
-                                ProfileScreen(
+                            MainTab.PROFILE -> when {
+                                isQuotaLedgerOpen -> QuotaLedgerScreen(viewModel = viewModel)
+                                isVocabularyBookOpen && vocabularyStudySession != null -> {
+                                    vocabularyStudySession?.let { activeSession ->
+                                        VocabularyStudyOverlay(
+                                            session = activeSession,
+                                            viewModel = viewModel,
+                                            onExit = { viewModel.exitVocabularyStudy() }
+                                        )
+                                    }
+                                }
+                                isVocabularyBookOpen -> VocabularyBookScreen(viewModel = viewModel)
+                                else -> ProfileScreen(
                                     userDisplayName = userDisplayName,
                                     userEmail = userEmail,
                                     viewModel = viewModel,
                                     onOpenQuotaLedger = { viewModel.openQuotaLedger() },
+                                    onOpenVocabularyBook = { viewModel.openVocabularyBook() },
                                     onSignOut = {
                                         signOutUser(
                                             credentialManager = credentialManager,

@@ -1,5 +1,6 @@
 package com.example.data.audio
 
+import com.example.core.MonthlyCostCapGuard
 import com.example.data.model.AccentType
 import com.example.data.model.PhraseLevel
 import com.example.data.model.PracticePhrase
@@ -226,5 +227,78 @@ class EarTrainingPreloaderTest {
         assertEquals(0, preloader.state.value.cachedCount)
         assertFalse(preloader.state.value.isAllCached)
         assertEquals(EarTrainingPreloadStatus.IDLE, preloader.state.value.status)
+    }
+
+    @Test
+    fun `stops at current phrase when monthly cost cap is exceeded, preserves cached audio, and resumes after cap raised`() = runTest {
+        val cache = TtsAudioCache(
+            cacheDir = File(tempFolder.root, "tts_audio_cache"),
+            maxBytes = 10L * 1024L * 1024L,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val phrases = listOf(
+            testPhrase("p1", "Already cached."),
+            testPhrase("p2", "Downloads and hits cap."),
+            testPhrase("p3", "Blocked by cap."),
+            testPhrase("p4", "Never attempted.")
+        )
+        cache.put(
+            earTrainingPhraseCacheKey("p1", AccentType.US.code, "Already cached."),
+            byteArrayOf(1, 2, 3),
+            "audio/L16;codec=pcm;rate=24000"
+        )
+
+        var capUsd = 0.01
+        val guard = MonthlyCostCapGuard(capProvider = { capUsd })
+        val calls = mutableListOf<String>()
+
+        val preloader = EarTrainingPreloader(
+            scope = this,
+            ttsCache = cache,
+            synthesizePhrase = { phrase, _ ->
+                calls.add(phrase.id)
+                guard.requireWithinCap()
+                // p2 succeeds and incurs $0.015, pushing month spend over $0.01 cap
+                guard.recordPendingUsage(id = "usage_${phrase.id}", costUsd = 0.015)
+                CachedAudioEntry(
+                    bytes = phrase.id.toByteArray(),
+                    mimeType = "audio/L16;codec=pcm;rate=24000"
+                )
+            }
+        )
+
+        preloader.startPreload(EarTrainingCategory.WORK, AccentType.US, phrases)
+        advanceUntilIdle()
+
+        // p1 was cached (skipped), p2 downloaded and pushed over cap, p3 triggered guard and stopped loop; p4 never called
+        assertEquals(listOf("p2", "p3"), calls)
+        val paused = preloader.state.value
+        assertEquals(EarTrainingPreloadStatus.PAUSED_BY_COST_CAP, paused.status)
+        assertTrue(paused.isPausedByCostCap)
+        assertEquals(4, paused.totalCount)
+        assertEquals(2, paused.cachedCount)
+        assertTrue(paused.failedPhraseIds.isEmpty())
+        assertTrue(paused.lastErrorMessage.orEmpty().contains("$0.015"))
+        assertTrue(paused.lastErrorMessage.orEmpty().contains("$0.01"))
+        // Already cached phrases remain on disk
+        assertTrue(cache.containsSync(earTrainingPhraseCacheKey("p1", AccentType.US.code, "Already cached.")))
+        assertTrue(cache.containsSync(earTrainingPhraseCacheKey("p2", AccentType.US.code, "Downloads and hits cap.")))
+        assertFalse(cache.containsSync(earTrainingPhraseCacheKey("p3", AccentType.US.code, "Blocked by cap.")))
+        assertFalse(cache.containsSync(earTrainingPhraseCacheKey("p4", AccentType.US.code, "Never attempted.")))
+
+        // Raise cap and resume -> only p3 and p4 are downloaded
+        capUsd = 6.0
+        preloader.clearCostCapPause()
+        assertEquals(EarTrainingPreloadStatus.IDLE, preloader.state.value.status)
+
+        calls.clear()
+        preloader.startPreload(EarTrainingCategory.WORK, AccentType.US, phrases)
+        advanceUntilIdle()
+
+        assertEquals(listOf("p3", "p4"), calls)
+        val completed = preloader.state.value
+        assertEquals(EarTrainingPreloadStatus.COMPLETED, completed.status)
+        assertEquals(4, completed.cachedCount)
+        assertTrue(completed.isAllCached)
     }
 }

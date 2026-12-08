@@ -8,6 +8,7 @@ import android.media.PlaybackParams
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.core.MonthlyCostCapExceededException
 import com.example.data.model.AccentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -168,6 +169,8 @@ class AudioPlayerManager(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: MonthlyCostCapExceededException) {
+                Log.i(TAG, "Streaming TTS blocked by monthly cost cap: ${e.message}")
             } catch (e: Exception) {
                 Log.e(TAG, "Streaming AudioTrack playback error", e)
                 onError("Gemini TTS 合成失败：${e.localizedMessage ?: "请检查网络或切换系统朗读"}")
