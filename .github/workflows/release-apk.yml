@@ -6,23 +6,46 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'release 正式发布；preview 仅生成签名 APK 供仓库成员下载'
+        type: choice
+        required: false
+        default: release
+        options:
+          - release
+          - preview
       build_aab:
-        description: '同时构建 Google Play AAB 包 (bundleRelease)'
+        description: '正式发布时同时构建 AAB（预览固定仅 APK）'
         required: false
         default: true
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-release:
+    if: >-
+      github.repository == 'caikaidev/VocalLab' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        ((inputs.mode == 'preview' && github.ref == 'refs/heads/main' && github.event.repository.private == true) ||
+         ((inputs.mode == 'release' || inputs.mode == '') &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))))
+    outputs:
+      staging: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+      tag: ${{ steps.release_assets.outputs.release_tag }}
+      title: ${{ steps.release_assets.outputs.release_name }}
+      apk: ${{ steps.release_assets.outputs.apk_filename }}
+      size: ${{ steps.release_assets.outputs.apk_size }}
     name: Build Signed Release APK (1Password)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Verify 1Password token
         env:
@@ -51,7 +74,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           OP_ITEM_NAME: ${{ vars.OP_ITEM_NAME || 'release-signing' }}
           OP_VAULT: ${{ vars.OP_VAULT }}
-          BUILD_AAB: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.build_aab == true }}
+          BUILD_AAB: ${{ inputs.mode != 'preview' && (startsWith(github.ref, 'refs/tags/v') || inputs.build_aab == true) }}
         run: |
           set -euo pipefail
           umask 077
@@ -383,21 +406,69 @@ jobs:
             echo "apk_size=${APK_SIZE}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Upload signed preview APK
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        id: preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-preview-apk-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-assets/${{ steps.release_assets.outputs.apk_filename }}
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Summarize signed preview
+        if: steps.preview.outcome == 'success'
+        env:
+          ARTIFACT_URL: ${{ steps.preview.outputs.artifact-url }}
+        run: |
+          {
+            echo "### 签名预览 APK"
+            printf ' - 源 ref：`%s`\n' "$GITHUB_REF"
+            printf ' - 源提交：`%s`\n' "$GITHUB_SHA"
+            echo "- [下载签名 APK 压缩包（保留 3 天）](${ARTIFACT_URL})"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage formal release assets
+        if: github.event_name == 'push' || inputs.mode == 'release' || inputs.mode == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/release-assets/*.apk
+            ${{ runner.temp }}/release-assets/*.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build-release
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == ''))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download formal release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-release.outputs.staging }}
+          path: ${{ runner.temp }}/release-assets
+
       - name: Publish GitHub Release (Direct APK Download)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release_assets.outputs.release_tag }}
-          name: ${{ steps.release_assets.outputs.release_name }}
+          tag_name: ${{ needs.build-release.outputs.tag }}
+          name: ${{ needs.build-release.outputs.title }}
           generate_release_notes: true
           files: ${{ runner.temp }}/release-assets/*
 
       - name: Write Direct APK Download Link to Summary
         run: |
-          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.release_assets.outputs.release_tag }}/${{ steps.release_assets.outputs.apk_filename }}"
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ steps.release_assets.outputs.release_tag }}"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ needs.build-release.outputs.tag }}/${{ needs.build-release.outputs.apk }}"
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ needs.build-release.outputs.tag }}"
           {
             echo "### 正式版 APK 直链下载（非压缩包）"
-            echo "- 文件名：\`${{ steps.release_assets.outputs.apk_filename }}\`（大小：${{ steps.release_assets.outputs.apk_size }}）"
+            echo "- 文件名：\`${{ needs.build-release.outputs.apk }}\`（大小：${{ needs.build-release.outputs.size }}）"
             echo "- [点击直接下载 APK](${DOWNLOAD_URL})"
             echo "- [查看 GitHub Release 页面](${RELEASE_URL})"
           } >> "$GITHUB_STEP_SUMMARY"
