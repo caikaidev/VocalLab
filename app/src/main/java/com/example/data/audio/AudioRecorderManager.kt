@@ -30,7 +30,7 @@ data class RecordedAudio(
     val durationSeconds: Double
 )
 
-class AudioRecorderManager {
+class AudioRecorderManager(private val maxRecordSeconds: Double = MAX_RECORD_SECONDS) {
     private val _amplitude = MutableStateFlow(0f)
     val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
 
@@ -112,7 +112,7 @@ class AudioRecorderManager {
                         _amplitude.value = (rms / 8500f).coerceIn(0.04f, 1f)
                         val elapsed = totalSamples.toDouble() / SAMPLE_RATE_HZ
                         _durationSeconds.value = elapsed.toFloat()
-                        if (elapsed >= MAX_RECORD_SECONDS) {
+                        if (elapsed >= maxRecordSeconds) {
                             activeRecording = false
                             hitLimit = true
                             break
