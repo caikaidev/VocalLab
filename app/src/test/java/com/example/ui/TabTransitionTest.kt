@@ -60,18 +60,20 @@ class TabTransitionTest {
             rule.onNodeWithText("ACCENT:0").performClick()
             rule.onNodeWithText("line-8").performScrollTo()
             rule.onNodeWithText("offset=0").assertDoesNotExist()
-            rule.mainClock.autoAdvance = false
+            // Deliver a burst in a single UI turn, before recomposition or indicator animation.
+            val taps = listOf(MainTab.EAR_TRAINING, MainTab.PROFILE, MainTab.ACCENT, MainTab.DIALOGUE).map { tab ->
+                rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").fetchSemanticsNode()
+                    .config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!
+            }
+            rule.runOnIdle { taps.forEach { it() } }
+            rule.onNodeWithTag("nav_tab_dialogue").assertIsSelected()
             repeat(2) {
                 for (tab in listOf(MainTab.EAR_TRAINING, MainTab.PROFILE, MainTab.DIALOGUE, MainTab.ACCENT)) {
-                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performSemanticsAction(
-                        androidx.compose.ui.semantics.SemanticsActions.OnClick
-                    )
-                    rule.mainClock.advanceTimeBy(48)
+                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performClick()
                     rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").assertIsSelected()
                     rule.onNodeWithText("${tab.name}:${if (tab == MainTab.ACCENT) 1 else 0}").assertExists()
                 }
             }
-            rule.mainClock.autoAdvance = true
             rule.onNodeWithText("offset=0").assertDoesNotExist()
             rule.onNodeWithText("打开设置").performClick()
             rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
