@@ -1,0 +1,19 @@
+{
+  "format": "shiju-lesson-v1",
+  "title": "IKEA｜固定家具",
+  "source_url": "https://www.ikea.com/gb/en/campaigns/secure-it-pub10077d91/",
+  "text": "Furniture must be securely attached to the wall.\nPlace heavy objects in the lowest drawers.",
+  "lesson": {
+    "speaking": [
+      {
+        "question": "How would you explain the two tips to someone at home, and why do they matter?",
+        "hint": "先讲固定家具，再讲重的东西放哪。"
+      }
+    ],
+    "expressions": [
+      {
+        "example": "First, we should…"
+      }
+    ]
+  }
+}
