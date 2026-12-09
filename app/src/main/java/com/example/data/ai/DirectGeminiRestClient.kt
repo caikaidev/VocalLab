@@ -41,6 +41,15 @@ internal fun buildConnectionTestHttpErrorMessage(statusCode: Int): String = when
 }
 
 internal const val CONNECTION_TEST_NETWORK_ERROR_MESSAGE = "网络不通或地址不可达"
+internal const val RELAY_TOKEN_INVALID_MESSAGE = "中转令牌无效"
+internal const val RELAY_ONLY_CONNECTION_SUCCESS_MESSAGE =
+    "中转可达、令牌有效；未填 Gemini Key，Gemini 模型调用不可用"
+
+data class ConnectionTestResult(
+    val latencyMs: Long,
+    val isRelayOnly: Boolean = false,
+    val message: String? = null
+)
 
 internal fun buildHttpErrorMessage(
     statusCode: Int,
@@ -135,7 +144,10 @@ class DirectGeminiRestClient(
         val url = resolveGeminiEndpointUrl(profile.baseUrl, GEMINI_API_PATH_PREFIX)
         val builder = Request.Builder()
             .url(url)
-            .addHeader("x-goog-api-key", profile.apiKey.trim())
+        val apiKey = profile.apiKey.trim()
+        if (apiKey.isNotEmpty()) {
+            builder.addHeader("x-goog-api-key", apiKey)
+        }
         val token = profile.effectiveRelayToken
         if (token != null) {
             builder.addHeader(RELAY_TOKEN_HEADER, token)
@@ -145,12 +157,14 @@ class DirectGeminiRestClient(
 
     /**
      * Lightweight connection check (`GET {baseUrl}/v1beta/models`) for T59.
+     * Supports relay-only probe when `apiKey` is blank but custom `baseUrl` and `relayToken` are configured.
      * Does not consume generation tokens, does not count toward T45 monthly cost cap,
      * and never mutates saved profiles.
      */
-    suspend fun testConnection(profile: ServiceProfile): Result<Long> {
+    suspend fun testConnection(profile: ServiceProfile): Result<ConnectionTestResult> {
         val cleanedKey = profile.apiKey.trim()
-        if (cleanedKey.isBlank()) {
+        val isRelayOnlyProbe = cleanedKey.isBlank() && profile.hasCustomRelayConfig
+        if (cleanedKey.isBlank() && !isRelayOnlyProbe) {
             return Result.failure(IllegalArgumentException("API Key 不能为空"))
         }
         val effectiveProfile = profile.copy(apiKey = cleanedKey)
@@ -162,8 +176,32 @@ class DirectGeminiRestClient(
                     val call = httpClient.newCall(request)
                     try {
                         call.execute().use { response ->
-                            if (response.code == 200) {
-                                Result.success(System.currentTimeMillis() - startMs)
+                            val latencyMs = System.currentTimeMillis() - startMs
+                            if (isRelayOnlyProbe) {
+                                if (response.code == 401) {
+                                    Result.failure(
+                                        DirectGeminiHttpException(
+                                            statusCode = response.code,
+                                            message = RELAY_TOKEN_INVALID_MESSAGE
+                                        )
+                                    )
+                                } else {
+                                    Result.success(
+                                        ConnectionTestResult(
+                                            latencyMs = latencyMs,
+                                            isRelayOnly = true,
+                                            message = RELAY_ONLY_CONNECTION_SUCCESS_MESSAGE
+                                        )
+                                    )
+                                }
+                            } else if (response.code == 200) {
+                                Result.success(
+                                    ConnectionTestResult(
+                                        latencyMs = latencyMs,
+                                        isRelayOnly = false,
+                                        message = null
+                                    )
+                                )
                             } else {
                                 Result.failure(
                                     DirectGeminiHttpException(
@@ -190,18 +228,15 @@ class DirectGeminiRestClient(
         }
     }
 
-    suspend fun testProfileConnection(profileType: ServiceProfileType): Result<Long> =
+    suspend fun testProfileConnection(profileType: ServiceProfileType): Result<ConnectionTestResult> =
         testConnection(resolveProfile(profileType))
 
     suspend fun verifyApiKey(
         apiKey: String? = null,
         profileType: ServiceProfileType = ServiceProfileType.TEXT
-    ): Result<Long> {
+    ): Result<ConnectionTestResult> {
         val baseProfile = resolveProfile(profileType)
         val cleaned = apiKey?.trim()?.ifBlank { null } ?: baseProfile.apiKey.trim()
-        if (cleaned.isBlank()) {
-            return Result.failure(IllegalArgumentException("API Key 不能为空"))
-        }
         return testConnection(baseProfile.copy(apiKey = cleaned))
     }
 

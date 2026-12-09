@@ -60,6 +60,9 @@ data class ServiceProfile(
     val hasRelayToken: Boolean
         get() = effectiveRelayToken != null
 
+    val hasCustomRelayConfig: Boolean
+        get() = hasCustomBaseUrl && hasRelayToken
+
     val hasApiKey: Boolean
         get() = apiKey.trim().isNotEmpty()
 }
