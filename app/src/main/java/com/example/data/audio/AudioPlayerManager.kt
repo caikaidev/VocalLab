@@ -94,7 +94,7 @@ class AudioPlayerManager(
     private val _playingKey = MutableStateFlow<String?>(null)
     val playingKey: StateFlow<String?> = _playingKey.asStateFlow()
 
-    private val focus = SpeechPlaybackFocus.process(appContext)
+    internal var focus = SpeechPlaybackFocus.process(appContext)
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var lease: Any? = null
     private var prepared: Any? = null
