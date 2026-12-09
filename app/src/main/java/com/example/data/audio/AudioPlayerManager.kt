@@ -117,7 +117,7 @@ class AudioPlayerManager(
         stop()
         val token = begin(key, onError) ?: return
         prepared = token
-        playJob = scope.launch {
+        preparationJob = scope.launch {
             try { block { lease === token } }
             finally { if (prepared === token) finish(token) }
         }
@@ -135,6 +135,7 @@ class AudioPlayerManager(
         main.post { if (id != null && utterance == id) lease?.let(::finish) }
     }
 
+    private var preparationJob: Job? = null
     private var playJob: Job? = null
     @Volatile
     private var activeTrack: AudioTrack? = null
@@ -311,21 +312,21 @@ class AudioPlayerManager(
             }
             mediaPlayer = mp
             withContext(Dispatchers.Main.immediate) {
-            activeMediaPlayer = mp
-            activeMediaPlayerCompletion = completion
+                activeMediaPlayer = mp
+                activeMediaPlayerCompletion = completion
 
-            if (speed != 1.0f) {
-                runCatching {
-                    mp.playbackParams = PlaybackParams()
-                        .setSpeed(speed)
-                        .setPitch(1.0f)
-                }.onFailure { err ->
-                    Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                if (speed != 1.0f) {
+                    runCatching {
+                        mp.playbackParams = PlaybackParams()
+                            .setSpeed(speed)
+                            .setPitch(1.0f)
+                    }.onFailure { err ->
+                        Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                    }
                 }
-            }
-            if (!mp.isPlaying) {
-                mp.start()
-            }
+                if (!mp.isPlaying) {
+                    mp.start()
+                }
             }
             val ok = completion.await()
             if (!ok && currentCoroutineContext().isActive) {
@@ -517,6 +518,8 @@ class AudioPlayerManager(
     fun stop() {
         utterance = null
         lease?.let(::finish)
+        preparationJob?.cancel()
+        preparationJob = null
         playJob?.cancel()
         playJob = null
         try {
