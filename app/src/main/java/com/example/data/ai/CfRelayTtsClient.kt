@@ -4,6 +4,7 @@ import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
 import com.example.core.ServiceProfile
 import com.example.core.ServiceProfileType
 import com.example.core.defaultServiceProfile
+import com.example.data.model.AccentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -20,6 +21,7 @@ import java.util.concurrent.TimeUnit
 
 const val CF_RELAY_MISSING_BASE_URL_MESSAGE = "尚未填写中转地址，请到设置页填写"
 internal const val CF_RELAY_TTS_PATH = "/tts"
+internal const val CF_RELAY_UK_SPEAKER = "athena"
 private const val CF_RELAY_TTS_TIMEOUT_MS = 30_000L
 private const val CF_RELAY_ERROR_SUMMARY_MAX_CHARS = 180
 private val CF_JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -103,10 +105,14 @@ class CfRelayTtsClient(
 
     internal fun buildTtsRequest(
         text: String,
+        accent: AccentType = AccentType.US,
         ttsProfile: ServiceProfile = ttsProfileProvider()
     ): Request {
         val url = resolveCfRelayTtsUrl(ttsProfile.baseUrl)
         val bodyJson = JSONObject().put("text", text)
+        if (accent == AccentType.UK) {
+            bodyJson.put("speaker", CF_RELAY_UK_SPEAKER)
+        }
         val builder = Request.Builder()
             .url(url)
             .addHeader("Content-Type", "application/json")
@@ -119,12 +125,15 @@ class CfRelayTtsClient(
             .build()
     }
 
-    suspend fun synthesizeSpeech(text: String): CfRelayTtsAudio {
+    suspend fun synthesizeSpeech(
+        text: String,
+        accent: AccentType = AccentType.US
+    ): CfRelayTtsAudio {
         val cleanedText = text.trim()
         if (cleanedText.isEmpty()) {
             throw CfRelayTtsException("待合成文本为空")
         }
-        val request = buildTtsRequest(cleanedText)
+        val request = buildTtsRequest(cleanedText, accent = accent)
         return withTimeout(CF_RELAY_TTS_TIMEOUT_MS) {
             withContext(Dispatchers.IO) {
                 val call = httpClient.newCall(request)
