@@ -2,6 +2,11 @@ package com.example.ui
 
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -41,19 +46,31 @@ class TabTransitionTest {
                         PrimaryNavigationBar(tab) { tab = it }
                         MainTabPage(holder, tab) {
                             var position by rememberSaveable { mutableIntStateOf(0) }
+                            val scroll = rememberScrollState()
                             Button(onClick = { position++ }) { Text("${tab.name}:$position") }
+                            Text("offset=${scroll.value}")
+                            Column(Modifier.height(65.dp).verticalScroll(scroll)) {
+                                repeat(16) { Text("line-$it", Modifier.height(30.dp)) }
+                            }
                         }
                         Button(onClick = { settings = true }) { Text("打开设置") }
                     }
                 }
             }
             rule.onNodeWithText("ACCENT:0").performClick()
+            rule.onNodeWithText("line-8").performScrollTo()
+            rule.onNodeWithText("offset=0").assertDoesNotExist()
+            rule.mainClock.autoAdvance = false
             repeat(2) {
                 for (tab in listOf(MainTab.EAR_TRAINING, MainTab.PROFILE, MainTab.DIALOGUE, MainTab.ACCENT)) {
-                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performClick().assertIsSelected()
+                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performClick()
+                    rule.mainClock.advanceTimeByFrame()
+                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").assertIsSelected()
                     rule.onNodeWithText("${tab.name}:${if (tab == MainTab.ACCENT) 1 else 0}").assertExists()
                 }
             }
+            rule.mainClock.autoAdvance = true
+            rule.onNodeWithText("offset=0").assertDoesNotExist()
             rule.onNodeWithText("打开设置").performClick()
             rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
             rule.onNodeWithText("ACCENT:1").assertExists()
