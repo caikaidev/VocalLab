@@ -6,6 +6,7 @@ import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
 import com.example.core.ServiceProfile
 import com.example.core.ServiceProfileStore
 import com.example.core.ServiceProfileType
+import com.example.data.model.AccentType
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -84,6 +85,7 @@ class CfRelayTtsClientTest {
         withToken.body!!.writeTo(bodyBuffer)
         val parsedBody = JSONObject(bodyBuffer.readUtf8())
         assertEquals("Hello from CF Worker.", parsedBody.getString("text"))
+        assertFalse(parsedBody.has("speaker"))
 
         val withoutToken = client.buildTtsRequest(
             text = "No token needed.",
@@ -95,6 +97,78 @@ class CfRelayTtsClientTest {
         assertEquals("POST", withoutToken.method)
         assertEquals("https://relay.example.workers.dev/tts", withoutToken.url.toString())
         assertNull(withoutToken.header(RELAY_TOKEN_HEADER))
+    }
+
+    @Test
+    fun `buildTtsRequest includes speaker athena for UK accent and omits speaker for US accent`() {
+        val client = CfRelayTtsClient()
+        val profile = ServiceProfile(
+            baseUrl = "https://relay.example.workers.dev/",
+            relayToken = "cf-secret"
+        )
+
+        val ukRequest = client.buildTtsRequest(
+            text = "Mind the gap.",
+            accent = AccentType.UK,
+            ttsProfile = profile
+        )
+        val ukBodyBuffer = Buffer()
+        ukRequest.body!!.writeTo(ukBodyBuffer)
+        val ukJson = JSONObject(ukBodyBuffer.readUtf8())
+        assertEquals("Mind the gap.", ukJson.getString("text"))
+        assertEquals(CF_RELAY_UK_SPEAKER, ukJson.getString("speaker"))
+
+        val usRequest = client.buildTtsRequest(
+            text = "Take it easy.",
+            accent = AccentType.US,
+            ttsProfile = profile
+        )
+        val usBodyBuffer = Buffer()
+        usRequest.body!!.writeTo(usBodyBuffer)
+        val usJson = JSONObject(usBodyBuffer.readUtf8())
+        assertEquals("Take it easy.", usJson.getString("text"))
+        assertFalse(usJson.has("speaker"))
+    }
+
+    @Test
+    fun `synthesizeSpeech sends speaker athena for UK and omits speaker for US in HTTP request body`() = runTest {
+        val capturedBodies = mutableListOf<JSONObject>()
+        val mp3Bytes = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 4, 5, 6)
+        val mockHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val buf = Buffer()
+                req.body!!.writeTo(buf)
+                capturedBodies.add(JSONObject(buf.readUtf8()))
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "audio/mpeg")
+                    .body(mp3Bytes.toResponseBody("audio/mpeg".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val client = CfRelayTtsClient(
+            ttsProfileProvider = {
+                ServiceProfile(
+                    baseUrl = "https://aura-tts.example.workers.dev",
+                    relayToken = "tok-xyz"
+                )
+            },
+            httpClientOverride = mockHttpClient
+        )
+
+        client.synthesizeSpeech("  British accent test.  ", AccentType.UK)
+        client.synthesizeSpeech("  American accent test.  ", AccentType.US)
+
+        assertEquals(2, capturedBodies.size)
+        assertEquals("British accent test.", capturedBodies[0].getString("text"))
+        assertEquals("athena", capturedBodies[0].getString("speaker"))
+        assertEquals("American accent test.", capturedBodies[1].getString("text"))
+        assertFalse(capturedBodies[1].has("speaker"))
     }
 
     @Test
