@@ -21,6 +21,10 @@ internal const val KEY_TTS_API_KEY = "tts_api_key"
 internal const val KEY_TTS_MODEL = "tts_model"
 internal const val KEY_TTS_RELAY_TOKEN = "tts_relay_token"
 
+internal const val INVALID_CREDENTIAL_MESSAGE = "密钥或中转令牌含空格、换行或不支持的字符，请检查后重试。"
+
+internal fun isValidCredential(value: String): Boolean = value.trim().all { it in '!'..'~' }
+
 enum class ServiceProfileType {
     TEXT,
     TTS
@@ -153,6 +157,9 @@ class ServiceProfileStore internal constructor(
             return validation
         }
         val normalizedBaseUrl = (validation as RelayBaseUrlValidation.Valid).normalizedBaseUrl
+        if (!isValidCredential(rawApiKey) || !isValidCredential(rawRelayToken.orEmpty())) {
+            return RelayBaseUrlValidation.Invalid(INVALID_CREDENTIAL_MESSAGE)
+        }
         val cleanedKey = rawApiKey.trim()
         val cleanedModel = rawModel.trim()
         val cleanedToken = rawRelayToken?.trim()?.ifEmpty { null }
@@ -231,6 +238,9 @@ class ServiceProfileStore internal constructor(
             return validation
         }
         val normalizedBaseUrl = (validation as RelayBaseUrlValidation.Valid).normalizedBaseUrl
+        if (!isValidCredential(rawApiKey) || !isValidCredential(rawRelayToken.orEmpty())) {
+            return RelayBaseUrlValidation.Invalid(INVALID_CREDENTIAL_MESSAGE)
+        }
         val cleanedKey = rawApiKey.trim()
         val cleanedModel = rawModel.trim()
         val cleanedToken = rawRelayToken?.trim()?.ifEmpty { null }

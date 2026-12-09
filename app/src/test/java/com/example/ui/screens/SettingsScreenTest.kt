@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -210,6 +211,45 @@ class SettingsScreenTest {
 
         composeRule.onNodeWithTag("confirm_clear_imported_phrases_button").performClick()
         assertTrue(clearedImported)
+    }
+
+    @Test
+    fun settingsSheet_invalidPastedKeyCannotReplaceBoundKey() {
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection.copy(keySource = KeySource.IN_APP_LOCAL, hasInAppKey = true, maskedKeyPreview = "••••"),
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = { error("Invalid draft reached storage") },
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
+        composeRule.onNodeWithTag("api_key_input_field").performScrollTo().performTextInput("synthetic\u200Bcredential")
+        composeRule.onNodeWithTag("save_api_key_button").assertIsNotEnabled()
+        composeRule.onNodeWithText(com.example.core.INVALID_CREDENTIAL_MESSAGE).assertExists()
     }
 
     @Test

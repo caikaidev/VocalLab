@@ -1,6 +1,8 @@
 package com.example.data.ai
 
 import android.util.Base64
+import com.example.core.INVALID_CREDENTIAL_MESSAGE
+import com.example.core.isValidCredential
 import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
 import com.example.core.ServiceProfile
 import com.example.core.ServiceProfileType
@@ -168,7 +170,14 @@ class DirectGeminiRestClient(
             return Result.failure(IllegalArgumentException("API Key 不能为空"))
         }
         val effectiveProfile = profile.copy(apiKey = cleanedKey)
-        val request = buildListModelsRequest(effectiveProfile)
+        if (!isValidCredential(cleanedKey) || !isValidCredential(profile.effectiveRelayToken.orEmpty())) {
+            return Result.failure(IllegalArgumentException(INVALID_CREDENTIAL_MESSAGE))
+        }
+        val request = try {
+            buildListModelsRequest(effectiveProfile)
+        } catch (_: IllegalArgumentException) {
+            return Result.failure(IllegalArgumentException("模型列表请求配置无效，请检查中转地址和凭据。"))
+        }
         val startMs = System.currentTimeMillis()
         return try {
             withTimeout(15_000L) {

@@ -30,6 +30,37 @@ import org.robolectric.annotation.Config
 class DirectGeminiRestClientRelayTest {
 
     @Test
+    fun `save and reopened legacy profile reject malformed headers without sending the request`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_legacy_probe_headers", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = ServiceProfileStore(prefs)
+        val base = "https://relay.invalid"
+        val good = "synthetic-credential-for-settings"
+        store.saveTextProfile(base, good, "", "synthetic-token")
+        val http = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        for (bad in listOf("synthetic\nvalue", "synthetic\u200Bvalue", "synthetic密钥")) {
+            val rejected = store.saveTextProfile(base, bad, "", null)
+            assertTrue(rejected is com.example.core.RelayBaseUrlValidation.Invalid)
+            assertEquals(good, store.resolveProfile(ServiceProfileType.TEXT).apiKey)
+            for (field in listOf(com.example.core.KEY_TEXT_API_KEY, com.example.core.KEY_TEXT_RELAY_TOKEN)) {
+                prefs.edit().putString(com.example.core.KEY_TEXT_API_KEY, good)
+                    .putString(com.example.core.KEY_TEXT_RELAY_TOKEN, "synthetic-token")
+                    .putString(field, bad).commit()
+                val reopened = ServiceProfileStore(prefs)
+                val client = DirectGeminiRestClient(profileProvider = reopened::resolveProfile, httpClientOverride = http)
+                val failure = client.verifyApiKey().exceptionOrNull()
+                assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, failure?.message)
+                assertNull(failure?.cause)
+                for (type in ServiceProfileType.entries) {
+                    val result = client.testProfileConnection(type)
+                    assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, result.exceptionOrNull()?.message)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `resolveGeminiEndpointUrl handles empty, trailing slash, and normal baseUrl`() {
         val generatePath = "$GEMINI_API_PATH_PREFIX/gemini-2.5-flash:generateContent"
         val ttsPath = "$GEMINI_API_PATH_PREFIX/gemini-2.5-flash-preview-tts:streamGenerateContent?alt=sse"
