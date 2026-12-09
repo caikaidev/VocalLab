@@ -356,7 +356,7 @@ class VocaLabViewModel(
         synthesizePhrase = { phrase, accent ->
             val settings = userSettings.value
             if (settings.ttsEngineEnum == TtsEngineMode.CF_RELAY) {
-                val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText)
+                val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText, accent)
                 CachedAudioEntry(
                     bytes = audio.audioBytes,
                     mimeType = audio.mimeType
@@ -1034,7 +1034,7 @@ class VocaLabViewModel(
                         }
                     }
                 ) {
-                    val audio = cfRelayTtsClient.synthesizeSpeech(text)
+                    val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
@@ -2791,7 +2791,7 @@ class VocaLabViewModel(
                         }
                     }
                 ) {
-                    val audio = cfRelayTtsClient.synthesizeSpeech(text)
+                    val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }

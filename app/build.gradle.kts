@@ -20,8 +20,8 @@ android {
     applicationId = "im.kaiye.vocalab"
     minSdk = 24
     targetSdk = 36
-    versionCode = 28
-    versionName = "3.20.3"
+    versionCode = 29
+    versionName = "3.20.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     resourceConfigurations += listOf("en", "zh", "zh-rCN")

@@ -810,7 +810,7 @@ class AndroidEarTrainingSpeechBackend(
         }
 
         if (engine == TtsEngineMode.CF_RELAY) {
-            val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText)
+            val audio = cfRelayTtsClient.synthesizeSpeech(phrase.englishText, accent)
             if (audio.audioBytes.isEmpty()) {
                 throw CfRelayTtsException("CF 中转 TTS 返回空音频")
             }
