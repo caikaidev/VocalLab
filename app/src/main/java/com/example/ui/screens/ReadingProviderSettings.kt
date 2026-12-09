@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.*
@@ -22,7 +24,7 @@ internal fun ReadingProviderSettings(store: ReadingStore, initial: ReadingProvid
     val profile = ReadingProfile(provider, secret.trim(), model.trim())
     val valid = provider == ReadingProvider.GEMINI || (profile.key.isNotBlank() && profile.model.isNotBlank())
     AlertDialog(onDismissRequest = close, title = { Text("复述反馈服务") }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             ReadingProvider.entries.forEach { item ->
                 TextButton(enabled = !testing, onClick = { provider = item }) {
                     Text((if (provider == item) "✓ " else "") + item.label)
