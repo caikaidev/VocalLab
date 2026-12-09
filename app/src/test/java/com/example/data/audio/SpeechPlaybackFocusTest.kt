@@ -56,6 +56,33 @@ class SpeechPlaybackFocusTest {
         } finally { player.release(); scope.cancel() }
     }
 
+    @Test fun platformDuckTransientAndLossPauseTheRealForegroundPlayer() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(AudioManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(manager)
+        val player = AudioPlayerManager(context)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            for (loss in listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS)) {
+                player.prepare(scope, "sample", { fail(it) }) { awaitCancellation() }
+                val request = shadow.lastAudioFocusRequest
+                assertTrue(request.audioFocusRequest.willPauseWhenDucked())
+                assertEquals(android.media.AudioAttributes.CONTENT_TYPE_SPEECH, request.audioFocusRequest.audioAttributes.contentType)
+                request.listener.onAudioFocusChange(loss)
+                assertNull(player.playingKey.value)
+                assertSame(request.audioFocusRequest, shadow.lastAbandonedAudioFocusRequest)
+                request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+                assertNull(player.playingKey.value)
+            }
+            shadow.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            var denied = false
+            player.prepare(scope, "sample", { denied = true }) { fail("started without focus") }
+            assertTrue(denied)
+            assertNull(player.playingKey.value)
+        } finally { player.release(); scope.cancel() }
+    }
+
     @Test fun deniedFocusDoesNotStartAndStaleCommandsExpire() {
         val focus = SpeechPlaybackFocus { null }
         val ticket = focus.newIntent()
