@@ -18,6 +18,20 @@ class ReadingLibraryTest {
     private val raw = """{"format":"shiju-lesson-v1","title":"Sample","text":"A public sentence.","source_url":"https://example.org/a","lesson":{"speaking":[{"question":"What happened?","hint":"Think about the ending"}]}}"""
     private fun store() = ReadingStore(ApplicationProvider.getApplicationContext<Context>(), UUID.randomUUID().toString())
 
+    @Test fun chooseOpenAiFromSavedReadingWithoutSendingAudio() {
+        val store = store()
+        store.save(raw)
+        compose.setContent { ReadingLibrary(store, { _, _ -> error("Unexpected model request") }) {} }
+        compose.onNodeWithText("Sample").performClick()
+        compose.onNodeWithText("复述服务 · Gemini").performScrollTo().performClick()
+        compose.onNodeWithText("OpenAI").performClick()
+        compose.onNode(hasSetTextAction() and hasText("OpenAI Key")).performTextInput("test-key")
+        compose.onNodeWithText("保存选择").performClick()
+        compose.onNodeWithText("复述服务 · OpenAI").assertExists()
+        assertEquals(ReadingProvider.OPENAI, store.selectedProvider())
+        assertEquals("test-key", store.profile(ReadingProvider.OPENAI).key)
+    }
+
     @Test fun duplicateKeepsDraftAndSecondSourceIsDistinct() {
         val store = store()
         val reading = store.save(raw)
