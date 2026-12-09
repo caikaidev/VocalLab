@@ -1,0 +1,19 @@
+{
+  "format": "shiju-lesson-v1",
+  "title": "Android｜弱网也能看",
+  "source_url": "https://developer.android.com/topic/architecture/data-layer/offline-first",
+  "text": "Remain usable without a reliable network connection\nAt a minimum, an offline-first app must be able to perform reads without network access.",
+  "lesson": {
+    "speaking": [
+      {
+        "question": "What should a chat app show when the network goes down, and why?",
+        "hint": "先说已缓存的内容，再说恢复连接后会怎样。"
+      }
+    ],
+    "expressions": [
+      {
+        "example": "When the network goes down, the app should still show…"
+      }
+    ]
+  }
+}
