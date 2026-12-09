@@ -35,14 +35,16 @@ data class RecordedAudio(
     val durationSeconds: Double
 )
 
-class AudioRecorderManager {
+class AudioRecorderManager(
+    private val maxRecordSeconds: Double = ACCENT_MAX_RECORD_SECONDS
+) {
     private val _amplitude = MutableStateFlow(0f)
     val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
 
     private val _durationSeconds = MutableStateFlow(0f)
     val durationSeconds: StateFlow<Float> = _durationSeconds.asStateFlow()
 
-    private val _maxDurationSeconds = MutableStateFlow(ACCENT_MAX_RECORD_SECONDS.toFloat())
+    private val _maxDurationSeconds = MutableStateFlow(maxRecordSeconds.toFloat())
     val maxDurationSeconds: StateFlow<Float> = _maxDurationSeconds.asStateFlow()
 
     private var recordJob: Job? = null
@@ -54,7 +56,7 @@ class AudioRecorderManager {
     @SuppressLint("MissingPermission")
     fun startRecording(
         scope: CoroutineScope,
-        maxDurationSeconds: Double = ACCENT_MAX_RECORD_SECONDS,
+        maxDurationSeconds: Double = maxRecordSeconds,
         onMaxDurationReached: () -> Unit = {},
         onError: (String) -> Unit
     ): Boolean {
@@ -62,7 +64,7 @@ class AudioRecorderManager {
         val maxSeconds = if (maxDurationSeconds.isFinite() && maxDurationSeconds > 0.0) {
             maxDurationSeconds
         } else {
-            ACCENT_MAX_RECORD_SECONDS
+            maxRecordSeconds
         }
 
         val minBufSize = AudioRecord.getMinBufferSize(
