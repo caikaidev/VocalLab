@@ -88,6 +88,7 @@ import com.example.data.audio.SessionAudioStore
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
+import com.example.ui.MainTabPage
 import com.example.ui.VocaLabViewModel
 import com.example.ui.screens.AccentStudioScreen
 import com.example.ui.screens.AuthScreen
@@ -269,17 +270,8 @@ private fun VocaLabAuthenticatedShell(
         }
     }
 
-    BackHandler(enabled = isQuotaLedgerOpen) {
-        viewModel.closeQuotaLedger()
-    }
-
-    BackHandler(enabled = isSettingsOpen) {
-        viewModel.closeSettings()
-    }
-
-    BackHandler(enabled = isVocabularyBookOpen && !isVocabularyStudyOpen) {
-        viewModel.closeVocabularyBook()
-    }
+    SecondaryBackNavigation(isQuotaLedgerOpen, isSettingsOpen, isVocabularyBookOpen && !isVocabularyStudyOpen,
+        viewModel::closeQuotaLedger, viewModel::closeSettings, viewModel::closeVocabularyBook)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val tabStateHolder = rememberSaveableStateHolder()
@@ -435,7 +427,7 @@ private fun VocaLabAuthenticatedShell(
                                     )
                                 }
                             )
-                            else -> tabStateHolder.SaveableStateProvider(selectedTab) {
+                            else -> MainTabPage(tabStateHolder, selectedTab) {
                                 when (selectedTab) {
                                     MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
                                     MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
@@ -507,4 +499,18 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector = when (tab) {
     MainTab.DIALOGUE -> if (selected) Icons.Rounded.Forum else Icons.Outlined.Forum
     MainTab.EAR_TRAINING -> if (selected) Icons.Rounded.Headphones else Icons.Outlined.Headphones
     MainTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
+}
+
+@Composable
+internal fun SecondaryBackNavigation(
+    quota: Boolean, settings: Boolean, vocabulary: Boolean,
+    closeQuota: () -> Unit, closeSettings: () -> Unit, closeVocabulary: () -> Unit
+) {
+    BackHandler(enabled = quota || settings || vocabulary) {
+        when {
+            quota -> closeQuota()
+            settings -> closeSettings()
+            else -> closeVocabulary()
+        }
+    }
 }
