@@ -14,15 +14,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.audio.AudioRecorderManager
-import com.example.ui.VocaLabViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ReadingLibrary(vm: VocaLabViewModel, close: () -> Unit) {
-    val store = vm.readingStore
+internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray, Reading) -> String, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var readings by remember { mutableStateOf(store.list()) }
@@ -116,7 +114,7 @@ internal fun ReadingLibrary(vm: VocaLabViewModel, close: () -> Unit) {
                     if (wav != null && !active) {
                         Text("本次录音已保存在本机")
                         Button(enabled = !busy, onClick = { work {
-                            val result = vm.readingFeedback(wav, reading)
+                            val result = getFeedback(wav, reading)
                             store.keepFeedback(reading.id, wav, result)
                             revision++
                         } }) { Text(if (busy) "处理中…" else "用当前录音获取反馈") }
