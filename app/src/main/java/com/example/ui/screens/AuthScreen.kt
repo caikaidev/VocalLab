@@ -63,6 +63,7 @@ import com.example.core.ServiceProfileType
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
 import com.example.core.signInAnonymouslyForDirectKey
+import com.example.data.ai.CONNECTION_TEST_NETWORK_ERROR_MESSAGE
 import com.example.data.ai.DirectGeminiRestClient
 import com.example.ui.ApiKeyTestState
 import com.example.ui.components.ApiKeyBindingBottomSheet
@@ -173,7 +174,7 @@ fun AuthScreen(
                             }
                             .onFailure { err ->
                                 keyTestState = ApiKeyTestState.Failed(
-                                    err.localizedMessage ?: "密钥验证失败，请检查网络连接或密钥权限。"
+                                    err.localizedMessage ?: CONNECTION_TEST_NETWORK_ERROR_MESSAGE
                                 )
                             }
                     }

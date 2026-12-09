@@ -168,6 +168,11 @@ data class WordFeedback(
     val tip: String
 )
 
+enum class ScoringMode(val code: String) {
+    GEMINI("GEMINI"),
+    CF_TRANSCRIBE("CF_TRANSCRIBE")
+}
+
 data class PronunciationReport(
     val targetText: String,
     val transcript: String,
@@ -178,8 +183,12 @@ data class PronunciationReport(
     val rhythmScore: Int,
     val summaryFeedback: String,
     val wordFeedbacks: List<WordFeedback>,
-    val usage: TokenUsageResult
-)
+    val usage: TokenUsageResult,
+    val scoringMode: ScoringMode = ScoringMode.GEMINI
+) {
+    val isCfTranscribeMode: Boolean
+        get() = scoringMode == ScoringMode.CF_TRANSCRIBE
+}
 
 data class DialogueTurn(
     val id: String,

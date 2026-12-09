@@ -1,8 +1,17 @@
 package com.example.ui.components
 
+import com.example.data.model.PracticeSession
 import java.util.Locale
+import kotlin.math.roundToInt
 
 const val INTELLIGIBLE_THRESHOLD = 0.9f
+const val CF_TRANSCRIBE_SESSION_MARKER = "【临时模式 · CF 识别】"
+
+fun PracticeSession.isCfTranscribeSession(): Boolean =
+    mode == "ACCENT" && summaryFeedback.startsWith(CF_TRANSCRIBE_SESSION_MARKER)
+
+fun PracticeSession.isGeminiAccentSession(): Boolean =
+    mode == "ACCENT" && !isCfTranscribeSession()
 
 data class IntelligibilityResult(
     val matchedWords: Int,
@@ -11,9 +20,32 @@ data class IntelligibilityResult(
 ) {
     val isUnderstood: Boolean
         get() = totalWords > 0 && matchedWords * 10L >= totalWords * 9L
+
+    val percent: Int
+        get() = (ratio * 100f).roundToInt().coerceIn(0, 100)
+}
+
+data class WordDiffToken(
+    val word: String,
+    val matched: Boolean
+)
+
+data class IntelligibilityDiffResult(
+    val intelligibility: IntelligibilityResult,
+    val wordDiffs: List<WordDiffToken>
+) {
+    val percent: Int
+        get() = intelligibility.percent
+
+    val isUnderstood: Boolean
+        get() = intelligibility.isUnderstood
+
+    val unmatchedWords: List<String>
+        get() = wordDiffs.filter { !it.matched }.map { it.word }
 }
 
 private val NON_WORD_CHAR_REGEX = Regex("[^\\p{L}\\p{N}]+")
+private val SURFACE_WORD_TOKEN_REGEX = Regex("[\\p{L}\\p{N}'\\u2019\\u2018]+")
 
 /**
  * Normalizes text into lowercase word tokens:
@@ -33,6 +65,17 @@ fun normalizeWordsForMatching(text: String): List<String> {
     return cleaned.split(' ')
 }
 
+private fun extractSurfaceAndNormalizedWords(text: String): List<Pair<String, String>> {
+    if (text.isBlank()) return emptyList()
+    val result = mutableListOf<Pair<String, String>>()
+    for (match in SURFACE_WORD_TOKEN_REGEX.findAll(text)) {
+        val surface = match.value.trim('\'', '\u2019', '\u2018')
+        val normalized = normalizeWordsForMatching(surface).firstOrNull() ?: continue
+        result.add(surface to normalized)
+    }
+    return result
+}
+
 /**
  * Computes word-level intelligibility between [targetText] and ASR [transcript].
  * Returns `null` when [transcript] is empty/blank or [targetText] has no matchable words.
@@ -49,7 +92,8 @@ fun computeIntelligibility(
     if (targetWords.isEmpty()) return null
 
     val transcriptWords = normalizeWordsForMatching(transcript)
-    val matched = longestCommonSubsequenceLength(targetWords, transcriptWords)
+    val matchedMask = computeLcsMatchedTargetMask(targetWords, transcriptWords)
+    val matched = matchedMask.count { it }
     val total = targetWords.size
     val ratio = matched.toFloat() / total.toFloat()
 
@@ -60,28 +104,77 @@ fun computeIntelligibility(
     )
 }
 
-private fun longestCommonSubsequenceLength(
+/**
+ * Computes intelligibility and per-word match status using the exact same LCS alignment
+ * as [computeIntelligibility], so CF temporary scoring and Gemini intelligibility share
+ * one single source of truth.
+ */
+fun computeIntelligibilityDiff(
+    targetText: String,
+    transcript: String
+): IntelligibilityDiffResult? {
+    if (transcript.isBlank()) return null
+
+    val surfacePairs = extractSurfaceAndNormalizedWords(targetText)
+    if (surfacePairs.isEmpty()) return null
+
+    val targetWords = surfacePairs.map { it.second }
+    val transcriptWords = normalizeWordsForMatching(transcript)
+    val matchedMask = computeLcsMatchedTargetMask(targetWords, transcriptWords)
+    val matchedCount = matchedMask.count { it }
+    val total = targetWords.size
+    val ratio = matchedCount.toFloat() / total.toFloat()
+
+    val diffs = surfacePairs.mapIndexed { index, (surface, _) ->
+        WordDiffToken(
+            word = surface,
+            matched = matchedMask[index]
+        )
+    }
+
+    return IntelligibilityDiffResult(
+        intelligibility = IntelligibilityResult(
+            matchedWords = matchedCount,
+            totalWords = total,
+            ratio = ratio
+        ),
+        wordDiffs = diffs
+    )
+}
+
+private fun computeLcsMatchedTargetMask(
     target: List<String>,
     transcript: List<String>
-): Int {
-    if (target.isEmpty() || transcript.isEmpty()) return 0
-    val cols = transcript.size
-    var prev = IntArray(cols + 1)
-    var curr = IntArray(cols + 1)
+): BooleanArray {
+    val n = target.size
+    val m = transcript.size
+    val matched = BooleanArray(n)
+    if (n == 0 || m == 0) return matched
 
-    for (i in target.indices) {
-        val targetWord = target[i]
-        curr[0] = 0
-        for (j in transcript.indices) {
-            curr[j + 1] = if (targetWord == transcript[j]) {
-                prev[j] + 1
+    val dp = Array(n + 1) { IntArray(m + 1) }
+    for (i in 1..n) {
+        val targetWord = target[i - 1]
+        for (j in 1..m) {
+            dp[i][j] = if (targetWord == transcript[j - 1]) {
+                dp[i - 1][j - 1] + 1
             } else {
-                maxOf(prev[j + 1], curr[j])
+                maxOf(dp[i - 1][j], dp[i][j - 1])
             }
         }
-        val tmp = prev
-        prev = curr
-        curr = tmp
     }
-    return prev[cols]
+
+    var i = n
+    var j = m
+    while (i > 0 && j > 0) {
+        if (target[i - 1] == transcript[j - 1]) {
+            matched[i - 1] = true
+            i -= 1
+            j -= 1
+        } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+            i -= 1
+        } else {
+            j -= 1
+        }
+    }
+    return matched
 }

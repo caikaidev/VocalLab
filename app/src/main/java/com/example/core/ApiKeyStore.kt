@@ -14,7 +14,8 @@ internal const val KEY_PUBLIC_KEY_ONBOARDING_DISMISSED = "public_key_onboarding_
 
 enum class AiRouteMode(val code: String, val labelZh: String, val badgeLabel: String) {
     FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI（自用推荐 · 授权登录）", "自用推荐"),
-    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（公开版默认）", "公开版默认");
+    AI_STUDIO_KEY("AI_STUDIO_KEY", "AI Studio Key 直连（公开版默认）", "公开版默认"),
+    CF_TRANSCRIBE("CF_TRANSCRIBE", "CF 识别（临时评分 · 仅转写可懂度）", "CF 识别");
 
     companion object {
         fun fromCode(raw: String?): AiRouteMode? = entries.firstOrNull { it.code == raw }

@@ -61,7 +61,7 @@ data class PhraseMastery(
 )
 
 fun computeMastery(attempts: List<PracticeSession>): PhraseMastery {
-    val accentAttempts = attempts.filter { it.mode == "ACCENT" }
+    val accentAttempts = attempts.filter { it.isGeminiAccentSession() }
     if (accentAttempts.isEmpty()) return PhraseMastery(MasteryStatus.NONE)
 
     val ordered = accentAttempts.sortedWith(

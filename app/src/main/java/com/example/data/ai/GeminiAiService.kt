@@ -395,6 +395,10 @@ class GeminiAiService(
         profileType: ServiceProfileType = ServiceProfileType.TEXT
     ): Result<Long> = directClient.verifyApiKey(apiKey = apiKey, profileType = profileType)
 
+    suspend fun testServiceProfileConnection(
+        profileType: ServiceProfileType
+    ): Result<Long> = directClient.testProfileConnection(profileType)
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true

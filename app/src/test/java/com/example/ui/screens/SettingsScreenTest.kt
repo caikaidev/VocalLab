@@ -461,4 +461,84 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("text_profile_base_url_error").performScrollTo().assertIsDisplayed()
         assertEquals(null, savedTextBaseUrl)
     }
+
+    @Test
+    fun settingsScreen_scoringEngineToggle_rendersThreeModesAndSelectsCfTranscribe() {
+        var selectedMode: AiRouteMode? = null
+
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection,
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = { selectedMode = it },
+                    onSaveInAppKey = {},
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_screen")
+            .performScrollToNode(hasTestTag("settings_group_voice"))
+        composeRule.onNodeWithTag("scoring_engine_toggle_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scoring_engine_option_CF_TRANSCRIBE").performClick()
+        assertEquals(AiRouteMode.CF_TRANSCRIBE, selectedMode)
+    }
+
+    @Test
+    fun settingsScreen_serviceProfilesTestButtonsInvokeCallbacksAndRenderInlineResults() {
+        var textTested = false
+        var ttsTested = false
+
+        composeRule.setContent {
+            VocaLabTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    ServiceProfilesCard(
+                        serviceProfiles = ServiceProfilesConfig(linkTtsToText = true),
+                        onSaveTextProfile = { baseUrl, _, _, _ -> validateRelayBaseUrl(baseUrl) },
+                        onSetLinkTtsToText = {},
+                        onSaveTtsLinkedModel = {},
+                        onSaveTtsProfile = { baseUrl, _, _, _ -> validateRelayBaseUrl(baseUrl) },
+                        textConnectionTestState = ApiKeyTestState.Success(123L),
+                        ttsConnectionTestState = ApiKeyTestState.Failed("Key 或中转令牌无效"),
+                        onTestTextProfile = { textTested = true },
+                        onTestTtsProfile = { ttsTested = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("test_text_profile_button").performScrollTo().performClick()
+        assertTrue(textTested)
+        composeRule.onNodeWithTag("text_profile_test_result")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("连接有效（123ms）").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("test_tts_profile_button").performScrollTo().performClick()
+        assertTrue(ttsTested)
+        composeRule.onNodeWithTag("tts_profile_test_result")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Key 或中转令牌无效").assertIsDisplayed()
+    }
 }

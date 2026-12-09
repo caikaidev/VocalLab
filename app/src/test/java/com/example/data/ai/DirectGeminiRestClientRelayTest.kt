@@ -229,20 +229,18 @@ class DirectGeminiRestClientRelayTest {
             httpClientOverride = mock401Client
         )
 
-        // 1. generateContent path (verifyApiKey uses TEXT profile + default text model)
+        // 1. Lightweight GET /v1beta/models path (verifyApiKey aligns with T59)
         val verifyResult = restClient.verifyApiKey()
         assertTrue(verifyResult.isFailure)
         val verifyErr = verifyResult.exceptionOrNull()
         assertTrue(verifyErr is DirectGeminiHttpException)
         assertEquals(401, (verifyErr as DirectGeminiHttpException).statusCode)
-        assertTrue(
-            "Expected readable relay 401 message, got: ${verifyErr.message}",
-            verifyErr.message.contains("中转令牌不正确或中转未授权")
-        )
+        assertEquals("Key 或中转令牌无效", verifyErr.message)
         assertEquals(
-            "https://cf-relay.workers.dev/v1beta/models/$DEFAULT_TEXT_MODEL:generateContent",
+            "https://cf-relay.workers.dev$GEMINI_API_PATH_PREFIX",
             capturedRequest?.url?.toString()
         )
+        assertEquals("GET", capturedRequest?.method)
         assertEquals("wrong-token", capturedRequest?.header(RELAY_TOKEN_HEADER))
         assertEquals("AIzaSyTestKey1234567890", capturedRequest?.header("x-goog-api-key"))
 
@@ -276,5 +274,78 @@ class DirectGeminiRestClientRelayTest {
             isUsingRelay = false
         )
         assertTrue(message.contains("AI Studio API Key 无效或未授权"))
+    }
+
+    @Test
+    fun `testProfileConnection maps 200, 401, 403, 404 and IO error to T59 messages and respects linked TTS`() = runTest {
+        val capturedRequests = mutableListOf<Request>()
+        var nextStatusCode = 200
+        var throwIo = false
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedRequests.add(req)
+                if (throwIo) {
+                    throw java.io.IOException("simulated network unreachable")
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(nextStatusCode)
+                    .message("status-$nextStatusCode")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_t59_connection_check", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = ServiceProfileStore(prefs = prefs)
+        store.saveTextProfile(
+            rawBaseUrl = "https://relay-t59.workers.dev/",
+            rawApiKey = "AIzaSyTextKeyT59",
+            rawModel = "gemini-3.5-flash-lite",
+            rawRelayToken = "relay-tok-59"
+        )
+        store.setLinkTtsToText(true)
+
+        val restClient = DirectGeminiRestClient(
+            profileProvider = { type -> store.resolveProfile(type) },
+            httpClientOverride = mockClient
+        )
+
+        // 200 on linked TTS resolves TEXT baseUrl/key/token
+        nextStatusCode = 200
+        val okRes = restClient.testProfileConnection(ServiceProfileType.TTS)
+        assertTrue(okRes.isSuccess)
+        assertEquals("GET", capturedRequests.last().method)
+        assertEquals("https://relay-t59.workers.dev/v1beta/models", capturedRequests.last().url.toString())
+        assertEquals("AIzaSyTextKeyT59", capturedRequests.last().header("x-goog-api-key"))
+        assertEquals("relay-tok-59", capturedRequests.last().header(RELAY_TOKEN_HEADER))
+
+        // 403 -> Key 或中转令牌无效
+        nextStatusCode = 403
+        val err403 = restClient.testProfileConnection(ServiceProfileType.TEXT)
+        assertTrue(err403.isFailure)
+        assertEquals("Key 或中转令牌无效", err403.exceptionOrNull()?.message)
+
+        // 404 -> 地址不对
+        nextStatusCode = 404
+        val err404 = restClient.testProfileConnection(ServiceProfileType.TEXT)
+        assertTrue(err404.isFailure)
+        assertEquals("地址不对", err404.exceptionOrNull()?.message)
+
+        // IOException -> 网络不通或地址不可达
+        throwIo = true
+        val errNet = restClient.testProfileConnection(ServiceProfileType.TEXT)
+        assertTrue(errNet.isFailure)
+        assertEquals("网络不通或地址不可达", errNet.exceptionOrNull()?.message)
+
+        // Saved profile remains completely unchanged after failures
+        assertEquals("https://relay-t59.workers.dev", store.currentConfig().text.baseUrl)
+        assertEquals("AIzaSyTextKeyT59", store.currentConfig().text.apiKey)
+        assertEquals("relay-tok-59", store.currentConfig().text.relayToken)
     }
 }
