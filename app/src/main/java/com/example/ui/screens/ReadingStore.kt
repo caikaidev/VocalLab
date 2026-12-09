@@ -41,6 +41,24 @@ internal data class Reading(val title: String, val source: String, val article: 
 
 internal class ReadingStore(context: Context, user: String) {
     private val root = File(context.noBackupFilesDir, "retelling/" + android.net.Uri.encode(user)).apply { mkdirs() }
+    private val preferences get() = AtomicFile(File(root, "feedback-providers"))
+    private fun readProfiles(): JSONObject = try {
+        JSONObject(preferences.openRead().bufferedReader().use { it.readText() })
+    } catch (e: java.io.FileNotFoundException) { JSONObject() }
+
+    fun selectedProvider(): ReadingProvider = ReadingProvider.valueOf(readProfiles().optString("selected", "GEMINI"))
+    fun profile(provider: ReadingProvider): ReadingProfile {
+        val saved = readProfiles().optJSONObject(provider.name)
+        return ReadingProfile(provider, saved?.optString("key").orEmpty(), saved?.optString("model", provider.defaultModel) ?: provider.defaultModel)
+    }
+    fun select(profile: ReadingProfile) {
+        val all = readProfiles().put("selected", profile.provider.name)
+        if (profile.provider != ReadingProvider.GEMINI) {
+            all.put(profile.provider.name, JSONObject().put("key", profile.key).put("model", profile.model))
+        }
+        write("feedback-providers", all.toString().toByteArray())
+    }
+
     fun list(): List<Reading> = root.listFiles().orEmpty().filter { it.name.endsWith(".json") }
         .sortedByDescending { it.lastModified() }.mapNotNull { runCatching { Reading.parse(AtomicFile(it).openRead().bufferedReader().use { r -> r.readText() }) }.getOrNull() }
     fun save(raw: String): Reading = Reading.parse(raw).also { write(it.id + ".json", raw.toByteArray()) }
