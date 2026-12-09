@@ -75,7 +75,7 @@ fun computeRecentFluencyAverage(
 ): Int? {
     val safeLimit = limit.coerceAtLeast(1)
     val accentSessions = sessions
-        .filter { it.mode == "ACCENT" }
+        .filter { it.isGeminiAccentSession() }
         .sortedWith(
             Comparator { a, b ->
                 val ta = a.createdAt

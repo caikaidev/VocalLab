@@ -73,9 +73,9 @@ fun computeArchiveStats(
         }
     }
 
-    // 2. Filter ACCENT sessions within the last [windowDays] calendar days (inclusive of today)
+    // 2. Filter formal Gemini ACCENT sessions within the last [windowDays] calendar days (inclusive of today)
     val recentAccentSessions = sessions.filter { session ->
-        if (session.mode != "ACCENT") return@filter false
+        if (!session.isGeminiAccentSession()) return@filter false
         val ts = session.createdAt?.toDate()?.time
         ts == null || ts >= windowStartMillis
     }

@@ -97,6 +97,15 @@ fun resolveReportPrimaryAction(
     report: PronunciationReport,
     mastery: PhraseMastery
 ): ReportPrimaryActionSpec {
+    if (report.isCfTranscribeMode) {
+        val intelligibility = computeIntelligibility(report.targetText, report.transcript)
+        return if (intelligibility?.isUnderstood == true) {
+            ReportPrimaryActionSpec("下一句", ReportPrimaryActionKind.NEXT_PHRASE)
+        } else {
+            ReportPrimaryActionSpec("先听示范", ReportPrimaryActionKind.PLAY_DEMO)
+        }
+    }
+
     val weakestDimension = weakestScoreDimension(report)
 
     fun actionForDimension(dim: ScoreDimension): ReportPrimaryActionSpec = when (dim) {
@@ -721,6 +730,105 @@ fun ReportActionButtons(
 }
 
 @Composable
+fun CfTranscribeReportSummarySection(
+    report: PronunciationReport,
+    intelligibility: IntelligibilityResult?,
+    modifier: Modifier = Modifier
+) {
+    val semantic = LocalSemanticScoreColors.current
+    val percent = intelligibility?.percent ?: report.overallScore.coerceIn(0, 100)
+    val isUnderstood = intelligibility?.isUnderstood ?: (percent >= 90)
+    val tier = if (isUnderstood) BandTier.GOOD else BandTier.NEEDS_WORK
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("cf_transcribe_summary_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.testTag("cf_transcribe_mode_badge")
+                ) {
+                    Text(
+                        text = "临时模式 · CF 识别",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Surface(
+                    color = semantic.containerColorFor(tier),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.testTag("cf_understood_badge")
+                ) {
+                    Text(
+                        text = if (isUnderstood) "被听懂" else "未听懂",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = semantic.colorFor(tier),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "${percent}%",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = semantic.colorFor(tier),
+                    modifier = Modifier.testTag("cf_intelligibility_percent")
+                )
+                Column(
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "可懂度",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (intelligibility != null) {
+                        Text(
+                            text = "${intelligibility.matchedWords}/${intelligibility.totalWords} 词被识别（${if (isUnderstood) "≥90%" else "需 ≥90%"}）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "四维发音评分暂不提供（临时模式仅基于语音转写计算可懂度，不计入正式评分统计与四态判定）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 fun ReportUsageFooter(
     report: PronunciationReport,
     settings: UserSettings,
@@ -734,30 +842,54 @@ fun ReportUsageFooter(
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (report.isCfTranscribeMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = report.usage.modelName.ifBlank { "cf-whisper" },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Text(
+                    text = "临时模式 · 不计费用",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
-                text = "${report.usage.modelName} · ${formatCompactTokens(report.usage.totalTokens)} tok",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                text = "临时模式 · CF 识别：仅对比转写可懂度，不提供四维发音分，不计入 Gemini 正式统计。",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
             )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${report.usage.modelName} · ${formatCompactTokens(report.usage.totalTokens)} tok",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Text(
+                    text = settings.formatCost(report.usage.costUsd),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
-                text = settings.formatCost(report.usage.costUsd),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "本分数为 AI 单句跟读评分，只看发音四项，与雅思等考试成绩无关。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
             )
         }
-        Text(
-            text = "本分数为 AI 单句跟读评分，只看发音四项，与雅思等考试成绩无关。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline
-        )
     }
 }
 
@@ -948,93 +1080,134 @@ fun PronunciationReportBottomSheet(
                             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // First fold: Score Ring + Band/Interpretation + Mastery Status
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            AnimatedScoreRing(
-                                score = report.overallScore,
-                                animateFromZero = animateScoreReveal,
-                                revealReady = sheetSettled,
-                                startDelayMillis = if (animateScoreReveal) scoreRevealDelayMillis else 0L,
-                                useHandwrittenDigits = true,
-                                skipRevealSignal = skipRevealSignal,
-                                onRevealAnimationComplete = onScoreRevealComplete
+                        if (report.isCfTranscribeMode) {
+                            CfTranscribeReportSummarySection(
+                                report = report,
+                                intelligibility = intelligibility
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                            ReportWordFeedbackSection(
+                                wordFeedbacks = report.wordFeedbacks,
+                                selectedWord = selectedWord,
+                                onSelectWord = onSelectWord,
+                                onPlayWord = onPlayWord,
+                                headerText = "逐词差异 · 未识别词标红（点击听发音）",
+                                modifier = Modifier.testTag("cf_word_diff_section")
+                            )
+
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
+                            ReportTranscriptSection(
+                                targetText = report.targetText,
+                                transcript = report.transcript,
+                                showTargetText = true
+                            )
+
+                            ReportAudioComparisonRow(
+                                isPlayingDemo = isPlayingDemo,
+                                isLoadingDemoTts = isLoadingDemoTts,
+                                hasUserRecording = hasUserRecording,
+                                isReplayingUser = isReplayingUser,
+                                onPlayDemo = onPlayDemo,
+                                onReplayUserRecording = onReplayUserRecording
+                            )
+
+                            ReportUsageFooter(
+                                report = report,
+                                settings = settings
+                            )
+                        } else {
+                            // First fold: Score Ring + Band/Interpretation + Mastery Status
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                ReportBandAndInterpretation(
-                                    overallBand = overallBand,
-                                    stacked = true
+                                AnimatedScoreRing(
+                                    score = report.overallScore,
+                                    animateFromZero = animateScoreReveal,
+                                    revealReady = sheetSettled,
+                                    startDelayMillis = if (animateScoreReveal) scoreRevealDelayMillis else 0L,
+                                    useHandwrittenDigits = true,
+                                    skipRevealSignal = skipRevealSignal,
+                                    onRevealAnimationComplete = onScoreRevealComplete
                                 )
-                                ReportMasteryStatusText(
-                                    mastery = mastery,
-                                    weakestDimension = weakestDimension
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ReportBandAndInterpretation(
+                                        overallBand = overallBand,
+                                        stacked = true
+                                    )
+                                    ReportMasteryStatusText(
+                                        mastery = mastery,
+                                        weakestDimension = weakestDimension
+                                    )
+                                }
                             }
+
+                            // First fold: Focus point
+                            ReportFocusPointSection(focusSentence = focusSentence)
+
+                            // First fold: Four dimensions + T32 Intelligibility row
+                            ReportDimensionBarsColumn(
+                                report = report,
+                                weakestDimension = weakestDimension,
+                                onStartAccuracyDrill = onStartAccuracyDrill,
+                                onStartFluencyDrill = onStartFluencyDrill,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            intelligibility?.let { intel ->
+                                ReportIntelligibilityRow(intelligibility = intel)
+                            }
+
+                            // First fold: Weak words / word-level IPA diagnosis
+                            ReportWordFeedbackSection(
+                                wordFeedbacks = report.wordFeedbacks,
+                                selectedWord = selectedWord,
+                                onSelectWord = onSelectWord,
+                                onPlayWord = onPlayWord
+                            )
+
+                            // Below the fold: Full summary feedback + Original/Transcript + A/B audio comparison
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
+                            ReportSummaryFeedbackSection(
+                                summaryFeedback = report.summaryFeedback,
+                                showHeader = true
+                            )
+
+                            ReportTranscriptSection(
+                                targetText = report.targetText,
+                                transcript = report.transcript,
+                                showTargetText = true
+                            )
+
+                            ReportAudioComparisonRow(
+                                isPlayingDemo = isPlayingDemo,
+                                isLoadingDemoTts = isLoadingDemoTts,
+                                hasUserRecording = hasUserRecording,
+                                isReplayingUser = isReplayingUser,
+                                onPlayDemo = onPlayDemo,
+                                onReplayUserRecording = onReplayUserRecording
+                            )
+
+                            ReportUsageFooter(
+                                report = report,
+                                settings = settings
+                            )
                         }
-
-                        // First fold: Focus point
-                        ReportFocusPointSection(focusSentence = focusSentence)
-
-                        // First fold: Four dimensions + T32 Intelligibility row
-                        ReportDimensionBarsColumn(
-                            report = report,
-                            weakestDimension = weakestDimension,
-                            onStartAccuracyDrill = onStartAccuracyDrill,
-                            onStartFluencyDrill = onStartFluencyDrill,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        intelligibility?.let { intel ->
-                            ReportIntelligibilityRow(intelligibility = intel)
-                        }
-
-                        // First fold: Weak words / word-level IPA diagnosis
-                        ReportWordFeedbackSection(
-                            wordFeedbacks = report.wordFeedbacks,
-                            selectedWord = selectedWord,
-                            onSelectWord = onSelectWord,
-                            onPlayWord = onPlayWord
-                        )
-
-                        // Below the fold: Full summary feedback + Original/Transcript + A/B audio comparison
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        ReportSummaryFeedbackSection(
-                            summaryFeedback = report.summaryFeedback,
-                            showHeader = true
-                        )
-
-                        ReportTranscriptSection(
-                            targetText = report.targetText,
-                            transcript = report.transcript,
-                            showTargetText = true
-                        )
-
-                        ReportAudioComparisonRow(
-                            isPlayingDemo = isPlayingDemo,
-                            isLoadingDemoTts = isLoadingDemoTts,
-                            hasUserRecording = hasUserRecording,
-                            isReplayingUser = isReplayingUser,
-                            onPlayDemo = onPlayDemo,
-                            onReplayUserRecording = onReplayUserRecording
-                        )
-
-                        ReportUsageFooter(
-                            report = report,
-                            settings = settings
-                        )
                     }
 
-                    if (animateScoreReveal && !reducedMotion) {
+                    if (!report.isCfTranscribeMode && animateScoreReveal && !reducedMotion) {
                         Box(
                             modifier = Modifier
                                 .matchParentSize()

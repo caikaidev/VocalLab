@@ -8,6 +8,7 @@ import com.example.core.defaultModelFor
 import com.example.core.defaultServiceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -32,6 +33,14 @@ internal fun resolveGeminiEndpointUrl(baseUrl: String?, path: String): String {
     val normalizedPath = if (path.startsWith("/")) path else "/$path"
     return "$origin$normalizedPath"
 }
+
+internal fun buildConnectionTestHttpErrorMessage(statusCode: Int): String = when (statusCode) {
+    401, 403 -> "Key 或中转令牌无效"
+    404 -> "地址不对"
+    else -> "连接失败 (HTTP $statusCode)"
+}
+
+internal const val CONNECTION_TEST_NETWORK_ERROR_MESSAGE = "网络不通或地址不可达"
 
 internal fun buildHttpErrorMessage(
     statusCode: Int,
@@ -122,6 +131,68 @@ class DirectGeminiRestClient(
             .build()
     }
 
+    internal fun buildListModelsRequest(profile: ServiceProfile): Request {
+        val url = resolveGeminiEndpointUrl(profile.baseUrl, GEMINI_API_PATH_PREFIX)
+        val builder = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", profile.apiKey.trim())
+        val token = profile.effectiveRelayToken
+        if (token != null) {
+            builder.addHeader(RELAY_TOKEN_HEADER, token)
+        }
+        return builder.get().build()
+    }
+
+    /**
+     * Lightweight connection check (`GET {baseUrl}/v1beta/models`) for T59.
+     * Does not consume generation tokens, does not count toward T45 monthly cost cap,
+     * and never mutates saved profiles.
+     */
+    suspend fun testConnection(profile: ServiceProfile): Result<Long> {
+        val cleanedKey = profile.apiKey.trim()
+        if (cleanedKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("API Key 不能为空"))
+        }
+        val effectiveProfile = profile.copy(apiKey = cleanedKey)
+        val request = buildListModelsRequest(effectiveProfile)
+        val startMs = System.currentTimeMillis()
+        return try {
+            withTimeout(15_000L) {
+                withContext(Dispatchers.IO) {
+                    val call = httpClient.newCall(request)
+                    try {
+                        call.execute().use { response ->
+                            if (response.code == 200) {
+                                Result.success(System.currentTimeMillis() - startMs)
+                            } else {
+                                Result.failure(
+                                    DirectGeminiHttpException(
+                                        statusCode = response.code,
+                                        message = buildConnectionTestHttpErrorMessage(response.code)
+                                    )
+                                )
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        call.cancel()
+                        throw e
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IOException(CONNECTION_TEST_NETWORK_ERROR_MESSAGE, e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            Result.failure(IOException(CONNECTION_TEST_NETWORK_ERROR_MESSAGE, e))
+        } catch (e: Exception) {
+            Result.failure(IOException(CONNECTION_TEST_NETWORK_ERROR_MESSAGE, e))
+        }
+    }
+
+    suspend fun testProfileConnection(profileType: ServiceProfileType): Result<Long> =
+        testConnection(resolveProfile(profileType))
+
     suspend fun verifyApiKey(
         apiKey: String? = null,
         profileType: ServiceProfileType = ServiceProfileType.TEXT
@@ -131,39 +202,7 @@ class DirectGeminiRestClient(
         if (cleaned.isBlank()) {
             return Result.failure(IllegalArgumentException("API Key 不能为空"))
         }
-        val effectiveProfile = baseProfile.copy(apiKey = cleaned)
-        val startMs = System.currentTimeMillis()
-        return try {
-            val bodyJson = JSONObject().apply {
-                put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", "Reply OK"))
-                        )
-                    )
-                )
-                put(
-                    "generationConfig",
-                    JSONObject().apply {
-                        put("maxOutputTokens", 16)
-                        put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
-                    }
-                )
-            }
-            withTimeout(15_000L) {
-                executePost(
-                    profile = effectiveProfile,
-                    bodyJson = bodyJson
-                )
-            }
-            Result.success(System.currentTimeMillis() - startMs)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return testConnection(baseProfile.copy(apiKey = cleaned))
     }
 
     suspend fun generateStructuredAudioJson(

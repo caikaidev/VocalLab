@@ -1,11 +1,17 @@
 package com.example.ui.components
 
+import com.example.data.model.PhraseLevel
+import com.example.data.model.PracticePhrase
+import com.example.data.model.PracticeSession
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Date
+import java.util.TimeZone
 
 class IntelligibilityTest {
 
@@ -96,5 +102,106 @@ class IntelligibilityTest {
         assertFalse(punctuationOnly.isUnderstood)
 
         assertNull(computeIntelligibility(targetText = "   ", transcript = "hello"))
+    }
+
+    @Test
+    fun `computeIntelligibilityDiff highlights unmatched target words and matches computeIntelligibility`() {
+        val target = "I'll look into this issue right away."
+        val transcript = "I'll look this issue away"
+        val diff = computeIntelligibilityDiff(targetText = target, transcript = transcript)
+        val plain = computeIntelligibility(targetText = target, transcript = transcript)
+
+        assertNotNull(diff)
+        assertEquals(plain, diff!!.intelligibility)
+        assertEquals(5, diff.intelligibility.matchedWords)
+        assertEquals(7, diff.intelligibility.totalWords)
+        assertEquals(71, diff.percent)
+        assertFalse(diff.isUnderstood)
+        assertEquals(listOf("into", "right"), diff.unmatchedWords)
+        assertTrue(diff.wordDiffs.first { it.word == "I'll" }.matched)
+        assertFalse(diff.wordDiffs.first { it.word == "into" }.matched)
+    }
+
+    @Test
+    fun `cf transcribe session is isolated from Gemini stats and four-state mastery but counts practice and today review`() {
+        val phrase = PracticePhrase(
+            id = "p1",
+            level = PhraseLevel.ANCHOR,
+            titleZh = "测试句",
+            englishText = "We ship small changes every day.",
+            chineseMeaning = "我们每天发布小改动。",
+            ipaUs = "",
+            ipaUk = "",
+            focusHintZh = ""
+        )
+        val tz = TimeZone.getTimeZone("UTC")
+        val nowMillis = 1_750_000_000_000L
+        val yesterdayMillis = nowMillis - 24L * 3600L * 1000L
+
+        val cfOnlySession = PracticeSession(
+            id = "cf1",
+            mode = "ACCENT",
+            targetText = phrase.englishText,
+            transcript = phrase.englishText,
+            overallScore = 100,
+            accuracyScore = 0,
+            fluencyScore = 0,
+            intonationScore = 0,
+            rhythmScore = 0,
+            summaryFeedback = "$CF_TRANSCRIBE_SESSION_MARKER 可懂度 100%（6/6 词被识别 · 被听懂）",
+            createdAt = Timestamp(Date(nowMillis))
+        )
+        assertTrue(cfOnlySession.isCfTranscribeSession())
+        assertFalse(cfOnlySession.isGeminiAccentSession())
+
+        // 1. CF-only session does NOT enter 4-state mastery or Gemini archive stats, but counts attemptCount
+        val progressOnlyCf = computePhraseProgressMap(listOf(phrase), listOf(cfOnlySession))[phrase.englishText]!!
+        assertEquals(PhraseLearningState.UNLEARNED, progressOnlyCf.state)
+        assertNull(progressOnlyCf.bestScore)
+        assertEquals(1, progressOnlyCf.attemptCount)
+
+        val statsOnlyCf = computeArchiveStats(listOf(phrase), listOf(cfOnlySession), nowMillis = nowMillis, timeZone = tz)
+        assertEquals(0, statsOnlyCf.recentSessionCount)
+        assertNull(statsOnlyCf.recentAverageScore)
+        assertEquals(0, statsOnlyCf.masteredPhraseCount)
+        assertEquals(MasteryStatus.NONE, computeMastery(listOf(cfOnlySession)).status)
+        assertEquals(0, computeProfileVoiceStats(listOf(cfOnlySession)).voiceSessionCount)
+
+        // 2. Yesterday's Gemini session + today's CF session: Today Review marks sentence completed today!
+        val yesterdayGemini = PracticeSession(
+            id = "g1",
+            mode = "ACCENT",
+            targetText = phrase.englishText,
+            transcript = phrase.englishText,
+            overallScore = 72,
+            accuracyScore = 70,
+            fluencyScore = 74,
+            intonationScore = 72,
+            rhythmScore = 72,
+            summaryFeedback = "Good attempt",
+            weakWords = listOf("changes"),
+            createdAt = Timestamp(Date(yesterdayMillis))
+        )
+        val reviewBeforeCf = computeTodayReviewRecommendations(
+            phrases = listOf(phrase),
+            sessions = listOf(yesterdayGemini),
+            nowMillis = nowMillis,
+            timeZone = tz
+        )
+        assertEquals(1, reviewBeforeCf.size)
+
+        val reviewAfterCf = computeTodayReviewRecommendations(
+            phrases = listOf(phrase),
+            sessions = listOf(yesterdayGemini, cfOnlySession),
+            nowMillis = nowMillis,
+            timeZone = tz
+        )
+        assertTrue(reviewAfterCf.isEmpty())
+
+        // Progress keeps Gemini score/state and counts both attempts
+        val mixedProgress = computePhraseProgressMap(listOf(phrase), listOf(yesterdayGemini, cfOnlySession))[phrase.englishText]!!
+        assertEquals(PhraseLearningState.PRACTICED, mixedProgress.state)
+        assertEquals(72, mixedProgress.bestScore)
+        assertEquals(2, mixedProgress.attemptCount)
     }
 }

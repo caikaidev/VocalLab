@@ -268,7 +268,7 @@ fun selectAccuracyDrillItems(
     val activeWeakByWord = mastery.activeWeakWords.associateBy { it.word }
     val phraseByText = phrases.associateBy { it.englishText.trim() }
     val sortedAccentSessions = sessions
-        .filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
+        .filter { it.isGeminiAccentSession() && it.targetText.isNotBlank() }
         .sortedWith(
             Comparator { a, b ->
                 val ta = a.createdAt
@@ -462,7 +462,7 @@ fun computeRecentAccuracyAverage(
 ): Int? {
     val safeLimit = limit.coerceAtLeast(1)
     val accentSessions = sessions
-        .filter { it.mode == "ACCENT" }
+        .filter { it.isGeminiAccentSession() }
         .sortedWith(
             Comparator { a, b ->
                 val ta = a.createdAt

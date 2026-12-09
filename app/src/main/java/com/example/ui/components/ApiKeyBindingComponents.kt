@@ -175,6 +175,7 @@ fun ApiChannelStatusCard(
 ) {
     val semantic = LocalSemanticScoreColors.current
     val isDirectRoute = connectionState.routeMode == AiRouteMode.AI_STUDIO_KEY
+    val isCfTranscribeRoute = connectionState.routeMode == AiRouteMode.CF_TRANSCRIBE
     val isDirectActive = connectionState.isDirectKeyReady
 
     Card(
@@ -225,7 +226,11 @@ fun ApiChannelStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isDirectRoute) "AI Studio Key 直连" else "Firebase AI 通道",
+                        text = when {
+                            isCfTranscribeRoute -> "CF 识别（临时评分）"
+                            isDirectRoute -> "AI Studio Key 直连"
+                            else -> "Firebase AI 通道"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -233,13 +238,21 @@ fun ApiChannelStatusCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = if (isDirectRoute) semantic.fairContainer else semantic.goodContainer,
+                        color = when {
+                            isCfTranscribeRoute -> MaterialTheme.colorScheme.tertiaryContainer
+                            isDirectRoute -> semantic.fairContainer
+                            else -> semantic.goodContainer
+                        },
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
                             text = connectionState.routeMode.badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isDirectRoute) semantic.fair else semantic.good,
+                            color = when {
+                                isCfTranscribeRoute -> MaterialTheme.colorScheme.onTertiaryContainer
+                                isDirectRoute -> semantic.fair
+                                else -> semantic.good
+                            },
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -248,6 +261,7 @@ fun ApiChannelStatusCard(
                 }
                 Text(
                     text = when {
+                        isCfTranscribeRoute -> "仅跟读转写算可懂度 · 不消耗 Gemini 额度"
                         isDirectActive -> "${connectionState.keySource.labelZh} · ${connectionState.maskedKeyPreview}"
                         isDirectRoute -> "未绑定 Key · 调用走你自己的 AI Studio 额度"
                         connectionState.keySource != KeySource.NONE -> "授权登录（当前生效）· 调用走开发者项目额度 · 已存本地密钥 ${connectionState.maskedKeyPreview}"
@@ -285,6 +299,10 @@ fun ServiceProfilesCard(
     onSetLinkTtsToText: (Boolean) -> Unit,
     onSaveTtsLinkedModel: (String) -> Unit,
     onSaveTtsProfile: (baseUrl: String, apiKey: String, model: String, relayToken: String?) -> RelayBaseUrlValidation,
+    textConnectionTestState: ApiKeyTestState = ApiKeyTestState.Idle,
+    ttsConnectionTestState: ApiKeyTestState = ApiKeyTestState.Idle,
+    onTestTextProfile: () -> Unit = {},
+    onTestTtsProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -480,35 +498,55 @@ fun ServiceProfilesCard(
                     )
                 }
 
-                FilledTonalButton(
-                    onClick = {
-                        when (
-                            val result = onSaveTextProfile(
-                                textBaseUrlDraft,
-                                textApiKeyDraft,
-                                textModelDraft,
-                                textRelayTokenDraft.trim().ifEmpty { null }
-                            )
-                        ) {
-                            is RelayBaseUrlValidation.Invalid -> {
-                                textBaseUrlError = result.messageZh
-                                textSavedNotice = null
-                            }
-                            is RelayBaseUrlValidation.Valid -> {
-                                textBaseUrlDraft = result.normalizedBaseUrl
-                                textApiKeyDraft = textApiKeyDraft.trim()
-                                textModelDraft = textModelDraft.trim()
-                                textRelayTokenDraft = textRelayTokenDraft.trim()
-                                textBaseUrlError = null
-                                textSavedNotice = "文本模型配置已保存并立即生效"
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("save_text_profile_button")
+                ProfileConnectionTestResultBanner(
+                    testState = textConnectionTestState,
+                    testTag = "text_profile_test_result"
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("保存文本配置")
+                    FilledTonalButton(
+                        onClick = {
+                            when (
+                                val result = onSaveTextProfile(
+                                    textBaseUrlDraft,
+                                    textApiKeyDraft,
+                                    textModelDraft,
+                                    textRelayTokenDraft.trim().ifEmpty { null }
+                                )
+                            ) {
+                                is RelayBaseUrlValidation.Invalid -> {
+                                    textBaseUrlError = result.messageZh
+                                    textSavedNotice = null
+                                }
+                                is RelayBaseUrlValidation.Valid -> {
+                                    textBaseUrlDraft = result.normalizedBaseUrl
+                                    textApiKeyDraft = textApiKeyDraft.trim()
+                                    textModelDraft = textModelDraft.trim()
+                                    textRelayTokenDraft = textRelayTokenDraft.trim()
+                                    textBaseUrlError = null
+                                    textSavedNotice = "文本模型配置已保存并立即生效"
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_text_profile_button")
+                    ) {
+                        Text("保存文本配置", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = onTestTextProfile,
+                        enabled = textConnectionTestState !is ApiKeyTestState.Testing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("test_text_profile_button")
+                    ) {
+                        Text("测试连接", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
 
@@ -694,43 +732,133 @@ fun ServiceProfilesCard(
                     )
                 }
 
-                FilledTonalButton(
-                    onClick = {
-                        if (serviceProfiles.linkTtsToText) {
-                            ttsModelDraft = ttsModelDraft.trim()
-                            ttsBaseUrlError = null
-                            onSaveTtsLinkedModel(ttsModelDraft)
-                            ttsSavedNotice = "朗读 TTS 模型配置已保存"
-                        } else {
-                            when (
-                                val result = onSaveTtsProfile(
-                                    ttsBaseUrlDraft,
-                                    ttsApiKeyDraft,
-                                    ttsModelDraft,
-                                    ttsRelayTokenDraft.trim().ifEmpty { null }
-                                )
-                            ) {
-                                is RelayBaseUrlValidation.Invalid -> {
-                                    ttsBaseUrlError = result.messageZh
-                                    ttsSavedNotice = null
-                                }
-                                is RelayBaseUrlValidation.Valid -> {
-                                    ttsBaseUrlDraft = result.normalizedBaseUrl
-                                    ttsApiKeyDraft = ttsApiKeyDraft.trim()
-                                    ttsModelDraft = ttsModelDraft.trim()
-                                    ttsRelayTokenDraft = ttsRelayTokenDraft.trim()
-                                    ttsBaseUrlError = null
-                                    ttsSavedNotice = "朗读 TTS 配置已保存并立即生效"
+                ProfileConnectionTestResultBanner(
+                    testState = ttsConnectionTestState,
+                    testTag = "tts_profile_test_result"
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (serviceProfiles.linkTtsToText) {
+                                ttsModelDraft = ttsModelDraft.trim()
+                                ttsBaseUrlError = null
+                                onSaveTtsLinkedModel(ttsModelDraft)
+                                ttsSavedNotice = "朗读 TTS 模型配置已保存"
+                            } else {
+                                when (
+                                    val result = onSaveTtsProfile(
+                                        ttsBaseUrlDraft,
+                                        ttsApiKeyDraft,
+                                        ttsModelDraft,
+                                        ttsRelayTokenDraft.trim().ifEmpty { null }
+                                    )
+                                ) {
+                                    is RelayBaseUrlValidation.Invalid -> {
+                                        ttsBaseUrlError = result.messageZh
+                                        ttsSavedNotice = null
+                                    }
+                                    is RelayBaseUrlValidation.Valid -> {
+                                        ttsBaseUrlDraft = result.normalizedBaseUrl
+                                        ttsApiKeyDraft = ttsApiKeyDraft.trim()
+                                        ttsModelDraft = ttsModelDraft.trim()
+                                        ttsRelayTokenDraft = ttsRelayTokenDraft.trim()
+                                        ttsBaseUrlError = null
+                                        ttsSavedNotice = "朗读 TTS 配置已保存并立即生效"
+                                    }
                                 }
                             }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("save_tts_profile_button")
-                ) {
-                    Text("保存 TTS 配置")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_tts_profile_button")
+                    ) {
+                        Text("保存 TTS 配置", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = onTestTtsProfile,
+                        enabled = ttsConnectionTestState !is ApiKeyTestState.Testing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("test_tts_profile_button")
+                    ) {
+                        Text("测试连接", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileConnectionTestResultBanner(
+    testState: ApiKeyTestState,
+    testTag: String
+) {
+    val semantic = LocalSemanticScoreColors.current
+    when (testState) {
+        ApiKeyTestState.Idle -> Unit
+        ApiKeyTestState.Testing -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(testTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "正在测试连接…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        is ApiKeyTestState.Success -> {
+            Surface(
+                color = semantic.goodContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(testTag)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "连接有效",
+                        tint = semantic.good,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "连接有效（${testState.latencyMs}ms）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.good
+                    )
+                }
+            }
+        }
+        is ApiKeyTestState.Failed -> {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(testTag)
+            ) {
+                Text(
+                    text = testState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
             }
         }
     }
@@ -834,6 +962,12 @@ fun ApiKeyBindingBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("direct_key_quota_hint")
                 )
+                Text(
+                    text = "CF 识别（临时评分）：跟读走自有 Worker /transcribe，仅算可懂度、不消耗 Gemini 额度",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("cf_transcribe_route_hint")
+                )
             }
 
             // Current Key Source Status
@@ -912,7 +1046,7 @@ fun ApiKeyBindingBottomSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Text(
-                            text = "正在向 Gemini API 验证密钥连通性…",
+                            text = "正在测试连接…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -931,12 +1065,12 @@ fun ApiKeyBindingBottomSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "验证通过",
+                                contentDescription = "连接有效",
                                 tint = semantic.good,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "密钥验证成功（延迟 ${testState.latencyMs}ms）。",
+                                text = "连接有效（延迟 ${testState.latencyMs}ms）",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.good
                             )

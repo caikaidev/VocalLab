@@ -146,6 +146,7 @@ import com.example.ui.WordLookupState
 import com.example.ui.components.AnalyzingSketchWaveform
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.BandTier
+import com.example.ui.components.CfTranscribeReportSummarySection
 import com.example.ui.components.LiveWaveformBars
 import com.example.ui.components.MicPermissionCard
 import com.example.ui.components.PROGRESS_SCORE_DELTA
@@ -2370,6 +2371,18 @@ private fun PhraseLibraryBottomSheet(
                                                 ),
                                                 color = MaterialTheme.colorScheme.outline
                                             )
+                                        } else if (
+                                            progress != null &&
+                                            progress.state == PhraseLearningState.UNLEARNED &&
+                                            progress.attemptCount > 0
+                                        ) {
+                                            Text(
+                                                text = "CF 识别练过 ${progress.attemptCount} 次",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = MaterialTheme.colorScheme.outline
+                                            )
                                         }
                                     }
                                     if (isImported) {
@@ -2608,96 +2621,152 @@ private fun PronunciationReportCard(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            ReportFocusPointSection(
-                focusSentence = focusSentence,
-                footerContent = {
-                    ReportAudioComparisonRow(
-                        isPlayingDemo = isPlayingDemo,
-                        isLoadingDemoTts = isLoadingDemoTts,
-                        hasUserRecording = hasUserRecording,
-                        isReplayingUser = isReplayingUser,
-                        onPlayDemo = onPlayDemo,
-                        onReplayUserRecording = onReplayUserRecording
-                    )
-                }
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                AnimatedScoreRing(
-                    score = report.overallScore,
-                    animateFromZero = false,
-                    useHandwrittenDigits = true
-                )
-
-                ReportDimensionBarsColumn(
+            if (report.isCfTranscribeMode) {
+                CfTranscribeReportSummarySection(
                     report = report,
-                    weakestDimension = weakestDimension,
-                    onStartAccuracyDrill = onStartAccuracyDrill,
-                    onStartFluencyDrill = onStartFluencyDrill,
-                    modifier = Modifier.weight(1f)
+                    intelligibility = intelligibility
                 )
-            }
 
-            intelligibility?.let { intel ->
-                ReportIntelligibilityRow(intelligibility = intel)
-            }
+                ReportAudioComparisonRow(
+                    isPlayingDemo = isPlayingDemo,
+                    isLoadingDemoTts = isLoadingDemoTts,
+                    hasUserRecording = hasUserRecording,
+                    isReplayingUser = isReplayingUser,
+                    onPlayDemo = onPlayDemo,
+                    onReplayUserRecording = onReplayUserRecording
+                )
 
-            ReportBandAndInterpretation(
-                overallBand = overallBand,
-                stacked = false
-            )
+                ReportWordFeedbackSection(
+                    wordFeedbacks = report.wordFeedbacks,
+                    selectedWord = selectedWord,
+                    onSelectWord = onSelectWord,
+                    onPlayWord = onPlayWord,
+                    headerText = "逐词差异 · 未识别词标红（点击听发音）",
+                    modifier = Modifier.testTag("cf_word_diff_section")
+                )
 
-            ReportMasteryStatusText(
-                mastery = mastery,
-                weakestDimension = weakestDimension
-            )
+                ReportTranscriptSection(
+                    targetText = report.targetText,
+                    transcript = report.transcript,
+                    showTargetText = false,
+                    trailingAction = if (hasUserRecording) {
+                        {
+                            ReplayRecordingPill(
+                                isPlaying = isReplayingUser,
+                                durationSec = userRecordingSec,
+                                onClick = onReplayUserRecording,
+                                modifier = Modifier.testTag("replay_user_recording_button")
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                )
 
-            ReportActionButtons(
-                primaryLabel = primaryAction.label,
-                onPrimaryClick = primaryActionClick,
-                primaryButtonTestTag = "report_primary_action_button",
-                onChatAboutTopic = onChatAboutTopic,
-                secondaryButtonTestTag = "report_card_chat_topic_button"
-            )
+                ReportActionButtons(
+                    primaryLabel = primaryAction.label,
+                    onPrimaryClick = primaryActionClick,
+                    primaryButtonTestTag = "report_primary_action_button",
+                    onChatAboutTopic = onChatAboutTopic,
+                    secondaryButtonTestTag = "report_card_chat_topic_button"
+                )
 
-            ReportTranscriptSection(
-                targetText = report.targetText,
-                transcript = report.transcript,
-                showTargetText = false,
-                trailingAction = if (hasUserRecording) {
-                    {
-                        ReplayRecordingPill(
-                            isPlaying = isReplayingUser,
-                            durationSec = userRecordingSec,
-                            onClick = onReplayUserRecording,
-                            modifier = Modifier.testTag("replay_user_recording_button")
+                ReportUsageFooter(
+                    report = report,
+                    settings = settings
+                )
+            } else {
+                ReportFocusPointSection(
+                    focusSentence = focusSentence,
+                    footerContent = {
+                        ReportAudioComparisonRow(
+                            isPlayingDemo = isPlayingDemo,
+                            isLoadingDemoTts = isLoadingDemoTts,
+                            hasUserRecording = hasUserRecording,
+                            isReplayingUser = isReplayingUser,
+                            onPlayDemo = onPlayDemo,
+                            onReplayUserRecording = onReplayUserRecording
                         )
                     }
-                } else {
-                    null
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    AnimatedScoreRing(
+                        score = report.overallScore,
+                        animateFromZero = false,
+                        useHandwrittenDigits = true
+                    )
+
+                    ReportDimensionBarsColumn(
+                        report = report,
+                        weakestDimension = weakestDimension,
+                        onStartAccuracyDrill = onStartAccuracyDrill,
+                        onStartFluencyDrill = onStartFluencyDrill,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            )
 
-            ReportSummaryFeedbackSection(
-                summaryFeedback = report.summaryFeedback,
-                showHeader = false
-            )
+                intelligibility?.let { intel ->
+                    ReportIntelligibilityRow(intelligibility = intel)
+                }
 
-            ReportWordFeedbackSection(
-                wordFeedbacks = report.wordFeedbacks,
-                selectedWord = selectedWord,
-                onSelectWord = onSelectWord,
-                onPlayWord = onPlayWord
-            )
+                ReportBandAndInterpretation(
+                    overallBand = overallBand,
+                    stacked = false
+                )
 
-            ReportUsageFooter(
-                report = report,
-                settings = settings
-            )
+                ReportMasteryStatusText(
+                    mastery = mastery,
+                    weakestDimension = weakestDimension
+                )
+
+                ReportActionButtons(
+                    primaryLabel = primaryAction.label,
+                    onPrimaryClick = primaryActionClick,
+                    primaryButtonTestTag = "report_primary_action_button",
+                    onChatAboutTopic = onChatAboutTopic,
+                    secondaryButtonTestTag = "report_card_chat_topic_button"
+                )
+
+                ReportTranscriptSection(
+                    targetText = report.targetText,
+                    transcript = report.transcript,
+                    showTargetText = false,
+                    trailingAction = if (hasUserRecording) {
+                        {
+                            ReplayRecordingPill(
+                                isPlaying = isReplayingUser,
+                                durationSec = userRecordingSec,
+                                onClick = onReplayUserRecording,
+                                modifier = Modifier.testTag("replay_user_recording_button")
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                )
+
+                ReportSummaryFeedbackSection(
+                    summaryFeedback = report.summaryFeedback,
+                    showHeader = false
+                )
+
+                ReportWordFeedbackSection(
+                    wordFeedbacks = report.wordFeedbacks,
+                    selectedWord = selectedWord,
+                    onSelectWord = onSelectWord,
+                    onPlayWord = onPlayWord
+                )
+
+                ReportUsageFooter(
+                    report = report,
+                    settings = settings
+                )
+            }
         }
     }
 }

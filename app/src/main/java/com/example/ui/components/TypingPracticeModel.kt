@@ -383,7 +383,7 @@ fun computeTypingSessionResult(
  * Computes pronunciation-side stats for ProfileScreen while strictly isolating TYPING sessions.
  */
 fun computeProfileVoiceStats(sessions: List<PracticeSession>): ProfileVoiceStats {
-    val voiceSessions = sessions.filter { it.mode != TYPING_MODE }
+    val voiceSessions = sessions.filter { it.mode != TYPING_MODE && !it.isCfTranscribeSession() }
     if (voiceSessions.isEmpty()) return ProfileVoiceStats()
     return ProfileVoiceStats(
         voiceSessionCount = voiceSessions.size,

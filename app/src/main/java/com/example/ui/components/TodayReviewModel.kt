@@ -65,12 +65,13 @@ fun computeTodayReviewRecommendations(
 ): List<TodayReviewItem> {
     if (maxItems <= 0) return emptyList()
 
-    val accentSessions = sessions.filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
-    if (accentSessions.isEmpty()) return emptyList()
+    val allAccentSessions = sessions.filter { it.mode == "ACCENT" && it.targetText.isNotBlank() }
+    val geminiAccentSessions = allAccentSessions.filter { it.isGeminiAccentSession() }
+    if (geminiAccentSessions.isEmpty()) return emptyList()
 
     val startOfToday = startOfDayMillis(nowMillis, timeZone)
     val phraseByText = phrases.associateBy { it.englishText.trim() }
-    val wordMastery = computeWordMastery(accentSessions)
+    val wordMastery = computeWordMastery(geminiAccentSessions)
 
     val activeWeakWordsBySentence = LinkedHashMap<String, MutableList<String>>()
     for (entry in wordMastery.activeWeakWords) {
@@ -79,15 +80,20 @@ fun computeTodayReviewRecommendations(
         }
     }
 
-    val attemptsByText = accentSessions.groupBy { it.targetText.trim() }
-    val candidates = ArrayList<TodayReviewItem>(attemptsByText.size)
-
-    for ((targetText, attempts) in attemptsByText) {
-        val practicedToday = attempts.any { session ->
+    // Both Gemini formal sessions and CF transcribe sessions count as practiced today
+    // for Today Review completion judgment.
+    val practicedTodayTexts = allAccentSessions
+        .filter { session ->
             val millis = session.createdAt?.toDate()?.time
             millis == null || millis >= startOfToday
         }
-        if (practicedToday) continue
+        .mapTo(HashSet()) { it.targetText.trim() }
+
+    val attemptsByText = geminiAccentSessions.groupBy { it.targetText.trim() }
+    val candidates = ArrayList<TodayReviewItem>(attemptsByText.size)
+
+    for ((targetText, attempts) in attemptsByText) {
+        if (targetText in practicedTodayTexts) continue
 
         val ordered = attempts.sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
         val latest = ordered.last()

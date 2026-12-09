@@ -67,12 +67,15 @@ import com.example.ui.sessionAudioPlaybackKey
 import com.example.ui.vocabularyAudioKey
 import com.example.ui.components.AnimatedScoreRing
 import com.example.ui.components.ArchiveStatsSection
+import com.example.ui.components.BandTier
 import com.example.ui.components.DimensionScoreBar
 import com.example.ui.components.TYPING_MODE
 import com.example.ui.components.TodayReviewSection
 import com.example.ui.components.colorFor
+import com.example.ui.components.computeIntelligibility
 import com.example.ui.components.computeWordMastery
 import com.example.ui.components.containerColorFor
+import com.example.ui.components.isCfTranscribeSession
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
@@ -344,6 +347,7 @@ private fun PracticeHistoryCard(
     onDelete: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
+    val isCfSession = session.isCfTranscribeSession()
     val band = scoreBand(session.overallScore)
     val bg = semantic.containerColorFor(band.tier)
     val fg = semantic.colorFor(band.tier)
@@ -374,7 +378,7 @@ private fun PracticeHistoryCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = "${session.overallScore}",
+                        text = if (isCfSession) "${session.overallScore}%" else "${session.overallScore}",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
@@ -400,25 +404,26 @@ private fun PracticeHistoryCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = if (session.mode == TYPING_MODE) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
+                        color = when {
+                            isCfSession -> MaterialTheme.colorScheme.tertiaryContainer
+                            session.mode == TYPING_MODE -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainer
                         },
                         shape = RoundedCornerShape(6.dp)
                     ) {
-                        val badgeText = when (session.mode) {
-                            TYPING_MODE -> "打字"
-                            "DIALOGUE" -> "对话 · ${session.accent}"
+                        val badgeText = when {
+                            isCfSession -> "CF 识别"
+                            session.mode == TYPING_MODE -> "打字"
+                            session.mode == "DIALOGUE" -> "对话 · ${session.accent}"
                             else -> "跟读 · ${session.accent}"
                         }
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (session.mode == TYPING_MODE) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when {
+                                isCfSession -> MaterialTheme.colorScheme.onTertiaryContainer
+                                session.mode == TYPING_MODE -> MaterialTheme.colorScheme.onSecondaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
@@ -468,11 +473,13 @@ private fun PracticeSessionDetailBottomSheet(
 ) {
     val semantic = LocalSemanticScoreColors.current
     val isTypingSession = session.mode == TYPING_MODE
+    val isCfSession = session.isCfTranscribeSession()
     val overallBand = scoreBand(session.overallScore)
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
-    val modeLabel = when (session.mode) {
-        TYPING_MODE -> "打字练习"
-        "DIALOGUE" -> "情景对话"
+    val modeLabel = when {
+        isCfSession -> "临时模式 · CF 识别"
+        session.mode == TYPING_MODE -> "打字练习"
+        session.mode == "DIALOGUE" -> "情景对话"
         else -> "口音跟读"
     }
     val accentLabel = remember(session.accent) {
@@ -549,7 +556,7 @@ private fun PracticeSessionDetailBottomSheet(
                 }
             }
 
-            // 2. Score summary: Typing result card vs Pronunciation score ring + 4 dimensions
+            // 2. Score summary: Typing / CF transcribe / Pronunciation score ring + 4 dimensions
             if (isTypingSession) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -592,6 +599,59 @@ private fun PracticeSessionDetailBottomSheet(
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = semantic.colorFor(overallBand.tier),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (isCfSession) {
+                val intel = remember(session.targetText, session.transcript) {
+                    computeIntelligibility(session.targetText, session.transcript)
+                }
+                val percent = intel?.percent ?: session.overallScore.coerceIn(0, 100)
+                val isUnderstood = intel?.isUnderstood ?: (percent >= 90)
+                val tier = if (isUnderstood) BandTier.GOOD else BandTier.NEEDS_WORK
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cf_session_detail_summary")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "可懂度转写评估（不含四维分）",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (isUnderstood) "被听懂" else "未听懂",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.colorFor(tier)
+                            )
+                        }
+                        Surface(
+                            color = semantic.containerColorFor(tier),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${percent}%",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = semantic.colorFor(tier),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }

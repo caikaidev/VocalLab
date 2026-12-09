@@ -45,46 +45,61 @@ fun computePhraseProgressMap(
     if (phrases.isEmpty()) return emptyMap()
 
     val catalogTexts = phrases.mapTo(HashSet(phrases.size)) { it.englishText }
-    val attemptsByText = sessions
+    val allAccentByText = sessions
         .filter { it.mode == "ACCENT" && it.targetText in catalogTexts }
         .groupBy { it.targetText }
 
     return phrases.associate { phrase ->
-        val attempts = attemptsByText[phrase.englishText].orEmpty()
-        phrase.englishText to computeSinglePhraseProgress(attempts)
+        val allAttempts = allAccentByText[phrase.englishText].orEmpty()
+        phrase.englishText to computeSinglePhraseProgress(allAttempts)
     }
 }
 
-private fun computeSinglePhraseProgress(attempts: List<PracticeSession>): PhraseProgress {
-    if (attempts.isEmpty()) {
+private fun computeSinglePhraseProgress(allAttempts: List<PracticeSession>): PhraseProgress {
+    if (allAttempts.isEmpty()) {
         return PhraseProgress()
     }
 
-    val ordered = attempts.sortedWith(SessionCreatedAtAscending)
-    val mastery = computeMastery(ordered)
+    val allOrdered = allAttempts.sortedWith(SessionCreatedAtAscending)
+    val totalAttemptCount = allOrdered.size
+    val lastPracticedAt = allOrdered.last().createdAt?.toDate()?.time
+
+    val geminiOrdered = allOrdered.filter { it.isGeminiAccentSession() }
+    if (geminiOrdered.isEmpty()) {
+        return PhraseProgress(
+            state = PhraseLearningState.UNLEARNED,
+            bestScore = null,
+            firstScore = null,
+            attemptCount = totalAttemptCount,
+            lastPracticedAt = lastPracticedAt,
+            progressedAt = null,
+            masteredAt = null
+        )
+    }
+
+    val mastery = computeMastery(geminiOrdered)
     val isMastered = mastery.status == MasteryStatus.MASTERED
-    val firstScore = ordered.first().overallScore
-    val bestScore = ordered.maxOf { it.overallScore }
+    val firstScore = geminiOrdered.first().overallScore
+    val bestScore = geminiOrdered.maxOf { it.overallScore }
     val isProgressed = !isMastered && (bestScore - firstScore >= PROGRESS_SCORE_DELTA)
     val state = when {
         isMastered -> PhraseLearningState.MASTERED
         isProgressed -> PhraseLearningState.PROGRESSED
         else -> PhraseLearningState.PRACTICED
     }
-    val lastPracticedAt = ordered.last().createdAt?.toDate()?.time
     val progressedAt = if (isProgressed) {
-        val firstProgressedIdx = ordered.indices.firstOrNull { idx ->
-            ordered[idx].overallScore - firstScore >= PROGRESS_SCORE_DELTA
-        } ?: ordered.lastIndex
-        ordered[firstProgressedIdx].createdAt?.toDate()?.time
+        val firstProgressedIdx = geminiOrdered.indices.firstOrNull { idx ->
+            geminiOrdered[idx].overallScore - firstScore >= PROGRESS_SCORE_DELTA
+        } ?: geminiOrdered.lastIndex
+        geminiOrdered[firstProgressedIdx].createdAt?.toDate()?.time
     } else {
         null
     }
     val masteredAt = if (isMastered) {
-        val firstMasteredIdx = ordered.indices.firstOrNull { idx ->
-            computeMastery(ordered.subList(0, idx + 1)).status == MasteryStatus.MASTERED
-        } ?: ordered.lastIndex
-        ordered[firstMasteredIdx].createdAt?.toDate()?.time
+        val firstMasteredIdx = geminiOrdered.indices.firstOrNull { idx ->
+            computeMastery(geminiOrdered.subList(0, idx + 1)).status == MasteryStatus.MASTERED
+        } ?: geminiOrdered.lastIndex
+        geminiOrdered[firstMasteredIdx].createdAt?.toDate()?.time
     } else {
         null
     }
@@ -93,7 +108,7 @@ private fun computeSinglePhraseProgress(attempts: List<PracticeSession>): Phrase
         state = state,
         bestScore = bestScore,
         firstScore = firstScore,
-        attemptCount = ordered.size,
+        attemptCount = totalAttemptCount,
         lastPracticedAt = lastPracticedAt,
         progressedAt = progressedAt,
         masteredAt = masteredAt

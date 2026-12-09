@@ -63,6 +63,7 @@ import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.DEFAULT_MONTHLY_COST_CAP_USD
 import com.example.core.RelayBaseUrlValidation
+import com.example.core.ServiceProfileType
 import com.example.core.ServiceProfilesConfig
 import com.example.core.exceedsAccountHardCapHint
 import com.example.core.formatUsdCap
@@ -99,6 +100,8 @@ fun SettingsScreen(
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
     val serviceProfiles by viewModel.serviceProfiles.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
+    val textProfileTestState by viewModel.textProfileTestState.collectAsStateWithLifecycle()
+    val ttsProfileTestState by viewModel.ttsProfileTestState.collectAsStateWithLifecycle()
     val syncSaveError by viewModel.syncSaveError.collectAsStateWithLifecycle()
     val syncRetrying by viewModel.syncRetrying.collectAsStateWithLifecycle()
     val audioCacheSizeBytes by viewModel.ttsAudioCacheSizeBytes.collectAsStateWithLifecycle()
@@ -140,6 +143,10 @@ fun SettingsScreen(
         onSaveTtsProfile = { baseUrl, apiKey, model, relayToken ->
             viewModel.saveTtsProfile(baseUrl, apiKey, model, relayToken)
         },
+        textProfileTestState = textProfileTestState,
+        ttsProfileTestState = ttsProfileTestState,
+        onTestTextProfile = { viewModel.testServiceProfileConnection(ServiceProfileType.TEXT) },
+        onTestTtsProfile = { viewModel.testServiceProfileConnection(ServiceProfileType.TTS) },
         onSwitchAccent = { viewModel.switchAccent(it) },
         onSwitchTtsEngine = { viewModel.switchTtsEngine(it) },
         onUpdateMonthlyCostCapUsd = { viewModel.updateMonthlyCostCapUsd(it) },
@@ -192,6 +199,10 @@ internal fun SettingsScreenContent(
     onSaveTtsProfile: (String, String, String, String?) -> RelayBaseUrlValidation = { baseUrl, _, _, _ ->
         validateRelayBaseUrl(baseUrl)
     },
+    textProfileTestState: ApiKeyTestState = ApiKeyTestState.Idle,
+    ttsProfileTestState: ApiKeyTestState = ApiKeyTestState.Idle,
+    onTestTextProfile: () -> Unit = {},
+    onTestTtsProfile: () -> Unit = {},
     importedPhraseCount: Int = 0,
     onClearImportedPhrases: () -> Unit = {},
     appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -430,7 +441,11 @@ internal fun SettingsScreenContent(
                     onSaveTextProfile = onSaveTextProfile,
                     onSetLinkTtsToText = onSetLinkTtsToText,
                     onSaveTtsLinkedModel = onSaveTtsLinkedModel,
-                    onSaveTtsProfile = onSaveTtsProfile
+                    onSaveTtsProfile = onSaveTtsProfile,
+                    textConnectionTestState = textProfileTestState,
+                    ttsConnectionTestState = ttsProfileTestState,
+                    onTestTextProfile = onTestTextProfile,
+                    onTestTtsProfile = onTestTtsProfile
                 )
             }
         }
@@ -520,6 +535,47 @@ internal fun SettingsScreenContent(
                             }
                             Text(
                                 text = "Gemini 3.1 Flash TTS 音色最自然；CF 中转经自有 Worker 合成，不消耗 Gemini 额度；系统本地零网络零额度。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "跟读评分引擎",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            SingleChoiceSegmentedButtonRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scoring_engine_toggle_row")
+                            ) {
+                                AiRouteMode.entries.forEachIndexed { idx, mode ->
+                                    SegmentedButton(
+                                        selected = apiConnection.routeMode == mode,
+                                        onClick = { onSelectRouteMode(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = idx,
+                                            count = AiRouteMode.entries.size
+                                        ),
+                                        modifier = Modifier.testTag("scoring_engine_option_${mode.code}")
+                                    ) {
+                                        Text(
+                                            text = when (mode) {
+                                                AiRouteMode.FIREBASE_AI_LOGIC -> "Firebase AI"
+                                                AiRouteMode.AI_STUDIO_KEY -> "AI Studio"
+                                                AiRouteMode.CF_TRANSCRIBE -> "CF 识别"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Firebase AI / AI Studio 提供四维发音评分；CF 识别为临时模式，经自有 Worker 转写并计算可懂度，不消耗 Gemini 额度。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

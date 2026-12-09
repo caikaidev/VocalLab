@@ -63,7 +63,7 @@ fun computeWordMastery(
     graduationThreshold: Int = WORD_GRADUATION_SENTENCE_THRESHOLD
 ): WordMasterySummary {
     val threshold = graduationThreshold.coerceAtLeast(1)
-    val accentSessions = sessions.filter { it.mode == "ACCENT" }
+    val accentSessions = sessions.filter { it.isGeminiAccentSession() }
     if (accentSessions.isEmpty()) return WordMasterySummary()
 
     val normalizedSessions = accentSessions.map { session ->

@@ -36,7 +36,11 @@ import com.example.core.mergePhrases
 import com.example.core.normalizeVocabularyWordKey
 import com.example.core.parsePhraseImportJson
 import com.example.core.readUtf8WithinLimit
+import com.example.data.ai.CONNECTION_TEST_NETWORK_ERROR_MESSAGE
+import com.example.data.ai.CfRelayTranscribeClient
+import com.example.data.ai.CfRelayTranscribeException
 import com.example.data.ai.CfRelayTtsClient
+import com.example.data.ai.DEFAULT_CF_AUDIO_CONTENT_TYPE
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.WordLookupResult
 import com.example.data.audio.AudioPlayerManager
@@ -61,16 +65,19 @@ import com.example.data.model.PhraseScenarioMapping
 import com.example.data.model.PracticePhrase
 import com.example.data.model.PracticeSession
 import com.example.data.model.PronunciationReport
+import com.example.data.model.ScoringMode
 import com.example.data.model.TokenUsageResult
 import com.example.data.model.TtsEngineMode
 import com.example.data.model.UsageLog
 import com.example.data.model.UsageOperation
 import com.example.data.model.UserSettings
+import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.components.AccuracyDrillItem
 import com.example.ui.components.AccuracyDrillSession
 import com.example.ui.components.AccuracyDrillStage
 import com.example.ui.components.ArchiveStatsSummary
+import com.example.ui.components.CF_TRANSCRIBE_SESSION_MARKER
 import com.example.ui.components.FluencyDrillSession
 import com.example.ui.components.FluencyDrillStage
 import com.example.ui.components.FluencyDrillSubStep
@@ -91,6 +98,7 @@ import com.example.ui.components.VocabularyStudyStage
 import com.example.ui.components.advanceAccuracyDrillStep
 import com.example.ui.components.advanceAccuracyFromListen
 import com.example.ui.components.computeArchiveStats
+import com.example.ui.components.computeIntelligibilityDiff
 import com.example.ui.components.computeMastery
 import com.example.ui.components.computePhraseProgressMap
 import com.example.ui.components.computeRecentAccuracyAverage
@@ -103,6 +111,7 @@ import com.example.ui.components.generateTypingExercise
 import com.example.ui.components.gradeFillBlank
 import com.example.ui.components.gradeMeaningQuiz
 import com.example.ui.components.gradeWordAssembly
+import com.example.ui.components.isGeminiAccentSession
 import com.example.ui.components.pickContinueLearningPhrase
 import com.example.ui.components.scoreBand
 import com.example.ui.components.selectAccuracyDrillItems
@@ -214,6 +223,9 @@ class VocaLabViewModel(
     private val monthlyCostCapGuard: MonthlyCostCapGuard,
     private val cfRelayTtsClient: CfRelayTtsClient = CfRelayTtsClient(
         ttsProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TTS) }
+    ),
+    private val cfRelayTranscribeClient: CfRelayTranscribeClient = CfRelayTranscribeClient(
+        textProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TEXT) }
     )
 ) : ViewModel() {
 
@@ -262,6 +274,12 @@ class VocaLabViewModel(
 
     private val _apiKeyTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
     val apiKeyTestState: StateFlow<ApiKeyTestState> = _apiKeyTestState.asStateFlow()
+
+    private val _textProfileTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
+    val textProfileTestState: StateFlow<ApiKeyTestState> = _textProfileTestState.asStateFlow()
+
+    private val _ttsProfileTestState = MutableStateFlow<ApiKeyTestState>(ApiKeyTestState.Idle)
+    val ttsProfileTestState: StateFlow<ApiKeyTestState> = _ttsProfileTestState.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(MainTab.ACCENT)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -486,7 +504,7 @@ class VocaLabViewModel(
     ) { state, phrase, custom ->
         val sessions = (state as? SyncState.Ready)?.data ?: return@combine PhraseMastery(MasteryStatus.NONE)
         val targetText = custom.ifBlank { phrase.englishText }
-        val attempts = sessions.filter { it.mode == "ACCENT" && it.targetText == targetText }
+        val attempts = sessions.filter { it.isGeminiAccentSession() && it.targetText == targetText }
         computeMastery(attempts)
     }.stateIn(
         scope = viewModelScope,
@@ -1833,15 +1851,20 @@ class VocaLabViewModel(
         _accentAnalyzing.value = true
         _accentError.value = null
         val settings = userSettings.value
+        val useCfTranscribe = apiKeyStore.state.value.routeMode == AiRouteMode.CF_TRANSCRIBE
         try {
-            val report = aiService.scorePronunciation(
-                audioWavBytes = attempt.wavBytes,
-                audioSeconds = attempt.durationSeconds,
-                targetText = attempt.targetText,
-                phraseTitle = attempt.title,
-                accent = settings.accentEnum,
-                settings = settings
-            )
+            val report = if (useCfTranscribe) {
+                scoreWithCfTranscribe(attempt)
+            } else {
+                aiService.scorePronunciation(
+                    audioWavBytes = attempt.wavBytes,
+                    audioSeconds = attempt.durationSeconds,
+                    targetText = attempt.targetText,
+                    phraseTitle = attempt.title,
+                    accent = settings.accentEnum,
+                    settings = settings
+                )
+            }
             val activeAccuracyDrill = _accuracyDrillSession.value
             val isAccuracyRetest = activeAccuracyDrill != null &&
                 activeAccuracyDrill.stage == AccuracyDrillStage.RETEST
@@ -1865,7 +1888,9 @@ class VocaLabViewModel(
                     accuracyDrillStore.incrementDrillCount()
                 }
             }
-            recordUsageAsync(report.usage)
+            if (!report.isCfTranscribeMode) {
+                recordUsageAsync(report.usage)
+            }
             val weakWords = report.wordFeedbacks
                 .filter { it.rating != WordRating.GOOD }
                 .map { it.word }
@@ -1906,6 +1931,10 @@ class VocaLabViewModel(
                     )
                 )
             }
+        } catch (e: CfRelayTranscribeException) {
+            Log.e(TAG, "CF transcribe scoring failed", e)
+            _accentScoreFailed.value = true
+            _accentError.value = e.message
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Pronunciation scoring timed out", e)
             _accentScoreFailed.value = true
@@ -1922,6 +1951,50 @@ class VocaLabViewModel(
         } finally {
             _accentAnalyzing.value = false
         }
+    }
+
+    private suspend fun scoreWithCfTranscribe(attempt: PendingAccentAttempt): PronunciationReport {
+        val result = cfRelayTranscribeClient.transcribe(
+            audioBytes = attempt.wavBytes,
+            contentType = DEFAULT_CF_AUDIO_CONTENT_TYPE
+        )
+        val diff = computeIntelligibilityDiff(
+            targetText = attempt.targetText,
+            transcript = result.text
+        ) ?: throw CfRelayTranscribeException("无法计算可懂度，请确认目标句或重新朗读")
+        val understoodLabel = if (diff.isUnderstood) "被听懂" else "未听懂"
+        val summaryFeedback = "$CF_TRANSCRIBE_SESSION_MARKER 可懂度 ${diff.percent}%（${diff.intelligibility.matchedWords}/${diff.intelligibility.totalWords} 词被识别 · $understoodLabel）"
+        val wordFeedbacks = diff.wordDiffs.map { token ->
+            WordFeedback(
+                word = token.word,
+                expectedIpa = "",
+                rating = if (token.matched) WordRating.GOOD else WordRating.NEEDS_WORK,
+                tip = if (token.matched) "已准确识别" else "转写未匹配到该词，建议放慢语速重读"
+            )
+        }
+        return PronunciationReport(
+            targetText = attempt.targetText,
+            transcript = result.text,
+            overallScore = diff.percent,
+            accuracyScore = 0,
+            fluencyScore = 0,
+            intonationScore = 0,
+            rhythmScore = 0,
+            summaryFeedback = summaryFeedback,
+            wordFeedbacks = wordFeedbacks,
+            usage = TokenUsageResult(
+                operation = UsageOperation.ACCENT_SCORING,
+                modelName = result.model,
+                promptTokens = 0L,
+                candidatesTokens = 0L,
+                thoughtsTokens = 0L,
+                totalTokens = 0L,
+                audioSeconds = attempt.durationSeconds,
+                costUsd = 0.0,
+                label = "CF 识别 · ${attempt.title}"
+            ),
+            scoringMode = ScoringMode.CF_TRANSCRIBE
+        )
     }
 
     private suspend fun saveAccentSessionAudioQuietly(sessionId: String, wavBytes: ByteArray) {
@@ -2905,6 +2978,10 @@ class VocaLabViewModel(
         apiKeyStore.saveInAppApiKey(cleaned)
         serviceProfileStore.updateTextApiKey(cleaned)
         _apiKeyTestState.value = ApiKeyTestState.Idle
+        _textProfileTestState.value = ApiKeyTestState.Idle
+        if (serviceProfileStore.currentConfig().linkTtsToText) {
+            _ttsProfileTestState.value = ApiKeyTestState.Idle
+        }
         _toastMessage.value = if (apiKeyStore.state.value.routeMode == AiRouteMode.AI_STUDIO_KEY) {
             "AI Studio Key 已在本机保存并生效"
         } else {
@@ -2917,6 +2994,10 @@ class VocaLabViewModel(
         apiKeyStore.clearInAppApiKey()
         serviceProfileStore.updateTextApiKey("")
         _apiKeyTestState.value = ApiKeyTestState.Idle
+        _textProfileTestState.value = ApiKeyTestState.Idle
+        if (serviceProfileStore.currentConfig().linkTtsToText) {
+            _ttsProfileTestState.value = ApiKeyTestState.Idle
+        }
         _toastMessage.value = "已清除本机保存的 API Key"
     }
 
@@ -2924,6 +3005,10 @@ class VocaLabViewModel(
         val result = serviceProfileStore.saveTextRelayConfig(rawBaseUrl, rawRelayToken)
         if (result is RelayBaseUrlValidation.Valid) {
             _apiKeyTestState.value = ApiKeyTestState.Idle
+            _textProfileTestState.value = ApiKeyTestState.Idle
+            if (serviceProfileStore.currentConfig().linkTtsToText) {
+                _ttsProfileTestState.value = ApiKeyTestState.Idle
+            }
             _toastMessage.value = if (result.normalizedBaseUrl.isNotEmpty()) {
                 "自定义中转配置已保存并立即生效"
             } else {
@@ -2953,6 +3038,10 @@ class VocaLabViewModel(
                 apiKeyStore.clearInAppApiKey()
             }
             _apiKeyTestState.value = ApiKeyTestState.Idle
+            _textProfileTestState.value = ApiKeyTestState.Idle
+            if (serviceProfileStore.currentConfig().linkTtsToText) {
+                _ttsProfileTestState.value = ApiKeyTestState.Idle
+            }
             _toastMessage.value = "文本模型配置已保存并立即生效"
         }
         return result
@@ -2960,6 +3049,7 @@ class VocaLabViewModel(
 
     fun setLinkTtsToText(linked: Boolean) {
         serviceProfileStore.setLinkTtsToText(linked)
+        _ttsProfileTestState.value = ApiKeyTestState.Idle
         _toastMessage.value = if (linked) {
             "朗读 TTS 已开启与文本配置共用"
         } else {
@@ -2969,6 +3059,7 @@ class VocaLabViewModel(
 
     fun saveTtsLinkedModel(rawModel: String) {
         serviceProfileStore.saveTtsLinkedModel(rawModel)
+        _ttsProfileTestState.value = ApiKeyTestState.Idle
         _toastMessage.value = "朗读 TTS 模型配置已保存"
     }
 
@@ -2985,9 +3076,34 @@ class VocaLabViewModel(
             rawRelayToken = rawRelayToken
         )
         if (result is RelayBaseUrlValidation.Valid) {
+            _ttsProfileTestState.value = ApiKeyTestState.Idle
             _toastMessage.value = "朗读 TTS 配置已保存并立即生效"
         }
         return result
+    }
+
+    fun testServiceProfileConnection(profileType: ServiceProfileType) {
+        val targetState = when (profileType) {
+            ServiceProfileType.TEXT -> _textProfileTestState
+            ServiceProfileType.TTS -> _ttsProfileTestState
+        }
+        val effectiveProfile = serviceProfileStore.resolveProfile(profileType)
+        if (!effectiveProfile.hasApiKey) {
+            targetState.value = ApiKeyTestState.Failed("尚未保存 API Key，请先填写并保存")
+            return
+        }
+        viewModelScope.launch {
+            targetState.value = ApiKeyTestState.Testing
+            aiService.testServiceProfileConnection(profileType)
+                .onSuccess { latency ->
+                    targetState.value = ApiKeyTestState.Success(latency)
+                }
+                .onFailure { err ->
+                    targetState.value = ApiKeyTestState.Failed(
+                        err.localizedMessage ?: CONNECTION_TEST_NETWORK_ERROR_MESSAGE
+                    )
+                }
+        }
     }
 
     fun verifyApiKey(candidateKey: String?) {
@@ -3006,7 +3122,7 @@ class VocaLabViewModel(
                 }
                 .onFailure { err ->
                     _apiKeyTestState.value = ApiKeyTestState.Failed(
-                        err.localizedMessage ?: "密钥验证失败，请检查网络连接或密钥权限。"
+                        err.localizedMessage ?: CONNECTION_TEST_NETWORK_ERROR_MESSAGE
                     )
                 }
         }
