@@ -23,10 +23,15 @@ internal data class Reading(val title: String, val source: String, val article: 
             val excerpts = (0 until (quotes?.length() ?: 0)).mapNotNull {
                 quotes?.optJSONObject(it)?.optString("quote")?.trim()?.takeIf(String::isNotEmpty)
             }.distinct().joinToString("\n")
-            val article = root.optString("text").trim().ifBlank { excerpts }
+            val rawText = root.opt("text")
+            require(rawText == null || rawText is String) { "文章原文必须为文本" }
+            val article = (rawText as? String).orEmpty().trim().ifBlank { excerpts }
             require(article.isNotBlank() && article.length <= 100_000) { "需要文章原文或原句，最多十万字符" }
             val source = root.optString("source_url").trim()
-            require(source.isEmpty() || source.startsWith("https://") || source.startsWith("http://")) { "来源链接须使用 http(s)" }
+            if (source.isNotEmpty()) {
+                val uri = android.net.Uri.parse(source)
+                require(uri.scheme in setOf("https", "http") && !uri.host.isNullOrBlank()) { "来源需要完整的 http(s) 链接" }
+            }
             return Reading(root.optString("title").trim().ifBlank { article.take(48) }, source, article,
                 speaking?.optString("question")?.trim().orEmpty().ifBlank { "What is the main idea, and why does it matter?" },
                 speaking?.optString("hint").orEmpty(), lesson?.optJSONArray("expressions")?.optJSONObject(0)?.optString("example").orEmpty())
