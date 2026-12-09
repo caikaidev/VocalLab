@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -94,9 +93,8 @@ import com.example.data.firestore.UsageLogRuntime
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
+import com.example.ui.MainTabPage
 import com.example.ui.VocaLabViewModel
-import com.example.ui.components.isSystemReducedMotionEnabled
-import com.example.ui.tabFadeThroughTransitionSpec
 import com.example.ui.screens.AccentStudioScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DialogueCoachScreen
@@ -327,17 +325,8 @@ private fun VocaLabAuthenticatedShell(
         }
     }
 
-    BackHandler(enabled = isQuotaLedgerOpen) {
-        viewModel.closeQuotaLedger()
-    }
-
-    BackHandler(enabled = isSettingsOpen) {
-        viewModel.closeSettings()
-    }
-
-    BackHandler(enabled = isVocabularyBookOpen && !isVocabularyStudyOpen) {
-        viewModel.closeVocabularyBook()
-    }
+    SecondaryBackNavigation(isQuotaLedgerOpen, isSettingsOpen, isVocabularyBookOpen && !isVocabularyStudyOpen,
+        viewModel::closeQuotaLedger, viewModel::closeSettings, viewModel::closeVocabularyBook)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val tabStateHolder = rememberSaveableStateHolder()
@@ -430,38 +419,7 @@ private fun VocaLabAuthenticatedShell(
             },
             bottomBar = {
                 if (!useNavRail && !hidePrimaryChrome) {
-                    Column {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            tonalElevation = 0.dp
-                        ) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = selectedTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = tab.labelZh
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                )
-                            }
-                        }
-                    }
+                    PrimaryNavigationBar(selectedTab, viewModel::selectTab)
                 }
             }
         ) { innerPadding ->
@@ -551,38 +509,26 @@ private fun VocaLabAuthenticatedShell(
                                 },
                                 onDismissLinkGoogleAccountError = { linkGoogleAccountError = null }
                             )
-                            else -> AnimatedContent(
-                                targetState = selectedTab,
-                                modifier = Modifier.fillMaxSize(),
-                                transitionSpec = {
-                                    tabFadeThroughTransitionSpec(
-                                        reducedMotion = isSystemReducedMotionEnabled(context)
-                                    )
-                                },
-                                contentKey = { it },
-                                label = "main_tab_fade_through"
-                            ) { targetTab ->
-                                tabStateHolder.SaveableStateProvider(key = targetTab) {
-                                    when (targetTab) {
-                                        MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
-                                        MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
-                                        MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
-                                        MainTab.PROFILE -> when {
-                                            isVocabularyBookOpen && vocabularyStudySession != null -> {
-                                                vocabularyStudySession?.let { activeSession ->
-                                                    VocabularyStudyOverlay(
-                                                        session = activeSession,
-                                                        viewModel = viewModel,
-                                                        onExit = { viewModel.exitVocabularyStudy() }
-                                                    )
-                                                }
+                            else -> MainTabPage(tabStateHolder, selectedTab) {
+                                when (selectedTab) {
+                                    MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
+                                    MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
+                                    MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
+                                    MainTab.PROFILE -> when {
+                                        isVocabularyBookOpen && vocabularyStudySession != null -> {
+                                            vocabularyStudySession?.let { activeSession ->
+                                                VocabularyStudyOverlay(
+                                                    session = activeSession,
+                                                    viewModel = viewModel,
+                                                    onExit = { viewModel.exitVocabularyStudy() }
+                                                )
                                             }
-                                            isVocabularyBookOpen -> VocabularyBookScreen(viewModel = viewModel)
-                                            else -> ProfileScreen(
-                                                viewModel = viewModel,
-                                                onOpenVocabularyBook = { viewModel.openVocabularyBook() }
-                                            )
                                         }
+                                        isVocabularyBookOpen -> VocabularyBookScreen(viewModel = viewModel)
+                                        else -> ProfileScreen(
+                                            viewModel = viewModel,
+                                            onOpenVocabularyBook = { viewModel.openVocabularyBook() }
+                                        )
                                     }
                                 }
                             }
@@ -594,9 +540,59 @@ private fun VocaLabAuthenticatedShell(
     }
 }
 
+@Composable
+internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
+    Column {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = selectedTab == tab
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelect(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = tabIcon(tab, selected),
+                            contentDescription = tab.labelZh
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
+        }
+    }
+}
+
 private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector = when (tab) {
     MainTab.ACCENT -> if (selected) Icons.Rounded.GraphicEq else Icons.Outlined.GraphicEq
     MainTab.DIALOGUE -> if (selected) Icons.Rounded.Forum else Icons.Outlined.Forum
     MainTab.EAR_TRAINING -> if (selected) Icons.Rounded.Headphones else Icons.Outlined.Headphones
     MainTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
+}
+
+@Composable
+internal fun SecondaryBackNavigation(
+    quota: Boolean, settings: Boolean, vocabulary: Boolean,
+    closeQuota: () -> Unit, closeSettings: () -> Unit, closeVocabulary: () -> Unit
+) {
+    BackHandler(enabled = quota || settings || vocabulary) {
+        when {
+            quota -> closeQuota()
+            settings -> closeSettings()
+            else -> closeVocabulary()
+        }
+    }
 }

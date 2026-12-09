@@ -82,6 +82,12 @@ class EarTrainingPlaybackCoordinator(
     private val checkpointThrottleMs: Long = DEFAULT_CHECKPOINT_THROTTLE_MS,
     private val checkpointDelayFn: suspend (Long) -> Unit = { delay(it) }
 ) {
+    internal var focus: SpeechPlaybackFocus? = null
+    private var focusToken: Any? = null
+    private fun releaseFocus() {
+        focusToken?.let { focus?.release(it) }
+        focusToken = null
+    }
     private val _state = MutableStateFlow(EarTrainingState())
     val state: StateFlow<EarTrainingState> = _state.asStateFlow()
 
@@ -204,6 +210,7 @@ class EarTrainingPlaybackCoordinator(
                     statusMessage = null,
                     hasResumableCheckpoint = false
                 )
+                releaseFocus()
                 onSessionEnded?.invoke()
             }
             return
@@ -334,6 +341,13 @@ class EarTrainingPlaybackCoordinator(
         if (current.playlist.isEmpty()) return
         if (current.isPlaying && playbackJob?.isActive == true) return
 
+        focus?.let {
+            focusToken = it.acquire(::pause)
+            if (focusToken == null) {
+                _state.value = current.copy(statusMessage = "无法获得音频焦点，请稍后重试。")
+                return
+            }
+        }
         val startIndex = if (current.status == EarTrainingPlaybackStatus.COMPLETED) {
             0
         } else {
@@ -360,6 +374,7 @@ class EarTrainingPlaybackCoordinator(
     fun pause() {
         val current = _state.value
         if (!current.isPlaying) return
+        releaseFocus()
         flushListeningClock()
         cancelActivePlaybackOnly()
         val updated = current.copy(
@@ -437,6 +452,7 @@ class EarTrainingPlaybackCoordinator(
                 hasResumableCheckpoint = false
             )
         }
+        releaseFocus()
         onSessionEnded?.invoke()
     }
 
@@ -470,6 +486,7 @@ class EarTrainingPlaybackCoordinator(
                             )
                             _state.value = paused
                             persistCheckpointFromState(paused, immediate = true)
+                            releaseFocus()
                             onSessionEnded?.invoke()
                             return@launch
                         }
@@ -485,6 +502,7 @@ class EarTrainingPlaybackCoordinator(
                             )
                             _state.value = paused
                             persistCheckpointFromState(paused, immediate = true)
+                            releaseFocus()
                             onSessionEnded?.invoke()
                             return@launch
                         }
@@ -656,6 +674,7 @@ class EarTrainingPlaybackCoordinator(
                 hasResumableCheckpoint = false
             )
         }
+        releaseFocus()
         onSessionEnded?.invoke()
     }
 
@@ -944,9 +963,11 @@ class AndroidEarTrainingSpeechBackend(
                 }
             }
 
-            built.play()
             track = built
-            activeTrack = built
+            withContext(Dispatchers.Main.immediate) {
+                activeTrack = built
+                built.play()
+            }
 
             val pcm = parsed.pcmBytes
             var offset = 0
@@ -998,27 +1019,28 @@ class AndroidEarTrainingSpeechBackend(
                 prepare()
             }
             mediaPlayer = mp
-            activeMediaPlayer = mp
-            activeMediaPlayerCompletion = completion
+            withContext(Dispatchers.Main.immediate) {
+                activeMediaPlayer = mp
+                activeMediaPlayerCompletion = completion
 
-            if (speed != 1.0f) {
-                runCatching {
-                    mp.playbackParams = PlaybackParams()
-                        .setSpeed(speed)
-                        .setPitch(1.0f)
-                }.onFailure { err ->
-                    Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                if (speed != 1.0f) {
+                    runCatching {
+                        mp.playbackParams = PlaybackParams()
+                            .setSpeed(speed)
+                            .setPitch(1.0f)
+                    }.onFailure { err ->
+                        Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
+                    }
                 }
-            }
-            if (!mp.isPlaying) {
-                mp.start()
+                if (!mp.isPlaying) {
+                    mp.start()
+                }
             }
             val ok = completion.await()
             if (!ok && currentCoroutineContext().isActive) {
                 throw IllegalStateException("音频解码异常")
             }
         } finally {
-            activeMediaPlayerCompletion?.complete(false)
             if (activeMediaPlayerCompletion === completion) {
                 activeMediaPlayerCompletion = null
             }
@@ -1100,7 +1122,6 @@ class AndroidEarTrainingSpeechBackend(
             }
         } catch (e: CancellationException) {
             pendingUtterances.remove(utteranceId)
-            runCatching { engine.stop() }
             throw e
         }
     }
@@ -1212,6 +1233,7 @@ object EarTrainingRuntime {
                     },
                     checkpointStorage = earStore
                 ).also {
+                    it.focus = SpeechPlaybackFocus.process(appContext)
                     it.ensurePlaylistLoaded()
                     sharedCoordinator = it
                 }
