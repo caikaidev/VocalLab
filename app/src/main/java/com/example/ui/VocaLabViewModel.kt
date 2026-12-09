@@ -229,6 +229,14 @@ class VocaLabViewModel(
     )
 ) : ViewModel() {
 
+    internal val readingStore by lazy { com.example.ui.screens.ReadingStore(appContext, userId) }
+
+    internal suspend fun readingFeedback(wav: ByteArray, reading: com.example.ui.screens.Reading): String {
+        val (feedback, usage) = aiService.retellFeedback(wav, reading.article, reading.question, userSettings.value)
+        recordUsageAsync(usage)
+        return feedback
+    }
+
     private data class PendingAccentAttempt(
         val wavBytes: ByteArray,
         val durationSeconds: Double,
