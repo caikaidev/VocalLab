@@ -232,9 +232,15 @@ class VocaLabViewModel(
     )
 ) : ViewModel() {
 
+    private val readingClient by lazy { com.example.ui.screens.ReadingProviderClient() }
     internal val readingStore by lazy { com.example.ui.screens.ReadingStore(appContext, userId) }
 
     internal suspend fun readingFeedback(wav: ByteArray, reading: com.example.ui.screens.Reading): String {
+        val provider = readingStore.selectedProvider()
+        if (provider != com.example.ui.screens.ReadingProvider.GEMINI) {
+            check(monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Allowed) { "已达到本月费用上限" }
+            return readingClient.feedback(readingStore.profile(provider), wav, reading)
+        }
         val (feedback, usage) = aiService.retellFeedback(wav, reading.article, reading.question, userSettings.value)
         recordUsageAsync(usage)
         return feedback
