@@ -8,7 +8,7 @@ import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
 import com.example.core.ServiceProfile
 import com.example.core.ServiceProfileStore
 import com.example.core.ServiceProfileType
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 class DirectGeminiRestClientRelayTest {
 
     @Test
-    fun `save and reopened legacy profile reject malformed headers without sending the request`() = runTest {
+    fun `save and reopened legacy profile reject malformed headers without sending the request`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("test_legacy_probe_headers", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
@@ -136,7 +136,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `directClient selects TEXT profile and model for text calls and TTS profile and model for Gemini TTS`() = runTest {
+    fun `directClient selects TEXT profile and model for text calls and TTS profile and model for Gemini TTS`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         val encodedAudio = Base64.encodeToString(byteArrayOf(1, 2, 3, 4), Base64.NO_WRAP)
 
@@ -228,7 +228,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `relay 401 returns readable unauthorized message for generateContent and TTS requests`() = runTest {
+    fun `relay 401 returns readable unauthorized message for generateContent and TTS requests`() = runBlocking {
         var capturedRequest: Request? = null
         val mock401Client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -308,7 +308,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testProfileConnection maps 200, 401, 403, 404 and IO error to T59 messages and respects linked TTS`() = runTest {
+    fun `testProfileConnection maps 200, 401, 403, 404 and IO error to T59 messages and respects linked TTS`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         var nextStatusCode = 200
         var throwIo = false
@@ -383,7 +383,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testConnection relay-only branch sends x-relay-token without api key and maps 401, other HTTP codes, and IO errors`() = runTest {
+    fun `testConnection relay-only branch sends x-relay-token without api key and maps 401, other HTTP codes, and IO errors`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         var nextStatusCode = 400
         var throwIo = false
@@ -457,7 +457,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testConnection rejects blank apiKey when custom relay config is missing or incomplete`() = runTest {
+    fun `testConnection rejects blank apiKey when custom relay config is missing or incomplete`() = runBlocking {
         var requestCount = 0
         val mockClient = OkHttpClient.Builder()
             .addInterceptor { chain ->
