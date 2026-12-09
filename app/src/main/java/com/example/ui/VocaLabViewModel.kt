@@ -31,21 +31,30 @@ import com.example.core.VocabularyMasteryState
 import com.example.core.computeLocalCalendarMonthCostUsd
 import com.example.core.exceedsAccountHardCapHint
 import com.example.core.formatUsdCap
+import com.example.core.localCalendarMonthStartMillis
 import com.example.core.masteryStateOf
+import com.example.core.mergeCostEntriesById
 import com.example.core.mergePhrases
 import com.example.core.normalizeVocabularyWordKey
 import com.example.core.parsePhraseImportJson
 import com.example.core.readUtf8WithinLimit
+import com.example.data.ai.API_KEY_REQUIRED_MESSAGE
+import com.example.data.ai.ApiKeyRequiredException
+import com.example.data.ai.BilledAiResponseException
 import com.example.data.ai.CONNECTION_TEST_NETWORK_ERROR_MESSAGE
 import com.example.data.ai.CfRelayTranscribeClient
 import com.example.data.ai.CfRelayTranscribeException
 import com.example.data.ai.CfRelayTtsClient
 import com.example.data.ai.DEFAULT_CF_AUDIO_CONTENT_TYPE
+import com.example.data.ai.DialogueEvaluationResult
 import com.example.data.ai.GeminiAiService
+import com.example.data.ai.SynthesizedSpeech
 import com.example.data.ai.WordLookupResult
+import com.example.data.audio.ACCENT_MAX_RECORD_SECONDS
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
 import com.example.data.audio.CachedAudioEntry
+import com.example.data.audio.DIALOGUE_MAX_RECORD_SECONDS
 import com.example.data.audio.EarTrainingCategory
 import com.example.data.audio.EarTrainingPlaybackService
 import com.example.data.audio.EarTrainingPreloadState
@@ -55,6 +64,7 @@ import com.example.data.audio.EarTrainingState
 import com.example.data.audio.SessionAudioStore
 import com.example.data.audio.buildEarTrainingPlaylist
 import com.example.data.audio.ttsSpeechCacheKey
+import com.example.data.firestore.UsageLogRecorder
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
@@ -95,6 +105,7 @@ import com.example.ui.components.TypingStep
 import com.example.ui.components.VocabularyStudyItemResult
 import com.example.ui.components.VocabularyStudySession
 import com.example.ui.components.VocabularyStudyStage
+import com.example.ui.components.WordMasterySummary
 import com.example.ui.components.advanceAccuracyDrillStep
 import com.example.ui.components.advanceAccuracyFromListen
 import com.example.ui.components.computeArchiveStats
@@ -132,6 +143,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -179,6 +191,17 @@ sealed interface SyncState<out T> {
     data class Error(val message: String) : SyncState<Nothing>
 }
 
+/** Practice history rows shown in lists; statistics always use the full history instead. */
+const val PRACTICE_SESSION_DISPLAY_LIMIT = 50
+
+internal fun <T> limitPracticeSessionsForDisplay(
+    state: SyncState<List<T>>,
+    limit: Int = PRACTICE_SESSION_DISPLAY_LIMIT
+): SyncState<List<T>> = when (state) {
+    is SyncState.Ready -> if (state.data.size <= limit) state else SyncState.Ready(state.data.take(limit))
+    else -> state
+}
+
 data class CachedSpeechAudio(
     val bytes: ByteArray,
     val mimeType: String
@@ -224,6 +247,7 @@ class VocaLabViewModel(
     private val importedPhraseStore: ImportedPhraseStore,
     private val monthlyCostCapStore: MonthlyCostCapStore,
     private val monthlyCostCapGuard: MonthlyCostCapGuard,
+    private val usageLogRecorder: UsageLogRecorder,
     private val cfRelayTtsClient: CfRelayTtsClient = CfRelayTtsClient(
         ttsProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TTS) }
     ),
@@ -232,25 +256,27 @@ class VocaLabViewModel(
     )
 ) : ViewModel() {
 
-    private val readingClient by lazy { com.example.ui.screens.ReadingProviderClient() }
-    internal val readingStore by lazy { com.example.ui.screens.ReadingStore(appContext, userId) }
-
-    internal suspend fun readingFeedback(wav: ByteArray, reading: com.example.ui.screens.Reading): String {
-        val provider = readingStore.selectedProvider()
-        if (provider != com.example.ui.screens.ReadingProvider.GEMINI) {
-            check(monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Allowed) { "已达到本月费用上限" }
-            return readingClient.feedback(readingStore.profile(provider), wav, reading)
-        }
-        val (feedback, usage) = aiService.retellFeedback(wav, reading.article, reading.question, userSettings.value)
-        recordUsageAsync(usage)
-        return feedback
-    }
-
     private data class PendingAccentAttempt(
         val wavBytes: ByteArray,
         val durationSeconds: Double,
         val targetText: String,
         val title: String
+    )
+
+    /** Sentence fixed when a shadowing recording starts; scoring and saving always use it. */
+    private data class AccentRecordingTarget(
+        val targetText: String,
+        val title: String
+    )
+
+    /** A recorded dialogue turn kept until the model successfully answers it (retry source). */
+    private data class PendingDialogueTurn(
+        val sessionToken: Long,
+        val scenario: DialogueScenario,
+        val wavBytes: ByteArray,
+        val durationSeconds: Double,
+        val history: List<DialogueTurn>,
+        val seedPhraseText: String?
     )
 
     private data class PendingSessionSave(
@@ -362,7 +388,7 @@ class VocaLabViewModel(
                     mimeType = audio.mimeType
                 )
             } else {
-                val synthesized = aiService.synthesizeSpeech(
+                val synthesized = synthesizeSpeechWithBilling(
                     text = phrase.englishText,
                     accent = accent,
                     label = "磨耳朵预下载 · ${phrase.titleZh}",
@@ -380,14 +406,30 @@ class VocaLabViewModel(
     val earTrainingPreloadState: StateFlow<EarTrainingPreloadState> = earTrainingPreloader.state
 
     // Firestore-backed streams with two-tier Flow error unwrapping
-    val userSettings: StateFlow<UserSettings> = repository.observeUserSettings()
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.e(TAG, "Settings observe error", firestoreError ?: error)
-            emit(UserSettings(userId = userId))
+    private var lastCloudSettings: UserSettings? = null
+    private var settingsStreamFailed = false
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userSettings: StateFlow<UserSettings> = syncRetryTrigger
+        .flatMapLatest {
+            repository.observeUserSettings()
+                .onEach { settings ->
+                    lastCloudSettings = settings
+                    if (settingsStreamFailed) {
+                        settingsStreamFailed = false
+                        refreshSyncSaveError()
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.e(TAG, "Settings observe error", firestoreError ?: error)
+                    settingsStreamFailed = true
+                    refreshSyncSaveError()
+                    emit(lastCloudSettings ?: UserSettings(userId = userId))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -395,10 +437,14 @@ class VocaLabViewModel(
             initialValue = UserSettings(userId = userId)
         )
 
+    /**
+     * Full practice history. Progress, review, mastery and archive statistics must be computed
+     * from this stream; only display lists use the truncated [sessionsState].
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val sessionsState: StateFlow<SyncState<List<PracticeSession>>> = syncRetryTrigger
+    private val allSessionsState: StateFlow<SyncState<List<PracticeSession>>> = syncRetryTrigger
         .flatMapLatest {
-            repository.observePracticeSessions()
+            repository.observePracticeSessions(limitCount = null)
                 .map<List<PracticeSession>, SyncState<List<PracticeSession>>> { SyncState.Ready(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -415,15 +461,27 @@ class VocaLabViewModel(
             initialValue = SyncState.Loading
         )
 
-    val usageLogsState: StateFlow<SyncState<List<UsageLog>>> = repository.observeUsageLogs()
-        .map<List<UsageLog>, SyncState<List<UsageLog>>> { SyncState.Ready(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val root = firestoreError ?: error
-            emit(SyncState.Error(root.message ?: "无法同步额度账单"))
+    val sessionsState: StateFlow<SyncState<List<PracticeSession>>> = allSessionsState
+        .map { state -> limitPracticeSessionsForDisplay(state) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = SyncState.Loading
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val usageLogsState: StateFlow<SyncState<List<UsageLog>>> = syncRetryTrigger
+        .flatMapLatest {
+            repository.observeUsageLogs()
+                .map<List<UsageLog>, SyncState<List<UsageLog>>> { SyncState.Ready(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: error
+                    emit(SyncState.Error(root.message ?: "无法同步额度账单"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -431,20 +489,53 @@ class VocaLabViewModel(
             initialValue = SyncState.Loading
         )
 
-    val usageSummary: StateFlow<UsageDashboardSummary> = usageLogsState
-        .map { state ->
-            val logs = (state as? SyncState.Ready)?.data.orEmpty()
-            computeUsageSummary(logs)
+    /** Every usage log of the current local calendar month (no count limit) for the cost cap. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val monthUsageLogsState: StateFlow<SyncState<List<UsageLog>>> = syncRetryTrigger
+        .flatMapLatest {
+            repository.observeUsageLogsSince(localCalendarMonthStartMillis())
+                .map<List<UsageLog>, SyncState<List<UsageLog>>> { SyncState.Ready(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: error
+                    emit(SyncState.Error(root.message ?: "无法同步本月额度账单"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = UsageDashboardSummary()
+            initialValue = SyncState.Loading
         )
+
+    val usageSyncError: StateFlow<String?> = combine(usageLogsState, monthUsageLogsState) { recent, month ->
+        (recent as? SyncState.Error)?.message ?: (month as? SyncState.Error)?.message
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = null
+    )
+
+    val usageSummary: StateFlow<UsageDashboardSummary> = combine(
+        usageLogsState,
+        monthUsageLogsState
+    ) { recent, month ->
+        computeUsageSummary(
+            recentLogs = (recent as? SyncState.Ready)?.data.orEmpty(),
+            monthLogs = (month as? SyncState.Ready)?.data.orEmpty()
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UsageDashboardSummary()
+    )
 
     // Audio playback & recording streams
     val recordingAmplitude: StateFlow<Float> = recorder.amplitude
     val recordingSeconds: StateFlow<Float> = recorder.durationSeconds
+    val recordingMaxSeconds: StateFlow<Float> = recorder.maxDurationSeconds
     val playingAudioKey: StateFlow<String?> = player.playingKey
 
     private val _ttsLoadingKey = MutableStateFlow<String?>(null)
@@ -473,7 +564,7 @@ class VocaLabViewModel(
     private fun currentAllPhrases(): List<PracticePhrase> = allPhrases.value
 
     val phraseProgressByText: StateFlow<Map<String, PhraseProgress>> = combine(
-        sessionsState,
+        allSessionsState,
         allPhrases
     ) { state, phrases ->
         val sessions = (state as? SyncState.Ready)?.data.orEmpty()
@@ -485,7 +576,7 @@ class VocaLabViewModel(
     )
 
     val todayReviewItems: StateFlow<List<TodayReviewItem>> = combine(
-        sessionsState,
+        allSessionsState,
         allPhrases
     ) { state, phrases ->
         val sessions = (state as? SyncState.Ready)?.data.orEmpty()
@@ -500,7 +591,7 @@ class VocaLabViewModel(
     )
 
     val archiveStats: StateFlow<ArchiveStatsSummary> = combine(
-        sessionsState,
+        allSessionsState,
         allPhrases
     ) { state, phrases ->
         val sessions = (state as? SyncState.Ready)?.data.orEmpty()
@@ -515,7 +606,7 @@ class VocaLabViewModel(
     )
 
     val phraseMastery: StateFlow<PhraseMastery> = combine(
-        sessionsState,
+        allSessionsState,
         selectedPhrase,
         customSentence
     ) { state, phrase, custom ->
@@ -528,6 +619,15 @@ class VocaLabViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = PhraseMastery(MasteryStatus.NONE)
     )
+
+    /** Weak-word mastery over the full practice history (not the truncated display list). */
+    val wordMasterySummary: StateFlow<WordMasterySummary> = allSessionsState
+        .map { state -> computeWordMastery((state as? SyncState.Ready)?.data.orEmpty()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = WordMasterySummary()
+        )
 
     val masteredTargetTexts: StateFlow<Set<String>> = phraseProgressByText
         .map { progressMap ->
@@ -567,7 +667,9 @@ class VocaLabViewModel(
 
     private var latestAccentWavBytes: ByteArray? = null
     private var pendingAccentAttempt: PendingAccentAttempt? = null
+    private var accentRecordingTarget: AccentRecordingTarget? = null
     private var accentScoringJob: Job? = null
+    private var accentScoringToken: Long = 0L
     private val _hasLatestAccentRecording = MutableStateFlow(false)
     val hasLatestAccentRecording: StateFlow<Boolean> = _hasLatestAccentRecording.asStateFlow()
     private val _latestAccentDurationSec = MutableStateFlow(0f)
@@ -584,7 +686,7 @@ class VocaLabViewModel(
 
     // Fluency Drill state & unscored temporary audio channel (in-memory, discarded on exit)
     val fluencyDrillCount: StateFlow<Int> = fluencyDrillStore.drillCount
-    val recentFluencyAverage: StateFlow<Int?> = sessionsState
+    val recentFluencyAverage: StateFlow<Int?> = allSessionsState
         .map { state ->
             val sessions = (state as? SyncState.Ready)?.data.orEmpty()
             computeRecentFluencyAverage(sessions, limit = 10)
@@ -617,7 +719,7 @@ class VocaLabViewModel(
 
     // Accuracy Drill state (reuses unscored temporary drill recording channel)
     val accuracyDrillCount: StateFlow<Int> = accuracyDrillStore.drillCount
-    val recentAccuracyAverage: StateFlow<Int?> = sessionsState
+    val recentAccuracyAverage: StateFlow<Int?> = allSessionsState
         .map { state ->
             val sessions = (state as? SyncState.Ready)?.data.orEmpty()
             computeRecentAccuracyAverage(sessions, limit = 10)
@@ -665,24 +767,45 @@ class VocaLabViewModel(
     private var dialogueOpeningJob: Job? = null
     private var dialogueTurnJob: Job? = null
     private var dialogueSessionToken: Long = 0L
+    private var pendingDialogueTurn: PendingDialogueTurn? = null
+
+    private val _dialogueTurnRetryAvailable = MutableStateFlow(false)
+    val dialogueTurnRetryAvailable: StateFlow<Boolean> = _dialogueTurnRetryAvailable.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _apiKeyRequiredNotice = MutableStateFlow<String?>(null)
+    val apiKeyRequiredNotice: StateFlow<String?> = _apiKeyRequiredNotice.asStateFlow()
+
     init {
         monthlyCostCapGuard.resetForUserSwitch()
+        usageLogRecorder.onUserSessionStarted(userId)
         initializeDefaultPhraseFromSessions()
         viewModelScope.launch {
-            usageLogsState.collect { state ->
-                if (state is SyncState.Ready) {
-                    val entries = state.data.map { log ->
-                        log.id to MonthlyCostEntry(
-                            timestampMillis = log.createdAt?.toDate()?.time,
-                            costUsd = log.costUsd
-                        )
-                    }
-                    monthlyCostCapGuard.syncUsageLogs(entries)
+            combine(usageLogsState, monthUsageLogsState) { recent, month ->
+                val recentEntries = (recent as? SyncState.Ready)?.data?.toCostEntries()
+                val monthEntries = (month as? SyncState.Ready)?.data?.toCostEntries()
+                if (recentEntries == null && monthEntries == null) {
+                    null
+                } else {
+                    mergeCostEntriesById(monthEntries.orEmpty(), recentEntries.orEmpty())
                 }
+            }.collect { merged ->
+                if (merged != null) {
+                    monthlyCostCapGuard.syncUsageLogs(merged)
+                    usageLogRecorder.markConfirmed(merged.map { it.first })
+                }
+            }
+        }
+        viewModelScope.launch {
+            usageLogRecorder.failedCount.collect {
+                refreshSyncSaveError()
+            }
+        }
+        viewModelScope.launch {
+            usageSyncError.collect {
+                refreshSyncSaveError()
             }
         }
         viewModelScope.launch {
@@ -711,7 +834,7 @@ class VocaLabViewModel(
 
     private fun initializeDefaultPhraseFromSessions() {
         viewModelScope.launch {
-            val firstLoaded = sessionsState.first { it !is SyncState.Loading }
+            val firstLoaded = allSessionsState.first { it !is SyncState.Loading }
             if (initialPhraseInitialized) return@launch
             initialPhraseInitialized = true
 
@@ -731,7 +854,6 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
-        if (_selectedTab.value == tab && !_showSettings.value && !_showQuotaLedger.value && !_showVocabularyBook.value) return
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
@@ -739,6 +861,7 @@ class VocaLabViewModel(
         _showQuotaLedger.value = false
         _showVocabularyBook.value = false
         if (tab != MainTab.ACCENT) {
+            cancelAccentRecordingAndScoring()
             dismissWordLookup()
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
@@ -997,9 +1120,8 @@ class VocaLabViewModel(
 
         val engine = settings.ttsEngineEnum
         val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
-        player.prepare(viewModelScope, audioKey, { _vocabularyStudyTtsNotice.value = it }) prepare@{ current ->
+        viewModelScope.launch {
             val cached = player.ttsCache.get(cacheKey)
-            if (!current()) return@prepare
             if (cached != null) {
                 _vocabularyStudyTtsNotice.value = null
                 player.playPcmOrWav(
@@ -1012,7 +1134,7 @@ class VocaLabViewModel(
                         _vocabularyStudyTtsNotice.value = "缓存音频播放失败，已降级为只看不听模式，可继续学习"
                     }
                 )
-                return@prepare
+                return@launch
             }
 
             if (engine == TtsEngineMode.CF_RELAY) {
@@ -1040,12 +1162,12 @@ class VocaLabViewModel(
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
-                return@prepare
+                return@launch
             }
 
             if (monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Blocked) {
                 _vocabularyStudyTtsNotice.value = "本月 AI 费用已达上限，未缓存词已降级为只看不听模式（已缓存词仍可正常播）"
-                return@prepare
+                return@launch
             }
 
             _vocabularyStudyTtsNotice.value = null
@@ -1069,7 +1191,7 @@ class VocaLabViewModel(
                 }
             ) { emitChunk ->
                 try {
-                    val synthesized = aiService.synthesizeSpeech(
+                    val synthesized = synthesizeSpeechWithBilling(
                         text = text,
                         accent = settings.accentEnum,
                         label = label,
@@ -1098,6 +1220,7 @@ class VocaLabViewModel(
 
     fun toggleEarTrainingPlayPause() {
         if (!earTrainingState.value.isPlaying) {
+            player.stop()
             EarTrainingRuntime.updateSpeechConfig(appContext, userSettings.value)
         }
         EarTrainingPlaybackService.togglePlayPause(appContext)
@@ -1359,6 +1482,7 @@ class VocaLabViewModel(
     }
 
     fun selectPhrase(phrase: PracticePhrase) {
+        cancelAccentRecordingAndScoring()
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
         } else if (_accuracyDrillSession.value != null) {
@@ -1408,6 +1532,7 @@ class VocaLabViewModel(
     fun applyCustomSentence(sentence: String) {
         val cleaned = sentence.trim().take(320)
         if (cleaned.isNotEmpty()) {
+            cancelAccentRecordingAndScoring()
             if (_fluencyDrillSession.value != null) {
                 exitFluencyDrill()
             } else if (_accuracyDrillSession.value != null) {
@@ -1429,6 +1554,7 @@ class VocaLabViewModel(
     }
 
     fun clearCustomSentence() {
+        cancelAccentRecordingAndScoring()
         if (_fluencyDrillSession.value != null) {
             exitFluencyDrill()
         } else if (_accuracyDrillSession.value != null) {
@@ -1480,7 +1606,7 @@ class VocaLabViewModel(
         val chineseMeaning = if (isCustom) "" else phrase.chineseMeaning
         val chunks = if (isCustom) emptyList() else phrase.effectiveChunks
         val corpusSentences = currentAllPhrases().map { it.englishText }
-        val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+        val sessions = (allSessionsState.value as? SyncState.Ready)?.data.orEmpty()
         val activeWeakWords = computeWordMastery(sessions).activeWeakWords.map { it.word }
 
         val exercise = generateTypingExercise(
@@ -1650,10 +1776,13 @@ class VocaLabViewModel(
         _wordLookupState.value = WordLookupState.Loading(cleanedWord)
         wordLookupJob = viewModelScope.launch {
             try {
-                val result = aiService.wordLookup(
+                val outcome = aiService.wordLookup(
                     word = cleanedWord,
-                    sentenceText = sentenceText
+                    sentenceText = sentenceText,
+                    settings = userSettings.value
                 )
+                recordUsageAsync(outcome.usage)
+                val result = outcome.result
                 if (wordLookupCache.size >= 200) {
                     val oldestKey = wordLookupCache.keys.firstOrNull()
                     if (oldestKey != null) wordLookupCache.remove(oldestKey)
@@ -1669,6 +1798,7 @@ class VocaLabViewModel(
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Word lookup failed for '$cleanedWord'", e)
+                handleAiFailureSideEffects(e)
                 _wordLookupState.value = WordLookupState.Error(
                     word = cleanedWord,
                     message = "释义获取失败"
@@ -1749,7 +1879,7 @@ class VocaLabViewModel(
             return
         }
         if (sessionId.isBlank()) return
-        player.prepare(viewModelScope, key, { _toastMessage.value = it }) prepare@{ current ->
+        viewModelScope.launch {
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -1758,10 +1888,9 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read local session audio for $sessionId", err)
                 }.getOrNull()
             }
-            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到该条记录的本地录音文件。"
-                return@prepare
+                return@launch
             }
             player.playPcmOrWav(
                 scope = viewModelScope,
@@ -1808,21 +1937,61 @@ class VocaLabViewModel(
             player.stop()
             _accentError.value = null
             _accentScoreFailed.value = false
+            val target = resolveAccentRecordingTarget()
             val started = recorder.startRecording(
                 scope = viewModelScope,
+                maxDurationSeconds = ACCENT_MAX_RECORD_SECONDS,
                 onMaxDurationReached = { stopAndScoreAccent() },
                 onError = { msg ->
                     _accentRecordingActive.value = false
+                    accentRecordingTarget = null
                     _accentError.value = msg
                 }
             )
+            accentRecordingTarget = if (started) target else null
             _accentRecordingActive.value = started
         }
+    }
+
+    private fun resolveAccentRecordingTarget(): AccentRecordingTarget {
+        val accuracyRetestItem = _accuracyDrillSession.value
+            ?.takeIf { it.stage == AccuracyDrillStage.RETEST }
+            ?.retestItem
+        return AccentRecordingTarget(
+            targetText = accuracyRetestItem?.sentenceText ?: currentTargetSentence(),
+            title = accuracyRetestItem?.sentenceTitle ?: currentTargetTitle()
+        )
+    }
+
+    /**
+     * Stops any shadowing recording and in-flight scoring before the target sentence or tab
+     * changes, so a score can never be attributed to a different sentence or billed in the
+     * background after the user left.
+     */
+    private fun cancelAccentRecordingAndScoring() {
+        if (_accentRecordingActive.value) {
+            cancelRecording()
+        }
+        accentRecordingTarget = null
+        if (accentScoringJob?.isActive == true || _accentAnalyzing.value) {
+            cancelAccentScoringJob()
+        }
+    }
+
+    private fun cancelAccentScoringJob() {
+        accentScoringToken += 1L
+        accentScoringJob?.cancel()
+        accentScoringJob = null
+        pendingAccentAttempt = null
+        _accentAnalyzing.value = false
+        _accentScoreFailed.value = false
+        _accentError.value = null
     }
 
     fun cancelRecording() {
         if (!_accentRecordingActive.value) return
         _accentRecordingActive.value = false
+        accentRecordingTarget = null
         recorder.cancelRecording()
         pendingAccentAttempt = null
         _accentScoreFailed.value = false
@@ -1835,6 +2004,8 @@ class VocaLabViewModel(
     private fun stopAndScoreAccent() {
         if (!_accentRecordingActive.value) return
         _accentRecordingActive.value = false
+        val target = accentRecordingTarget ?: resolveAccentRecordingTarget()
+        accentRecordingTarget = null
         accentScoringJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
             if (recorded == null) {
@@ -1844,14 +2015,11 @@ class VocaLabViewModel(
             latestAccentWavBytes = recorded.wavBytes
             _hasLatestAccentRecording.value = true
             _latestAccentDurationSec.value = recorded.durationSeconds.toFloat()
-            val accuracyRetestItem = _accuracyDrillSession.value
-                ?.takeIf { it.stage == AccuracyDrillStage.RETEST }
-                ?.retestItem
             pendingAccentAttempt = PendingAccentAttempt(
                 wavBytes = recorded.wavBytes,
                 durationSeconds = recorded.durationSeconds,
-                targetText = accuracyRetestItem?.sentenceText ?: currentTargetSentence(),
-                title = accuracyRetestItem?.sentenceTitle ?: currentTargetTitle()
+                targetText = target.targetText,
+                title = target.title
             )
             scoreLatestAccentRecording()
         }
@@ -1867,6 +2035,7 @@ class VocaLabViewModel(
 
     private suspend fun scoreLatestAccentRecording() {
         val attempt = pendingAccentAttempt ?: return
+        val scoringToken = ++accentScoringToken
         _accentAnalyzing.value = true
         _accentError.value = null
         val settings = userSettings.value
@@ -1884,6 +2053,12 @@ class VocaLabViewModel(
                     settings = settings
                 )
             }
+            if (!report.isCfTranscribeMode) {
+                recordUsageAsync(report.usage)
+            }
+            // Cancelled because the sentence or tab changed: the spend is billed, but the
+            // report belongs to a target the user already left, so it is neither shown nor saved.
+            if (accentScoringToken != scoringToken) return
             val activeAccuracyDrill = _accuracyDrillSession.value
             val isAccuracyRetest = activeAccuracyDrill != null &&
                 activeAccuracyDrill.stage == AccuracyDrillStage.RETEST
@@ -1907,16 +2082,55 @@ class VocaLabViewModel(
                     accuracyDrillStore.incrementDrillCount()
                 }
             }
-            if (!report.isCfTranscribeMode) {
-                recordUsageAsync(report.usage)
+            // The report is shown right away; the cloud write must never hold the analyzing state.
+            if (accentScoringToken == scoringToken) {
+                _accentAnalyzing.value = false
             }
             val weakWords = report.wordFeedbacks
                 .filter { it.rating != WordRating.GOOD }
                 .map { it.word }
                 .take(15)
+            persistAccentSessionAsync(
+                accentCode = settings.accentEnum.code,
+                attempt = attempt,
+                report = report,
+                weakWords = weakWords
+            )
+        } catch (e: CfRelayTranscribeException) {
+            Log.e(TAG, "CF transcribe scoring failed", e)
+            _accentScoreFailed.value = true
+            _accentError.value = e.message
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Pronunciation scoring timed out", e)
+            _accentScoreFailed.value = true
+            _accentError.value = "口音分析超时，请检查网络后重试。"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: MonthlyCostCapExceededException) {
+            _accentScoreFailed.value = true
+            _accentError.value = e.message
+        } catch (e: Exception) {
+            Log.e(TAG, "Pronunciation scoring failed", e)
+            handleAiFailureSideEffects(e)
+            _accentScoreFailed.value = true
+            _accentError.value = e.localizedMessage ?: "口音评分失败，请稍后重试。"
+        } finally {
+            if (accentScoringToken == scoringToken) {
+                _accentAnalyzing.value = false
+            }
+        }
+    }
+
+    private fun persistAccentSessionAsync(
+        accentCode: String,
+        attempt: PendingAccentAttempt,
+        report: PronunciationReport,
+        weakWords: List<String>
+    ) {
+        viewModelScope.launch {
             repository.savePracticeSession(
                 mode = "ACCENT",
-                accent = settings.accentEnum.code,
+                accent = accentCode,
                 title = attempt.title,
                 targetText = attempt.targetText,
                 transcript = report.transcript,
@@ -1935,7 +2149,7 @@ class VocaLabViewModel(
                 enqueuePendingSessionSave(
                     PendingSessionSave(
                         mode = "ACCENT",
-                        accent = settings.accentEnum.code,
+                        accent = accentCode,
                         title = attempt.title,
                         targetText = attempt.targetText,
                         transcript = report.transcript,
@@ -1950,26 +2164,26 @@ class VocaLabViewModel(
                     )
                 )
             }
-        } catch (e: CfRelayTranscribeException) {
-            Log.e(TAG, "CF transcribe scoring failed", e)
-            _accentScoreFailed.value = true
-            _accentError.value = e.message
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Pronunciation scoring timed out", e)
-            _accentScoreFailed.value = true
-            _accentError.value = "口音分析超时，请检查网络后重试。"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: MonthlyCostCapExceededException) {
-            _accentScoreFailed.value = true
-            _accentError.value = e.message
-        } catch (e: Exception) {
-            Log.e(TAG, "Pronunciation scoring failed", e)
-            _accentScoreFailed.value = true
-            _accentError.value = e.localizedMessage ?: "口音评分失败，请稍后重试。"
-        } finally {
-            _accentAnalyzing.value = false
         }
+    }
+
+    /** Bills tokens of an unusable-but-paid response and surfaces the "bind a key" guide. */
+    private fun handleAiFailureSideEffects(error: Throwable) {
+        if (error is BilledAiResponseException) {
+            recordUsageAsync(error.usage)
+        }
+        if (error is ApiKeyRequiredException) {
+            _apiKeyRequiredNotice.value = error.message ?: API_KEY_REQUIRED_MESSAGE
+        }
+    }
+
+    fun dismissApiKeyRequiredNotice() {
+        _apiKeyRequiredNotice.value = null
+    }
+
+    fun openApiKeyBindingFromNotice() {
+        _apiKeyRequiredNotice.value = null
+        openApiKeyBindingSettings()
     }
 
     private suspend fun scoreWithCfTranscribe(attempt: PendingAccentAttempt): PronunciationReport {
@@ -2041,7 +2255,7 @@ class VocaLabViewModel(
 
         val inMemoryBytes = latestAccentWavBytes?.takeIf { it.isNotEmpty() }
         val fallbackSessionId = if (inMemoryBytes == null) {
-            val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+            val sessions = (allSessionsState.value as? SyncState.Ready)?.data.orEmpty()
             sessions
                 .firstOrNull {
                     it.mode == "ACCENT" &&
@@ -2072,12 +2286,7 @@ class VocaLabViewModel(
                 cancelRecording()
             }
             if (_accentAnalyzing.value) {
-                accentScoringJob?.cancel()
-                accentScoringJob = null
-                pendingAccentAttempt = null
-                _accentAnalyzing.value = false
-                _accentScoreFailed.value = false
-                _accentError.value = null
+                cancelAccentScoringJob()
             }
         }
         clearDrillTempRecording()
@@ -2169,7 +2378,7 @@ class VocaLabViewModel(
             _toastMessage.value = "暂无进入前的本地录音可回放。"
             return
         }
-        player.prepare(viewModelScope, FLUENCY_ENTRY_AUDIO_KEY, { _toastMessage.value = it }) prepare@{ current ->
+        viewModelScope.launch {
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -2178,12 +2387,11 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read fluency entry audio for $sessionId", err)
                 }.getOrNull()
             }
-            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到进入前的本地录音文件。"
-                return@prepare
+                return@launch
             }
-            if (_fluencyDrillSession.value == null) return@prepare
+            if (_fluencyDrillSession.value == null) return@launch
             fluencyEntryWavBytes = wavBytes
             player.playPcmOrWav(
                 scope = viewModelScope,
@@ -2327,7 +2535,7 @@ class VocaLabViewModel(
         }
         accuracyEntryWavBytes = inMemoryBytes?.copyOf()
 
-        val sessions = (sessionsState.value as? SyncState.Ready)?.data.orEmpty()
+        val sessions = (allSessionsState.value as? SyncState.Ready)?.data.orEmpty()
         val items = selectAccuracyDrillItems(
             sessions = sessions,
             currentReport = currentReport,
@@ -2355,12 +2563,7 @@ class VocaLabViewModel(
                 cancelRecording()
             }
             if (_accentAnalyzing.value) {
-                accentScoringJob?.cancel()
-                accentScoringJob = null
-                pendingAccentAttempt = null
-                _accentAnalyzing.value = false
-                _accentScoreFailed.value = false
-                _accentError.value = null
+                cancelAccentScoringJob()
             }
         }
         clearDrillTempRecording()
@@ -2425,7 +2628,7 @@ class VocaLabViewModel(
             _toastMessage.value = "暂无该原句的本地录音可回放。"
             return
         }
-        player.prepare(viewModelScope, ACCURACY_ITEM_LOCAL_AUDIO_KEY, { _toastMessage.value = it }) prepare@{ current ->
+        viewModelScope.launch {
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -2434,12 +2637,11 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read accuracy drill local audio for $sessionId", err)
                 }.getOrNull()
             }
-            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到该原句的本地录音文件。"
-                return@prepare
+                return@launch
             }
-            if (_accuracyDrillSession.value == null) return@prepare
+            if (_accuracyDrillSession.value == null) return@launch
             player.playPcmOrWav(
                 scope = viewModelScope,
                 key = ACCURACY_ITEM_LOCAL_AUDIO_KEY,
@@ -2462,6 +2664,7 @@ class VocaLabViewModel(
         player.stop()
         recorder.cancelRecording()
         dialogueUserAudioMap.clear()
+        clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
@@ -2493,6 +2696,7 @@ class VocaLabViewModel(
         player.stop()
         recorder.cancelRecording()
         dialogueUserAudioMap.clear()
+        clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
         _dialogueRecordingActive.value = false
         _dialogueError.value = null
@@ -2510,6 +2714,7 @@ class VocaLabViewModel(
                     accent = settings.accentEnum,
                     settings = settings
                 )
+                recordUsageAsync(result.usage)
                 if (dialogueSessionToken != sessionToken) return@launch
                 val openingTurnId = "opening_${scenario.id}_${UUID.randomUUID()}"
                 val openingTurn = DialogueTurn(
@@ -2519,7 +2724,6 @@ class VocaLabViewModel(
                     chineseHint = result.coachReplyZh
                 )
                 _dialogueTurns.value = listOf(openingTurn)
-                recordUsageAsync(result.usage)
                 if (result.coachReplyEn.isNotBlank()) {
                     playSpeech(
                         audioKey = openingTurnId,
@@ -2554,6 +2758,7 @@ class VocaLabViewModel(
                 _toastMessage.value = "主题开场生成超时，已切回默认开场"
             } catch (e: Exception) {
                 Log.w(TAG, "Seeded dialogue opening failed; falling back to default opening", e)
+                handleAiFailureSideEffects(e)
                 if (dialogueSessionToken != sessionToken) return@launch
                 _dialogueTurns.value = listOf(
                     DialogueTurn(
@@ -2581,6 +2786,7 @@ class VocaLabViewModel(
         player.stop()
         recorder.cancelRecording()
         dialogueUserAudioMap.clear()
+        clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
         _dialogueRecordingActive.value = false
         _dialogueProcessing.value = false
@@ -2592,7 +2798,11 @@ class VocaLabViewModel(
 
     fun toggleDialogueRecording() {
         val scenario = _activeScenario.value ?: return
-        if (_dialogueProcessing.value || _accentRecordingActive.value || _drillRecordingActive.value) return
+        if (_dialogueProcessing.value) return
+        if (_accentRecordingActive.value || _drillRecordingActive.value) {
+            _toastMessage.value = "跟读录音进行中，麦克风已被占用，请先结束或取消跟读录音"
+            return
+        }
         if (_dialogueRecordingActive.value) {
             stopAndSubmitDialogueTurn(scenario)
         } else {
@@ -2600,12 +2810,22 @@ class VocaLabViewModel(
             _dialogueError.value = null
             val started = recorder.startRecording(
                 scope = viewModelScope,
-                onMaxDurationReached = { stopAndSubmitDialogueTurn(scenario) },
+                maxDurationSeconds = DIALOGUE_MAX_RECORD_SECONDS,
+                onMaxDurationReached = {
+                    if (_dialogueRecordingActive.value) {
+                        _toastMessage.value = "已达单轮 ${DIALOGUE_MAX_RECORD_SECONDS.toInt()} 秒上限，已自动发送"
+                    }
+                    stopAndSubmitDialogueTurn(scenario)
+                },
                 onError = { msg ->
                     _dialogueRecordingActive.value = false
                     _dialogueError.value = msg
                 }
             )
+            if (started) {
+                // A fresh answer supersedes the failed turn that was waiting for a resubmit.
+                clearPendingDialogueTurn()
+            }
             _dialogueRecordingActive.value = started
         }
     }
@@ -2623,114 +2843,189 @@ class VocaLabViewModel(
                 return@launch
             }
             if (dialogueSessionToken != sessionToken) return@launch
-            _dialogueProcessing.value = true
-            _dialogueError.value = null
-            val settings = userSettings.value
-            val seedPhraseText = _dialogueSeedPhraseText.value
-            try {
-                val result = aiService.evaluateDialogueTurn(
-                    audioWavBytes = recorded.wavBytes,
-                    audioSeconds = recorded.durationSeconds,
-                    scenario = scenario,
-                    history = _dialogueTurns.value,
-                    accent = settings.accentEnum,
-                    settings = settings,
-                    seedPhraseText = seedPhraseText
-                )
-                if (dialogueSessionToken != sessionToken) return@launch
-                val userTurn = DialogueTurn(
-                    id = UUID.randomUUID().toString(),
-                    speaker = "user",
-                    englishText = result.userTranscript.ifBlank { "(未清晰识别语音)" },
-                    accentScore = result.accentScore,
-                    pronunciationTip = result.pronunciationTip,
-                    naturalAlternative = result.naturalAlternative,
-                    usageLabel = "${result.usage.totalTokens} tok · ${settings.formatCost(result.usage.costUsd)}"
-                )
-                val coachTurnId = UUID.randomUUID().toString()
-                val coachTurn = DialogueTurn(
-                    id = coachTurnId,
-                    speaker = "coach",
-                    englishText = result.coachReplyEn,
-                    chineseHint = result.coachReplyZh
-                )
-                if (dialogueUserAudioMap.size >= 16) {
-                    val oldestKey = dialogueUserAudioMap.keys.firstOrNull()
-                    if (oldestKey != null) dialogueUserAudioMap.remove(oldestKey)
-                }
-                dialogueUserAudioMap[userTurn.id] = recorded.wavBytes
-                _recordedTurnIds.value = dialogueUserAudioMap.keys.toSet()
-                _dialogueTurns.value = _dialogueTurns.value + userTurn + coachTurn
-                recordUsageAsync(result.usage)
-
-                // Start streaming the coach's reply immediately without waiting for Firestore write
-                if (result.coachReplyEn.isNotBlank()) {
-                    playSpeech(
-                        audioKey = coachTurnId,
-                        text = result.coachReplyEn,
-                        label = scenario.titleZh
-                    )
-                }
-
-                repository.savePracticeSession(
-                    mode = "DIALOGUE",
-                    accent = settings.accentEnum.code,
-                    title = scenario.titleZh,
-                    targetText = result.naturalAlternative.ifBlank { result.userTranscript },
-                    transcript = result.userTranscript,
-                    overallScore = result.accentScore,
-                    accuracyScore = result.accuracyScore,
-                    fluencyScore = result.fluencyScore,
-                    intonationScore = result.intonationScore,
-                    rhythmScore = result.rhythmScore,
-                    summaryFeedback = result.pronunciationTip,
-                    weakWords = result.weakWords
-                ).onSuccess {
-                    refreshSyncSaveError()
-                }.onFailure { err ->
-                    Log.w(TAG, "Failed to persist dialogue practice session", err)
-                    enqueuePendingSessionSave(
-                        PendingSessionSave(
-                            mode = "DIALOGUE",
-                            accent = settings.accentEnum.code,
-                            title = scenario.titleZh,
-                            targetText = result.naturalAlternative.ifBlank { result.userTranscript },
-                            transcript = result.userTranscript,
-                            overallScore = result.accentScore,
-                            accuracyScore = result.accuracyScore,
-                            fluencyScore = result.fluencyScore,
-                            intonationScore = result.intonationScore,
-                            rhythmScore = result.rhythmScore,
-                            summaryFeedback = result.pronunciationTip,
-                            weakWords = result.weakWords
-                        )
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Dialogue evaluation timed out", e)
-                if (dialogueSessionToken == sessionToken) {
-                    _dialogueError.value = "对话响应超时，请稍后再试。"
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: MonthlyCostCapExceededException) {
-                if (dialogueSessionToken == sessionToken) {
-                    _dialogueError.value = e.message
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Dialogue evaluation failed", e)
-                if (dialogueSessionToken == sessionToken) {
-                    _dialogueError.value = e.localizedMessage ?: "对话处理失败，请重试。"
-                }
-            } finally {
-                if (dialogueSessionToken == sessionToken) {
-                    _dialogueProcessing.value = false
-                }
-            }
+            val pending = PendingDialogueTurn(
+                sessionToken = sessionToken,
+                scenario = scenario,
+                wavBytes = recorded.wavBytes,
+                durationSeconds = recorded.durationSeconds,
+                history = _dialogueTurns.value,
+                seedPhraseText = _dialogueSeedPhraseText.value
+            )
+            pendingDialogueTurn = pending
+            _dialogueTurnRetryAvailable.value = false
+            submitDialogueTurn(pending)
         }
     }
 
+    /** Resubmits the kept recording and context of the last failed dialogue turn. */
+    fun retryDialogueTurn() {
+        val pending = pendingDialogueTurn ?: return
+        if (_dialogueProcessing.value || _dialogueRecordingActive.value) return
+        if (pending.sessionToken != dialogueSessionToken) {
+            clearPendingDialogueTurn()
+            return
+        }
+        _dialogueTurnRetryAvailable.value = false
+        dialogueTurnJob = viewModelScope.launch {
+            submitDialogueTurn(pending)
+        }
+    }
+
+    private fun clearPendingDialogueTurn() {
+        pendingDialogueTurn = null
+        _dialogueTurnRetryAvailable.value = false
+    }
+
+    private suspend fun submitDialogueTurn(pending: PendingDialogueTurn) {
+        val sessionToken = pending.sessionToken
+        val scenario = pending.scenario
+        _dialogueProcessing.value = true
+        _dialogueError.value = null
+        val settings = userSettings.value
+        var failureMessage: String? = null
+        try {
+            val result = aiService.evaluateDialogueTurn(
+                audioWavBytes = pending.wavBytes,
+                audioSeconds = pending.durationSeconds,
+                scenario = scenario,
+                history = pending.history,
+                accent = settings.accentEnum,
+                settings = settings,
+                seedPhraseText = pending.seedPhraseText
+            )
+            recordUsageAsync(result.usage)
+            if (dialogueSessionToken != sessionToken) return
+            if (pendingDialogueTurn === pending) {
+                clearPendingDialogueTurn()
+            }
+            val userTurn = DialogueTurn(
+                id = UUID.randomUUID().toString(),
+                speaker = "user",
+                englishText = result.userTranscript.ifBlank { "(未清晰识别语音)" },
+                accentScore = result.accentScore,
+                pronunciationTip = result.pronunciationTip,
+                naturalAlternative = result.naturalAlternative,
+                usageLabel = "${result.usage.totalTokens} tok · ${settings.formatCost(result.usage.costUsd)}"
+            )
+            val coachTurnId = UUID.randomUUID().toString()
+            val coachTurn = DialogueTurn(
+                id = coachTurnId,
+                speaker = "coach",
+                englishText = result.coachReplyEn,
+                chineseHint = result.coachReplyZh
+            )
+            if (dialogueUserAudioMap.size >= 16) {
+                val oldestKey = dialogueUserAudioMap.keys.firstOrNull()
+                if (oldestKey != null) dialogueUserAudioMap.remove(oldestKey)
+            }
+            dialogueUserAudioMap[userTurn.id] = pending.wavBytes
+            _recordedTurnIds.value = dialogueUserAudioMap.keys.toSet()
+            _dialogueTurns.value = _dialogueTurns.value + userTurn + coachTurn
+            // The reply is usable now; the cloud write below must never hold the processing state.
+            _dialogueProcessing.value = false
+
+            if (result.coachReplyEn.isNotBlank()) {
+                playSpeech(
+                    audioKey = coachTurnId,
+                    text = result.coachReplyEn,
+                    label = scenario.titleZh
+                )
+            }
+
+            persistDialogueSessionAsync(
+                accentCode = settings.accentEnum.code,
+                scenarioTitle = scenario.titleZh,
+                result = result
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Dialogue evaluation timed out", e)
+            failureMessage = "对话响应超时，请稍后再试。"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: MonthlyCostCapExceededException) {
+            failureMessage = e.message ?: "已达月度费用上限，AI 对话已暂停"
+        } catch (e: Exception) {
+            Log.e(TAG, "Dialogue evaluation failed", e)
+            handleAiFailureSideEffects(e)
+            failureMessage = e.localizedMessage ?: "对话处理失败，请重试。"
+        } finally {
+            if (dialogueSessionToken == sessionToken) {
+                _dialogueProcessing.value = false
+            }
+        }
+        if (failureMessage != null && dialogueSessionToken == sessionToken) {
+            _dialogueError.value = failureMessage
+            _dialogueTurnRetryAvailable.value = pendingDialogueTurn === pending
+        }
+    }
+
+    private fun persistDialogueSessionAsync(
+        accentCode: String,
+        scenarioTitle: String,
+        result: DialogueEvaluationResult
+    ) {
+        val targetText = result.naturalAlternative.ifBlank { result.userTranscript }
+        viewModelScope.launch {
+            repository.savePracticeSession(
+                mode = "DIALOGUE",
+                accent = accentCode,
+                title = scenarioTitle,
+                targetText = targetText,
+                transcript = result.userTranscript,
+                overallScore = result.accentScore,
+                accuracyScore = result.accuracyScore,
+                fluencyScore = result.fluencyScore,
+                intonationScore = result.intonationScore,
+                rhythmScore = result.rhythmScore,
+                summaryFeedback = result.pronunciationTip,
+                weakWords = result.weakWords
+            ).onSuccess {
+                refreshSyncSaveError()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to persist dialogue practice session", err)
+                enqueuePendingSessionSave(
+                    PendingSessionSave(
+                        mode = "DIALOGUE",
+                        accent = accentCode,
+                        title = scenarioTitle,
+                        targetText = targetText,
+                        transcript = result.userTranscript,
+                        overallScore = result.accentScore,
+                        accuracyScore = result.accuracyScore,
+                        fluencyScore = result.fluencyScore,
+                        intonationScore = result.intonationScore,
+                        rhythmScore = result.rhythmScore,
+                        summaryFeedback = result.pronunciationTip,
+                        weakWords = result.weakWords
+                    )
+                )
+            }
+        }
+    }
     // --- TTS Speech Playback (Persistent Cache + Streaming Gemini TTS + Local Slow Speed) ---
+
+    private suspend fun synthesizeSpeechWithBilling(
+        text: String,
+        accent: AccentType,
+        label: String,
+        settings: UserSettings,
+        onAudioChunk: (suspend (ByteArray, String) -> Unit)?
+    ): SynthesizedSpeech {
+        try {
+            return aiService.synthesizeSpeech(
+                text = text,
+                accent = accent,
+                label = label,
+                settings = settings,
+                onAudioChunk = onAudioChunk
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAiFailureSideEffects(e)
+            throw e
+        }
+    }
 
     fun playSpeech(
         audioKey: String,
@@ -2763,9 +3058,8 @@ class VocaLabViewModel(
         // Key by engine + accent + text so 1.0x and 0.8x reuse cached audio while isolating engines
         val engine = settings.ttsEngineEnum
         val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
-        player.prepare(viewModelScope, audioKey, { _toastMessage.value = it }) prepare@{ current ->
+        viewModelScope.launch {
             val cached = player.ttsCache.get(cacheKey)
-            if (!current()) return@prepare
             if (cached != null) {
                 player.playPcmOrWav(
                     scope = viewModelScope,
@@ -2775,7 +3069,7 @@ class VocaLabViewModel(
                     slowMode = slow,
                     onError = { msg -> _toastMessage.value = msg }
                 )
-                return@prepare
+                return@launch
             }
 
             if (engine == TtsEngineMode.CF_RELAY) {
@@ -2800,7 +3094,7 @@ class VocaLabViewModel(
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
-                return@prepare
+                return@launch
             }
 
             _ttsLoadingKey.value = audioKey
@@ -2821,7 +3115,7 @@ class VocaLabViewModel(
                 }
             ) { emitChunk ->
                 try {
-                    val synthesized = aiService.synthesizeSpeech(
+                    val synthesized = synthesizeSpeechWithBilling(
                         text = text,
                         accent = settings.accentEnum,
                         label = label,
@@ -2854,6 +3148,9 @@ class VocaLabViewModel(
         _syncSaveError.value = when {
             pendingSessionSaves.isNotEmpty() -> "练习记录云端保存失败"
             pendingSettingsSave != null -> "偏好设置云端保存失败"
+            usageLogRecorder.failedCount.value > 0 -> "账单记录云端写入失败（已保留，待重试）"
+            settingsStreamFailed -> "偏好设置云端同步失败"
+            usageSyncError.value != null -> "额度账单同步失败"
             else -> null
         }
     }
@@ -2902,7 +3199,15 @@ class VocaLabViewModel(
                     pendingSessionSaves.addAll(remaining)
                 }
 
-                if (sessionsState.value is SyncState.Error) {
+                usageLogRecorder.retryFailed()
+
+                // Resubscribes every Firestore stream (settings, history, ledgers), e.g. after a
+                // listener ended with an error, so none of them stays stuck in a failed state.
+                if (allSessionsState.value is SyncState.Error ||
+                    usageLogsState.value is SyncState.Error ||
+                    monthUsageLogsState.value is SyncState.Error ||
+                    settingsStreamFailed
+                ) {
                     syncRetryTrigger.value += 1
                 }
 
@@ -2914,6 +3219,14 @@ class VocaLabViewModel(
     }
 
     fun updateSettings(updated: UserSettings) {
+        if (lastCloudSettings == null) {
+            // Never write a copy of the local defaults over the cloud document.
+            _toastMessage.value = "云端偏好设置尚未同步完成，暂不能修改，请稍后重试"
+            if (settingsStreamFailed) {
+                syncRetryTrigger.value += 1
+            }
+            return
+        }
         viewModelScope.launch {
             repository.saveUserSettings(updated)
                 .onSuccess {
@@ -3151,18 +3464,40 @@ class VocaLabViewModel(
         }
     }
 
+    /**
+     * Counts the spend with the cost cap immediately; a failed or interrupted cloud write stays
+     * queued in [usageLogRecorder] (still counted) until a retry or the synced ledger confirms it.
+     */
     private fun recordUsageAsync(usage: TokenUsageResult) {
-        val logId = UUID.randomUUID().toString()
-        monthlyCostCapGuard.recordPendingUsage(logId, usage.costUsd)
+        val pending = usageLogRecorder.reserve(usage)
         viewModelScope.launch {
-            repository.saveUsageLog(usage, logId = logId).onFailure { err ->
-                monthlyCostCapGuard.removePendingUsage(logId)
-                Log.w(TAG, "Failed to save usage log to Firestore", err)
+            if (!usageLogRecorder.persist(pending)) {
+                Log.w(TAG, "Failed to save usage log to Firestore; kept for retry")
             }
         }
     }
 
-    private fun computeUsageSummary(logs: List<UsageLog>): UsageDashboardSummary {
+    fun onAccountLinked() {
+        _toastMessage.value = "已绑定 Google 账号，练习记录与账单已保留"
+    }
+
+    private fun List<UsageLog>.toCostEntries(): List<Pair<String, MonthlyCostEntry>> = map { log ->
+        log.id to MonthlyCostEntry(
+            timestampMillis = log.createdAt?.toDate()?.time,
+            costUsd = log.costUsd
+        )
+    }
+
+    /**
+     * Month figures come from the unlimited month-range query merged with the recent ledger;
+     * call count / average keep describing the recent ledger list shown on the ledger screen.
+     */
+    private fun computeUsageSummary(
+        recentLogs: List<UsageLog>,
+        monthLogs: List<UsageLog>
+    ): UsageDashboardSummary {
+        val seenIds = HashSet<String>()
+        val logs = (monthLogs + recentLogs).filter { it.id.isBlank() || seenIds.add(it.id) }
         val nowMillis = System.currentTimeMillis()
         val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val todayYear = cal.get(Calendar.YEAR)
@@ -3226,8 +3561,8 @@ class VocaLabViewModel(
             }
         }
 
-        val totalCalls = logs.size
-        val totalCostAll = logs.sumOf { it.costUsd }
+        val totalCalls = recentLogs.size
+        val totalCostAll = recentLogs.sumOf { it.costUsd }
         val avgCost = if (totalCalls > 0) totalCostAll / totalCalls else 0.0
 
         val points = dayBuckets.mapIndexed { idx, bucket ->

@@ -22,20 +22,28 @@ import kotlin.math.sqrt
 
 private const val TAG = "AudioRecorderManager"
 private const val SAMPLE_RATE_HZ = 16_000
-private const val MAX_RECORD_SECONDS = 30.0
 private const val MIN_RECORD_SECONDS = 0.35
+
+/** Shadowing / drill recordings keep the original 30 s cap. */
+const val ACCENT_MAX_RECORD_SECONDS = 30.0
+
+/** Dialogue turns allow longer answers (e.g. 60–90 s monologue or IELTS Part 2). */
+const val DIALOGUE_MAX_RECORD_SECONDS = 120.0
 
 data class RecordedAudio(
     val wavBytes: ByteArray,
     val durationSeconds: Double
 )
 
-class AudioRecorderManager(private val maxRecordSeconds: Double = MAX_RECORD_SECONDS) {
+class AudioRecorderManager {
     private val _amplitude = MutableStateFlow(0f)
     val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
 
     private val _durationSeconds = MutableStateFlow(0f)
     val durationSeconds: StateFlow<Float> = _durationSeconds.asStateFlow()
+
+    private val _maxDurationSeconds = MutableStateFlow(ACCENT_MAX_RECORD_SECONDS.toFloat())
+    val maxDurationSeconds: StateFlow<Float> = _maxDurationSeconds.asStateFlow()
 
     private var recordJob: Job? = null
     private val pcmBuffer = ByteArrayOutputStream()
@@ -46,10 +54,16 @@ class AudioRecorderManager(private val maxRecordSeconds: Double = MAX_RECORD_SEC
     @SuppressLint("MissingPermission")
     fun startRecording(
         scope: CoroutineScope,
+        maxDurationSeconds: Double = ACCENT_MAX_RECORD_SECONDS,
         onMaxDurationReached: () -> Unit = {},
         onError: (String) -> Unit
     ): Boolean {
         if (activeRecording) return false
+        val maxSeconds = if (maxDurationSeconds.isFinite() && maxDurationSeconds > 0.0) {
+            maxDurationSeconds
+        } else {
+            ACCENT_MAX_RECORD_SECONDS
+        }
 
         val minBufSize = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_HZ,
@@ -85,6 +99,7 @@ class AudioRecorderManager(private val maxRecordSeconds: Double = MAX_RECORD_SEC
         }
         _amplitude.value = 0f
         _durationSeconds.value = 0f
+        _maxDurationSeconds.value = maxSeconds.toFloat()
         activeRecording = true
 
         recordJob = scope.launch(Dispatchers.IO) {
@@ -112,7 +127,7 @@ class AudioRecorderManager(private val maxRecordSeconds: Double = MAX_RECORD_SEC
                         _amplitude.value = (rms / 8500f).coerceIn(0.04f, 1f)
                         val elapsed = totalSamples.toDouble() / SAMPLE_RATE_HZ
                         _durationSeconds.value = elapsed.toFloat()
-                        if (elapsed >= maxRecordSeconds) {
+                        if (elapsed >= maxSeconds) {
                             activeRecording = false
                             hitLimit = true
                             break

@@ -93,7 +93,12 @@ fun SettingsScreen(
     viewModel: VocaLabViewModel,
     onOpenQuotaLedger: () -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAnonymousAccount: Boolean = false,
+    linkingGoogleAccount: Boolean = false,
+    linkGoogleAccountError: String? = null,
+    onLinkGoogleAccount: () -> Unit = {},
+    onDismissLinkGoogleAccountError: () -> Unit = {}
 ) {
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
@@ -155,6 +160,11 @@ fun SettingsScreen(
         importedPhraseCount = importedPhrases.size,
         onClearImportedPhrases = { viewModel.clearAllImportedPhrases() },
         onSignOut = onSignOut,
+        isAnonymousAccount = isAnonymousAccount,
+        linkingGoogleAccount = linkingGoogleAccount,
+        linkGoogleAccountError = linkGoogleAccountError,
+        onLinkGoogleAccount = onLinkGoogleAccount,
+        onDismissLinkGoogleAccountError = onDismissLinkGoogleAccountError,
         modifier = modifier
     )
 }
@@ -206,10 +216,63 @@ internal fun SettingsScreenContent(
     importedPhraseCount: Int = 0,
     onClearImportedPhrases: () -> Unit = {},
     appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+    isAnonymousAccount: Boolean = false,
+    linkingGoogleAccount: Boolean = false,
+    linkGoogleAccountError: String? = null,
+    onLinkGoogleAccount: () -> Unit = {},
+    onDismissLinkGoogleAccountError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     var showKeyBindingSheet by remember { mutableStateOf(false) }
+    var showAnonymousSignOutDialog by remember { mutableStateOf(false) }
+
+    if (showAnonymousSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAnonymousSignOutDialog = false },
+            title = { Text("退出后数据将无法找回") },
+            text = {
+                Text(
+                    text = "当前是匿名账号（Key 直连 / 中转登录）。退出登录后再次登录会生成新的匿名账号，" +
+                        "本账号下的全部练习记录、复习进度和额度账单都将永久无法访问，也无法找回；" +
+                        "尚未同步到云端的记录也会一并丢失。\n\n" +
+                        "建议先绑定 Google 账号：绑定后数据完整保留，换机或重装后用 Google 登录即可找回。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAnonymousSignOutDialog = false
+                        onLinkGoogleAccount()
+                    },
+                    enabled = !linkingGoogleAccount,
+                    modifier = Modifier.testTag("anonymous_sign_out_link_google_button")
+                ) {
+                    Text("先绑定 Google 账号")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = { showAnonymousSignOutDialog = false },
+                        modifier = Modifier.testTag("anonymous_sign_out_cancel_button")
+                    ) {
+                        Text("取消")
+                    }
+                    TextButton(
+                        onClick = {
+                            showAnonymousSignOutDialog = false
+                            onSignOut()
+                        },
+                        modifier = Modifier.testTag("anonymous_sign_out_confirm_button")
+                    ) {
+                        Text("仍要退出", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            modifier = Modifier.testTag("anonymous_sign_out_warning_dialog")
+        )
+    }
     var showCostCapDialog by remember { mutableStateOf(false) }
     var showClearImportedDialog by remember { mutableStateOf(false) }
 
@@ -413,8 +476,23 @@ internal fun SettingsScreenContent(
                             }
                         }
 
+                        if (isAnonymousAccount) {
+                            AnonymousAccountUpgradeSection(
+                                linking = linkingGoogleAccount,
+                                errorMessage = linkGoogleAccountError,
+                                onLinkGoogleAccount = onLinkGoogleAccount,
+                                onDismissError = onDismissLinkGoogleAccountError
+                            )
+                        }
+
                         OutlinedButton(
-                            onClick = onSignOut,
+                            onClick = {
+                                if (isAnonymousAccount) {
+                                    showAnonymousSignOutDialog = true
+                                } else {
+                                    onSignOut()
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("sign_out_button")
@@ -1042,4 +1120,66 @@ private fun MonthlyCostCapDialog(
         },
         modifier = Modifier.testTag("monthly_cost_cap_dialog")
     )
+}
+
+@Composable
+private fun AnonymousAccountUpgradeSection(
+    linking: Boolean,
+    errorMessage: String?,
+    onLinkGoogleAccount: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("anonymous_account_upgrade_section")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "当前为匿名账号",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Text(
+                text = "练习记录和账单只属于这次匿名登录，退出登录、卸载或换机后无法找回。绑定 Google 账号后数据会完整保留。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            if (errorMessage != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("link_google_account_error")
+                    )
+                    TextButton(onClick = onDismissError) {
+                        Text("知道了")
+                    }
+                }
+            }
+            Button(
+                onClick = onLinkGoogleAccount,
+                enabled = !linking,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("link_google_account_button")
+            ) {
+                Text(if (linking) "正在绑定…" else "绑定 Google 账号（保留数据）")
+            }
+        }
+    }
 }

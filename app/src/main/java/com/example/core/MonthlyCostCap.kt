@@ -110,6 +110,43 @@ fun evaluateMonthlyCostCap(
 fun normalizeMonthlyCostCapUsd(raw: Double): Double =
     if (raw.isFinite() && raw > 0.0) raw else DEFAULT_MONTHLY_COST_CAP_USD
 
+/**
+ * Epoch millis of 00:00:00.000 on the first day of the local calendar month containing
+ * [nowMillis] in [timeZone]; used as the lower bound of month-scoped usage queries.
+ */
+fun localCalendarMonthStartMillis(
+    nowMillis: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault()
+): Long = Calendar.getInstance(timeZone).apply {
+    timeInMillis = nowMillis
+    set(Calendar.DAY_OF_MONTH, 1)
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+}.timeInMillis
+
+/**
+ * Unions several id-keyed cost lists (e.g. the month-range query and the recent-ledger
+ * query, which overlap) so each usage log is counted once. Entries with a blank id are
+ * kept as-is because they cannot be deduplicated; the first occurrence of an id wins.
+ */
+fun mergeCostEntriesById(
+    vararg sources: List<Pair<String, MonthlyCostEntry>>
+): List<Pair<String, MonthlyCostEntry>> {
+    val seen = HashSet<String>()
+    val merged = ArrayList<Pair<String, MonthlyCostEntry>>(sources.sumOf { it.size })
+    for (source in sources) {
+        for (pair in source) {
+            val id = pair.first
+            if (id.isBlank() || seen.add(id)) {
+                merged.add(pair)
+            }
+        }
+    }
+    return merged
+}
+
 fun parseMonthlyCostCapInput(rawText: String): Double? {
     val parsed = rawText.trim().toDoubleOrNull() ?: return null
     if (!parsed.isFinite() || parsed <= 0.0) return null

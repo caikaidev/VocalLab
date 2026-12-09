@@ -147,3 +147,19 @@ class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
         }
     }
 }
+
+/**
+ * Process-scoped holder so the login screen, VocaLabViewModel, GeminiAiService and the
+ * Ear Training runtime all observe the same route / key state; each instance caches the
+ * route at construction, so separate instances would drift after a route switch.
+ */
+object ApiKeyStoreRuntime {
+    @Volatile
+    private var sharedStore: ApiKeyStore? = null
+
+    fun store(context: Context): ApiKeyStore {
+        return sharedStore ?: synchronized(this) {
+            sharedStore ?: ApiKeyStore(context.applicationContext).also { sharedStore = it }
+        }
+    }
+}

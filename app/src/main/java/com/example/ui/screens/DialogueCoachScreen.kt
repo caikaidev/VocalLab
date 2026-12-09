@@ -64,6 +64,8 @@ import com.example.data.model.DialogueTurn
 import com.example.ui.VocaLabViewModel
 import com.example.ui.components.LiveWaveformBars
 import com.example.ui.components.MicPermissionCard
+import com.example.ui.components.recordingCountdownLabel
+import com.example.ui.components.recordingCountdownSecondsRemaining
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
 
@@ -194,6 +196,8 @@ private fun ActiveDialogueView(
     val errorMsg by viewModel.dialogueError.collectAsStateWithLifecycle()
     val amplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
     val recordingSec by viewModel.recordingSeconds.collectAsStateWithLifecycle()
+    val recordingMaxSec by viewModel.recordingMaxSeconds.collectAsStateWithLifecycle()
+    val turnRetryAvailable by viewModel.dialogueTurnRetryAvailable.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val recordedTurnIds by viewModel.recordedTurnIds.collectAsStateWithLifecycle()
@@ -413,14 +417,41 @@ private fun ActiveDialogueView(
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialogue_error_bar")
                     ) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (turnRetryAvailable) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "本轮录音已保留，可直接重新提交，无需重说",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = { viewModel.retryDialogueTurn() },
+                                        enabled = !isProcessing && !isRecording,
+                                        modifier = Modifier.testTag("dialogue_retry_submit_button")
+                                    ) {
+                                        Text("重新提交")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -464,16 +495,27 @@ private fun ActiveDialogueView(
                                 text = when {
                                     isProcessing && turns.isEmpty() -> "正在围绕刚练的句子生成开场提问…"
                                     isProcessing -> "正在评估发音并生成回复…"
-                                    isRecording -> "录音中 ${"%.1f".format(recordingSec)}s · 点击发送"
+                                    isRecording -> recordingCountdownLabel(
+                                        elapsedSec = recordingSec,
+                                        maxSec = recordingMaxSec,
+                                        actionZh = "自动发送"
+                                    )?.let { countdown ->
+                                        "录音中 ${"%.1f".format(recordingSec)}s · $countdown"
+                                    } ?: "录音中 ${"%.1f".format(recordingSec)}s · 点击发送"
                                     else -> "轻触麦克风用英文回复"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isRecording) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                color = when {
+                                    isRecording && recordingCountdownSecondsRemaining(
+                                        recordingSec,
+                                        recordingMaxSec
+                                    ) != null -> MaterialTheme.colorScheme.error
+                                    isRecording -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dialogue_recording_status_text")
                             )
 
                             Button(
