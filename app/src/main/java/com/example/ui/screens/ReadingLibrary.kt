@@ -93,6 +93,8 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
         error = ""
         if (paste) paste = false else if (selected != null) selected = null else close()
     }
+    var provider by remember(store) { mutableStateOf(store.selectedProvider()) }
+    var configure by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = { back() }) {
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -106,6 +108,8 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
                         TextButton(onClick = { hints = !hints }) { Text(if (hints) "收起提示" else "看看提示 / 参考句") }
                         if (hints) Text(listOf(reading.hint, reading.reference).filter { it.isNotBlank() }.joinToString("\n"))
                     }
+                    TextButton(enabled = !active && !busy, onClick = { configure = true }) { Text("复述服务 · ${provider.label}") }
+                    Text(provider.disclosure)
                     if (feedback.isNotBlank()) Text(feedback)
                     val seconds by recorder.durationSeconds.collectAsState()
                     Button(enabled = !busy, onClick = {
@@ -132,4 +136,11 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
             }
         }
     }
+    if (configure) ReadingProviderSettings(store, provider, onSave = { profile ->
+        try {
+            store.select(profile)
+            provider = profile.provider
+            configure = false
+        } catch (e: Exception) { configure = false; error = "设置保存失败" }
+    }, close = { configure = false })
 }
