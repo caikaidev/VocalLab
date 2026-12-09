@@ -1,0 +1,19 @@
+{
+  "format": "shiju-lesson-v1",
+  "title": "TapHound｜验收证据",
+  "source_url": "https://github.com/caikaidev/TapHound#how-it-works",
+  "text": "TapHound Core never invokes AI models.\nThe advanced Journey/Contract Core only handles verification.",
+  "lesson": {
+    "speaking": [
+      {
+        "question": "What does the agent do, and what does TapHound Core verify?",
+        "hint": "先说谁提出步骤，再说谁执行和验证。"
+      }
+    ],
+    "expressions": [
+      {
+        "example": "The agent proposes…"
+      }
+    ]
+  }
+}

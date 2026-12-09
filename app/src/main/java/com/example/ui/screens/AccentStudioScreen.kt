@@ -490,6 +490,8 @@ fun AccentStudioScreen(
         )
     }
 
+    var showReadings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (showReadings) ReadingLibrary(viewModel.readingStore, viewModel::readingFeedback) { showReadings = false }
     if (showPhraseSheet) {
         PhraseLibraryBottomSheet(
             allPhrases = allPhrases,
@@ -510,6 +512,7 @@ fun AccentStudioScreen(
                 customInputDraft = customSentence
                 showCustomDialog = true
             },
+            onReadings = { showPhraseSheet = false; showReadings = true },
             onImportFile = {
                 importJsonLauncher.launch(arrayOf("application/json", "text/plain"))
             },
@@ -2068,6 +2071,7 @@ private fun PhraseLibraryBottomSheet(
     onSelectLevel: (PhraseLevel) -> Unit,
     onSelectPhrase: (PracticePhrase) -> Unit,
     onOpenCustom: () -> Unit,
+    onReadings: () -> Unit,
     onImportFile: () -> Unit,
     onOpenPasteJson: () -> Unit,
     onRequestDeleteImported: (PracticePhrase) -> Unit,
@@ -2115,6 +2119,7 @@ private fun PhraseLibraryBottomSheet(
                 }
             }
 
+            OutlinedButton(onClick = onReadings) { Text("拾句 · 读完讲一遍") }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
