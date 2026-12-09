@@ -382,7 +382,7 @@ private fun VocaLabAuthenticatedShell(
                             val selected = selectedTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { if (!selected) viewModel.selectTab(tab) },
+                                onClick = { viewModel.selectTab(tab) },
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
@@ -473,7 +473,7 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                 val selected = selectedTab == tab
                 NavigationBarItem(
                     selected = selected,
-                    onClick = { if (!selected) onSelect(tab) },
+                    onClick = { onSelect(tab) },
                     icon = {
                         Icon(
                             imageVector = tabIcon(tab, selected),
