@@ -18,6 +18,31 @@ class ReadingLibraryTest {
     private val raw = """{"format":"shiju-lesson-v1","title":"Sample","text":"A public sentence.","source_url":"https://example.org/a","lesson":{"speaking":[{"question":"What happened?","hint":"Think about the ending"}]}}"""
     private fun store() = ReadingStore(ApplicationProvider.getApplicationContext<Context>(), UUID.randomUUID().toString())
 
+    @Test fun chooseMetaCancelAndRetryFromSavedReading() {
+        val store = store()
+        val item = store.save(raw)
+        val wav = byteArrayOf(1, 2, 3)
+        store.keepAudio(item.id, wav)
+        var calls = 0
+        compose.setContent { ReadingLibrary(store, { bytes, reading ->
+            assertArrayEquals(wav, bytes)
+            assertEquals(item.question, reading.question)
+            if (++calls == 1) kotlinx.coroutines.awaitCancellation()
+            "主旨清楚"
+        }) {} }
+        compose.onNodeWithText("Sample").performClick()
+        compose.onNodeWithText("复述服务 · Gemini").performScrollTo().performClick()
+        compose.onNodeWithText("Meta").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("Meta Key")).performTextInput("synthetic-meta")
+        compose.onNodeWithText("保存选择").performClick()
+        compose.onNodeWithText("复述服务 · Meta").assertExists()
+        compose.onNodeWithText("用当前录音获取反馈").performScrollTo().performClick()
+        compose.onNodeWithText("取消等待，保留录音").performScrollTo().performClick()
+        compose.onNodeWithText("用当前录音获取反馈").performScrollTo().performClick()
+        compose.onNodeWithText("主旨清楚").assertExists()
+        assertEquals("muse-ember-1.1", store.profile(store.selectedProvider()).model)
+    }
+
     @Test fun chooseOpenAiFromSavedReadingWithoutSendingAudio() {
         val store = store()
         store.save(raw)
