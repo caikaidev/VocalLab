@@ -177,6 +177,7 @@ import com.example.ui.components.buildReportFocusSentence
 import com.example.ui.components.colorFor
 import com.example.ui.components.computeIntelligibility
 import com.example.ui.components.containerColorFor
+import com.example.ui.components.recordingCountdownLabel
 import com.example.ui.components.groupPhrasesByLearningState
 import com.example.ui.components.hitTestWordAtPosition
 import com.example.ui.components.resolveReportPrimaryAction
@@ -218,6 +219,7 @@ fun AccentStudioScreen(
     val errorMsg by viewModel.accentError.collectAsStateWithLifecycle()
     val amplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
     val recordingSec by viewModel.recordingSeconds.collectAsStateWithLifecycle()
+    val recordingMaxSec by viewModel.recordingMaxSeconds.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingAudioKey.collectAsStateWithLifecycle()
     val ttsLoadingKey by viewModel.ttsLoadingKey.collectAsStateWithLifecycle()
     val slowMode by viewModel.slowSpeechMode.collectAsStateWithLifecycle()
@@ -248,6 +250,8 @@ fun AccentStudioScreen(
     val isTypingMode = studioPracticeMode == StudioPracticeMode.TYPING
     val isDailyPhrase = customSentence.isBlank() && selectedPhrase.level == PhraseLevel.DAILY
     val isDailyHidden = isDailyPhrase && !dailyTargetRevealed
+    // The target sentence is fixed for the running recording / scoring; switching is blocked.
+    val phraseSwitchLocked = isRecording || isAnalyzing
 
     val haptic = LocalHapticFeedback.current
     var studioBottomInWindowPx by remember { mutableStateOf<Int?>(null) }
@@ -387,7 +391,7 @@ fun AccentStudioScreen(
         )
     }
     val nextPhraseAction: () -> Unit = {
-        if (allPhrases.isNotEmpty()) {
+        if (allPhrases.isNotEmpty() && !phraseSwitchLocked) {
             val next = (currentIndex + 1) % allPhrases.size
             viewModel.selectPhrase(allPhrases[next])
         }
@@ -504,7 +508,9 @@ fun AccentStudioScreen(
             phraseProgressByText = phraseProgressByText,
             onSelectLevel = { viewModel.selectLevel(it) },
             onSelectPhrase = { phrase ->
-                viewModel.selectPhrase(phrase)
+                if (!phraseSwitchLocked) {
+                    viewModel.selectPhrase(phrase)
+                }
                 showPhraseSheet = false
             },
             onOpenCustom = {
@@ -749,7 +755,7 @@ fun AccentStudioScreen(
                             .weight(1f)
                             .height(40.dp)
                             .clip(RoundedCornerShape(50))
-                            .clickable { showPhraseSheet = true }
+                            .clickable(enabled = !phraseSwitchLocked) { showPhraseSheet = true }
                             .testTag("open_phrase_picker_button")
                     ) {
                         Row(
@@ -794,7 +800,7 @@ fun AccentStudioScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .clickable {
+                            .clickable(enabled = !phraseSwitchLocked) {
                                 customInputDraft = customSentence
                                 showCustomDialog = true
                             }
@@ -856,6 +862,7 @@ fun AccentStudioScreen(
                             if (customSentence.isNotBlank()) {
                                 TextButton(
                                     onClick = { viewModel.clearCustomSentence() },
+                                    enabled = !phraseSwitchLocked,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier.height(32.dp)
                                 ) {
@@ -871,6 +878,7 @@ fun AccentStudioScreen(
                                             val prev = (currentIndex - 1 + allPhrases.size) % allPhrases.size
                                             viewModel.selectPhrase(allPhrases[prev])
                                         },
+                                        enabled = !phraseSwitchLocked,
                                         modifier = Modifier
                                             .size(32.dp)
                                             .testTag("prev_phrase_button")
@@ -878,7 +886,9 @@ fun AccentStudioScreen(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                             contentDescription = "上一句",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (phraseSwitchLocked) 0.38f else 1f
+                                            ),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -887,6 +897,7 @@ fun AccentStudioScreen(
                                             val next = (currentIndex + 1) % allPhrases.size
                                             viewModel.selectPhrase(allPhrases[next])
                                         },
+                                        enabled = !phraseSwitchLocked,
                                         modifier = Modifier
                                             .size(32.dp)
                                             .testTag("next_phrase_button")
@@ -894,7 +905,9 @@ fun AccentStudioScreen(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                             contentDescription = "下一句",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (phraseSwitchLocked) 0.38f else 1f
+                                            ),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -1528,6 +1541,7 @@ fun AccentStudioScreen(
                 dockState = dockState,
                 amplitude = amplitude,
                 recordingSec = recordingSec,
+                recordingMaxSec = recordingMaxSec,
                 userRecordingSec = userRecordingSec,
                 isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
                 accentScoreFailed = accentScoreFailed,
@@ -1573,6 +1587,7 @@ private fun FloatingRecordingDock(
     dockState: RecordingDockState,
     amplitude: Float,
     recordingSec: Float,
+    recordingMaxSec: Float,
     userRecordingSec: Float,
     isReplayingUser: Boolean,
     accentScoreFailed: Boolean,
@@ -1711,10 +1726,24 @@ private fun FloatingRecordingDock(
                                 isRecording = dockState == RecordingDockState.RECORDING,
                                 barHeight = 26.dp
                             )
+                            val countdownLabel = recordingCountdownLabel(
+                                elapsedSec = recordingSec,
+                                maxSec = recordingMaxSec,
+                                actionZh = "自动结束并评分"
+                            )
                             Text(
-                                text = "录音中 ${"%.1f".format(recordingSec)}s",
+                                text = if (countdownLabel != null) {
+                                    "录音中 ${"%.1f".format(recordingSec)}s · $countdownLabel"
+                                } else {
+                                    "录音中 ${"%.1f".format(recordingSec)}s"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.tertiary,
+                                color = if (countdownLabel != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                modifier = Modifier.testTag("accent_recording_status_text"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

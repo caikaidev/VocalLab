@@ -56,7 +56,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.AiRouteMode
-import com.example.core.ApiKeyStore
+import com.example.core.ApiKeyStoreRuntime
 import com.example.core.RelayBaseUrlValidation
 import com.example.core.ServiceProfileRuntime
 import com.example.core.ServiceProfileType
@@ -77,7 +77,7 @@ fun AuthScreen(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val apiKeyStore = remember(appContext) { ApiKeyStore(appContext) }
+    val apiKeyStore = remember(appContext) { ApiKeyStoreRuntime.store(appContext) }
     val serviceProfileStore = remember(appContext) { ServiceProfileRuntime.store(appContext) }
     val directClient = remember(serviceProfileStore) {
         DirectGeminiRestClient(

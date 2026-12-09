@@ -10,23 +10,25 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import com.example.core.ApiKeyStore
+import com.example.core.ApiKeyStoreRuntime
 import com.example.core.EarTrainingStore
 import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapExceededException
-import com.example.core.MonthlyCostCapGuard
 import com.example.core.MonthlyCostCapRuntime
 import com.example.core.ServiceProfileRuntime
 import com.example.core.ServiceProfileType
 import com.example.core.mergePhrases
+import com.example.data.ai.BilledAiResponseException
 import com.example.data.ai.CfRelayTtsClient
 import com.example.data.ai.CfRelayTtsException
 import com.example.data.ai.DirectGeminiRestClient
 import com.example.data.ai.GeminiAiService
-import com.example.data.firestore.VocaLabRepository
+import com.example.data.firestore.UsageLogRecorder
+import com.example.data.firestore.UsageLogRuntime
 import com.example.data.model.AccentType
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.PracticePhrase
+import com.example.data.model.TokenUsageResult
 import com.example.data.model.TtsEngineMode
 import com.example.data.model.UserSettings
 import kotlinx.coroutines.CancellationException
@@ -782,9 +784,8 @@ class AndroidEarTrainingSpeechBackend(
     context: Context,
     private val ttsCache: TtsAudioCache,
     private val aiService: GeminiAiService,
-    private val repository: VocaLabRepository,
+    private val usageLogRecorder: UsageLogRecorder,
     private val usageScope: CoroutineScope,
-    private val costCapGuard: MonthlyCostCapGuard? = null,
     private val cfRelayTtsClient: CfRelayTtsClient = CfRelayTtsClient()
 ) : EarTrainingSpeechBackend {
 
@@ -837,29 +838,36 @@ class AndroidEarTrainingSpeechBackend(
             return ResolvedPhraseAudio.Pcm(audio.audioBytes, audio.mimeType)
         }
 
-        val synthesized = aiService.synthesizeSpeech(
-            text = phrase.englishText,
-            accent = accent,
-            label = "磨耳朵 · ${phrase.titleZh}",
-            settings = settings,
-            onAudioChunk = null
-        )
+        val synthesized = try {
+            aiService.synthesizeSpeech(
+                text = phrase.englishText,
+                accent = accent,
+                label = "磨耳朵 · ${phrase.titleZh}",
+                settings = settings,
+                onAudioChunk = null
+            )
+        } catch (e: BilledAiResponseException) {
+            recordUsage(e.usage)
+            throw e
+        }
         if (synthesized.audioBytes.isEmpty()) {
             throw IllegalStateException("TTS 返回空音频")
         }
         ttsCache.put(cacheKey, synthesized.audioBytes, synthesized.mimeType)
 
         // Record API token usage only; never writes PracticeSession
-        val logId = UUID.randomUUID().toString()
-        costCapGuard?.recordPendingUsage(logId, synthesized.usage.costUsd)
-        usageScope.launch {
-            repository.saveUsageLog(synthesized.usage, logId = logId).onFailure { err ->
-                costCapGuard?.removePendingUsage(logId)
-                Log.w(TAG, "Failed saving Ear Training TTS usage log", err)
-            }
-        }
+        recordUsage(synthesized.usage)
 
         return ResolvedPhraseAudio.Pcm(synthesized.audioBytes, synthesized.mimeType)
+    }
+
+    private fun recordUsage(usage: TokenUsageResult) {
+        val pending = usageLogRecorder.reserve(usage)
+        usageScope.launch {
+            if (!usageLogRecorder.persist(pending)) {
+                Log.w(TAG, "Failed saving Ear Training TTS usage log; kept for retry")
+            }
+        }
     }
 
     override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
@@ -1195,7 +1203,7 @@ object EarTrainingRuntime {
                 val importedStore = ImportedPhraseRuntime.store(appContext)
                 val cache = ttsCache(appContext)
                 val earStore = store(appContext)
-                val apiKeyStore = ApiKeyStore(appContext)
+                val apiKeyStore = ApiKeyStoreRuntime.store(appContext)
                 val serviceProfileStore = ServiceProfileRuntime.store(appContext)
                 val costCapGuard = MonthlyCostCapRuntime.guard(appContext)
                 val backend = AndroidEarTrainingSpeechBackend(
@@ -1208,9 +1216,8 @@ object EarTrainingRuntime {
                         ),
                         costCapGuard = costCapGuard
                     ),
-                    repository = VocaLabRepository(appContext),
+                    usageLogRecorder = UsageLogRuntime.recorder(appContext),
                     usageScope = runtimeScope,
-                    costCapGuard = costCapGuard,
                     cfRelayTtsClient = CfRelayTtsClient(
                         ttsProfileProvider = { serviceProfileStore.resolveProfile(ServiceProfileType.TTS) }
                     )

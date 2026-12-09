@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,11 +66,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AccuracyDrillStore
-import com.example.core.ApiKeyStore
+import com.example.core.ApiKeyStoreRuntime
 import com.example.core.FluencyDrillStore
 import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapRuntime
@@ -77,6 +79,8 @@ import com.example.core.ServiceProfileRuntime
 import com.example.core.ServiceProfileType
 import com.example.core.VocabularyBookStore
 import com.example.core.configureAppCheck
+import com.example.core.linkAnonymousAccountWithGoogle
+import com.example.core.shouldClearSessionViewModels
 import com.example.core.signOutUser
 import com.example.data.ai.DirectGeminiRestClient
 import com.example.data.ai.GeminiAiService
@@ -85,6 +89,7 @@ import com.example.data.audio.AudioRecorderManager
 import com.example.data.audio.EXTRA_OPEN_EAR_TRAINING
 import com.example.data.audio.EarTrainingRuntime
 import com.example.data.audio.SessionAudioStore
+import com.example.data.firestore.UsageLogRuntime
 import com.example.data.firestore.VocaLabRepository
 import com.example.data.model.CurriculumCatalog
 import com.example.ui.MainTab
@@ -136,11 +141,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VocaLabRoot(openEarTrainingTrigger: Int) {
+    val viewModelStoreOwner = LocalViewModelStoreOwner.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    // FirebaseUser is mutated in place by linkWithCredential, so profile changes need a revision.
+    var accountRevision by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(viewModelStoreOwner) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+            val nextUser = auth.currentUser
+            if (shouldClearSessionViewModels(currentUser?.uid, nextUser?.uid)) {
+                // The user ViewModel lives in the Activity store; signing out (or switching
+                // account) must drop it so the next login gets fresh state and fresh listeners.
+                viewModelStoreOwner?.viewModelStore?.clear()
+            }
+            currentUser = nextUser
+            accountRevision += 1
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose {
@@ -157,13 +172,25 @@ private fun VocaLabRoot(openEarTrainingTrigger: Int) {
         )
     } else {
         val uid = user.uid
-        val displayName = user.displayName.orEmpty()
-        val email = user.email.orEmpty()
+        val revision = accountRevision
+        val displayName = remember(user, revision) {
+            user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.providerData.firstNotNullOfOrNull { it.displayName?.takeIf(String::isNotBlank) }
+                ?: ""
+        }
+        val email = remember(user, revision) {
+            user.email?.takeIf { it.isNotBlank() }
+                ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf(String::isNotBlank) }
+                ?: ""
+        }
+        val isAnonymous = remember(user, revision) { user.isAnonymous }
         key(uid) {
             VocaLabAuthenticatedShell(
                 currentUserId = uid,
                 userDisplayName = displayName,
                 userEmail = email,
+                isAnonymousAccount = isAnonymous,
+                onAccountLinked = { accountRevision += 1 },
                 openEarTrainingTrigger = openEarTrainingTrigger
             )
         }
@@ -176,6 +203,8 @@ private fun VocaLabAuthenticatedShell(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
+    isAnonymousAccount: Boolean,
+    onAccountLinked: () -> Unit,
     openEarTrainingTrigger: Int
 ) {
     val context = LocalContext.current
@@ -192,7 +221,7 @@ private fun VocaLabAuthenticatedShell(
         key = currentUserId,
         factory = viewModelFactory {
             initializer {
-                val apiKeyStore = ApiKeyStore(appContext)
+                val apiKeyStore = ApiKeyStoreRuntime.store(appContext)
                 val serviceProfileStore = ServiceProfileRuntime.store(appContext)
                 val monthlyCostCapStore = MonthlyCostCapRuntime.store(appContext)
                 val monthlyCostCapGuard = MonthlyCostCapRuntime.guard(appContext)
@@ -217,7 +246,8 @@ private fun VocaLabAuthenticatedShell(
                     vocabularyBookStore = VocabularyBookStore(appContext),
                     importedPhraseStore = ImportedPhraseRuntime.store(appContext),
                     monthlyCostCapStore = monthlyCostCapStore,
-                    monthlyCostCapGuard = monthlyCostCapGuard
+                    monthlyCostCapGuard = monthlyCostCapGuard,
+                    usageLogRecorder = UsageLogRuntime.recorder(appContext)
                 )
             }
         }
@@ -238,6 +268,31 @@ private fun VocaLabAuthenticatedShell(
     val hidePrimaryChrome = isDrillOverlayOpen || isQuotaLedgerOpen || isSettingsOpen || isVocabularyBookOpen
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val costCapViolation by viewModel.costCapViolation.collectAsStateWithLifecycle()
+    val apiKeyRequiredNotice by viewModel.apiKeyRequiredNotice.collectAsStateWithLifecycle()
+    var linkingGoogleAccount by remember { mutableStateOf(false) }
+    var linkGoogleAccountError by remember { mutableStateOf<String?>(null) }
+
+    apiKeyRequiredNotice?.let { notice ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissApiKeyRequiredNotice() },
+            title = { Text("尚未绑定 API Key") },
+            text = { Text(notice) },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.openApiKeyBindingFromNotice() },
+                    modifier = Modifier.testTag("api_key_required_bind_button")
+                ) {
+                    Text("去绑定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissApiKeyRequiredNotice() }) {
+                    Text("稍后")
+                }
+            },
+            modifier = Modifier.testTag("api_key_required_dialog")
+        )
+    }
 
     costCapViolation?.let { violation ->
         AlertDialog(
@@ -425,7 +480,34 @@ private fun VocaLabAuthenticatedShell(
                                         credentialManager = credentialManager,
                                         scope = scope
                                     )
-                                }
+                                },
+                                isAnonymousAccount = isAnonymousAccount,
+                                linkingGoogleAccount = linkingGoogleAccount,
+                                linkGoogleAccountError = linkGoogleAccountError,
+                                onLinkGoogleAccount = {
+                                    if (!linkingGoogleAccount) {
+                                        linkingGoogleAccount = true
+                                        linkGoogleAccountError = null
+                                        linkAnonymousAccountWithGoogle(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onLinked = {
+                                                linkingGoogleAccount = false
+                                                onAccountLinked()
+                                                viewModel.onAccountLinked()
+                                            },
+                                            onError = { message ->
+                                                linkingGoogleAccount = false
+                                                linkGoogleAccountError = message
+                                            },
+                                            onCancelled = {
+                                                linkingGoogleAccount = false
+                                            }
+                                        )
+                                    }
+                                },
+                                onDismissLinkGoogleAccountError = { linkGoogleAccountError = null }
                             )
                             else -> MainTabPage(tabStateHolder, selectedTab) {
                                 when (selectedTab) {

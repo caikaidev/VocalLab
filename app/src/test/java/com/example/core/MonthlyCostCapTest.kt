@@ -148,4 +148,49 @@ class MonthlyCostCapTest {
         assertTrue(exceedsAccountHardCapHint(10.01))
         assertTrue(exceedsAccountHardCapHint(15.0))
     }
+
+    @Test
+    fun `localCalendarMonthStartMillis returns local midnight of the first day`() {
+        val tz = TimeZone.getTimeZone("Asia/Shanghai")
+        val now = millisOf(2026, Calendar.DECEMBER, 9, 15, 30, 10, tz = tz)
+        val expected = millisOf(2026, Calendar.DECEMBER, 1, 0, 0, 0, tz = tz)
+        assertEquals(expected, localCalendarMonthStartMillis(now, tz))
+        assertEquals(
+            millisOf(2027, Calendar.JANUARY, 1, 0, 0, 0, tz = tz),
+            localCalendarMonthStartMillis(millisOf(2027, Calendar.JANUARY, 1, 0, 0, 1, tz = tz), tz)
+        )
+    }
+
+    @Test
+    fun `mergeCostEntriesById counts overlapping logs once and keeps blank ids`() {
+        val month = listOf(
+            "a" to MonthlyCostEntry(1L, 0.1),
+            "b" to MonthlyCostEntry(2L, 0.2)
+        )
+        val recent = listOf(
+            "b" to MonthlyCostEntry(2L, 0.2),
+            "c" to MonthlyCostEntry(3L, 0.3),
+            "" to MonthlyCostEntry(4L, 0.4),
+            "" to MonthlyCostEntry(5L, 0.5)
+        )
+        val merged = mergeCostEntriesById(month, recent)
+        assertEquals(listOf("a", "b", "c", "", ""), merged.map { it.first })
+        assertEquals(1.5, merged.sumOf { it.second.costUsd }, 1e-9)
+    }
+
+    @Test
+    fun `month range ledger beyond the recent limit is fully counted`() {
+        val tz = TimeZone.getTimeZone("Asia/Shanghai")
+        val now = millisOf(2026, Calendar.DECEMBER, 20, 12, 0, tz = tz)
+        val monthLogs = (0 until 250).map { i ->
+            "log-$i" to MonthlyCostEntry(millisOf(2026, Calendar.DECEMBER, 1 + i % 19, 8, 0, tz = tz), 0.01)
+        }
+        val recent = monthLogs.take(100)
+        val merged = mergeCostEntriesById(monthLogs, recent)
+        assertEquals(
+            2.5,
+            computeLocalCalendarMonthCostUsd(merged.map { it.second }, nowMillis = now, timeZone = tz),
+            1e-9
+        )
+    }
 }

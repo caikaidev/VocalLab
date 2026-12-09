@@ -98,6 +98,64 @@ data class WordLookupResult(
     val tipZh: String
 )
 
+data class WordLookupOutcome(
+    val result: WordLookupResult,
+    val usage: TokenUsageResult
+)
+
+const val API_KEY_REQUIRED_MESSAGE =
+    "当前为「AI Studio Key 直连」模式，但尚未绑定 API Key，AI 功能暂不可用。请到「设置 → 账号与连接」绑定你的 AI Studio Key，或切换为其他连接方式。"
+
+/** Thrown instead of silently falling back to Firebase AI when the direct-key route has no key. */
+class ApiKeyRequiredException(
+    message: String = API_KEY_REQUIRED_MESSAGE
+) : IllegalStateException(message)
+
+/**
+ * The model already answered (and billed tokens), but the answer could not be used.
+ * Carries [usage] so callers can still write the usage log before surfacing the error.
+ */
+class BilledAiResponseException(
+    val usage: TokenUsageResult,
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
+internal enum class AiCallRoute {
+    DIRECT_KEY,
+    FIREBASE_AI,
+    MISSING_KEY
+}
+
+internal fun resolveAiCallRoute(
+    routeMode: AiRouteMode,
+    hasApiKey: Boolean,
+    hasCustomRelayConfig: Boolean
+): AiCallRoute = when {
+    routeMode != AiRouteMode.AI_STUDIO_KEY -> AiCallRoute.FIREBASE_AI
+    hasApiKey -> AiCallRoute.DIRECT_KEY
+    // Relay-token-only profile: the direct client raises its existing "未配置…API Key" error.
+    hasCustomRelayConfig -> AiCallRoute.DIRECT_KEY
+    else -> AiCallRoute.MISSING_KEY
+}
+
+internal inline fun <T> parseBilledResponse(usage: TokenUsageResult, parse: () -> T): T {
+    try {
+        return parse()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (usage.totalTokens > 0L || usage.costUsd > 0.0) {
+            throw BilledAiResponseException(
+                usage = usage,
+                message = e.message ?: "模型返回内容无法解析，请重试。",
+                cause = e
+            )
+        }
+        throw e
+    }
+}
+
 internal fun parseWordLookupJson(word: String, rawText: String): WordLookupResult {
     val trimmed = rawText.trim()
     if (trimmed.isEmpty()) {
@@ -386,9 +444,20 @@ class GeminiAiService(
     private val ttsUsModel by lazy { buildTtsModel("Kore") }
     private val ttsUkModel by lazy { buildTtsModel("Aoede") }
 
-    private fun shouldUseDirectRoute(profileType: ServiceProfileType): Boolean =
-        apiKeyStore.state.value.routeMode == AiRouteMode.AI_STUDIO_KEY &&
-            directClient.hasApiKey(profileType)
+    private fun shouldUseDirectRoute(profileType: ServiceProfileType): Boolean {
+        val profile = directClient.resolveProfile(profileType)
+        return when (
+            resolveAiCallRoute(
+                routeMode = apiKeyStore.state.value.routeMode,
+                hasApiKey = profile.hasApiKey,
+                hasCustomRelayConfig = profile.hasCustomRelayConfig
+            )
+        ) {
+            AiCallRoute.DIRECT_KEY -> true
+            AiCallRoute.FIREBASE_AI -> false
+            AiCallRoute.MISSING_KEY -> throw ApiKeyRequiredException()
+        }
+    }
 
     suspend fun verifyDirectApiKey(
         apiKey: String? = null,
@@ -516,11 +585,30 @@ class GeminiAiService(
             }
         }
 
-        if (execution.text.isBlank()) {
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.ACCENT_SCORING,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = audioSeconds,
+            label = phraseTitle.take(100),
+            settings = settings
+        )
+
+        return parseBilledResponse(usageResult) {
+            buildPronunciationReport(execution.text, targetText, usageResult)
+        }
+    }
+
+    private fun buildPronunciationReport(
+        rawText: String,
+        targetText: String,
+        usageResult: TokenUsageResult
+    ): PronunciationReport {
+        if (rawText.isBlank()) {
             throw IllegalStateException("模型未返回评分结果，请重试。")
         }
 
-        val json = JSONObject(execution.text)
+        val json = JSONObject(rawText)
         val wordsArray = json.optJSONArray("wordFeedbacks")
         val wordFeedbacks = buildList {
             if (wordsArray != null) {
@@ -540,15 +628,6 @@ class GeminiAiService(
                 }
             }
         }
-
-        val usageResult = buildUsageResult(
-            operation = UsageOperation.ACCENT_SCORING,
-            modelName = execution.modelName,
-            tokens = execution.tokens,
-            audioSeconds = audioSeconds,
-            label = phraseTitle.take(100),
-            settings = settings
-        )
 
         return PronunciationReport(
             targetText = targetText,
@@ -599,7 +678,6 @@ class GeminiAiService(
             }
         }
 
-        val (replyEn, replyZh) = parseDialogueOpeningJson(execution.text)
         val usageResult = buildUsageResult(
             operation = UsageOperation.DIALOGUE_TURN,
             modelName = execution.modelName,
@@ -608,6 +686,9 @@ class GeminiAiService(
             label = "对话开场 · ${scenario.titleZh}",
             settings = settings
         )
+        val (replyEn, replyZh) = parseBilledResponse(usageResult) {
+            parseDialogueOpeningJson(execution.text)
+        }
 
         return DialogueOpeningResult(
             coachReplyEn = replyEn,
@@ -636,10 +717,14 @@ class GeminiAiService(
                 content { inlineData(wav, "audio/wav"); text(prompt) }
             }
         }
-        val feedback = JSONObject(execution.text).getString("feedback").trim()
-        require(feedback.isNotBlank()) { "反馈为空，请重试" }
-        return feedback to buildUsageResult(UsageOperation.DIALOGUE_TURN, execution.modelName, execution.tokens,
+        val usage = buildUsageResult(UsageOperation.DIALOGUE_TURN, execution.modelName, execution.tokens,
             (wav.size - 44).coerceAtLeast(0) / 32000.0, "拾句复述", settings)
+        val feedback = parseBilledResponse(usage) {
+            JSONObject(execution.text).getString("feedback").trim().also {
+                require(it.isNotBlank()) { "反馈为空，请重试" }
+            }
+        }
+        return feedback to usage
     }
 
     suspend fun evaluateDialogueTurn(
@@ -686,11 +771,29 @@ class GeminiAiService(
             }
         }
 
-        if (execution.text.isBlank()) {
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.DIALOGUE_TURN,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = audioSeconds,
+            label = "对话 · ${scenario.titleZh}",
+            settings = settings
+        )
+
+        return parseBilledResponse(usageResult) {
+            buildDialogueEvaluation(execution.text, usageResult)
+        }
+    }
+
+    private fun buildDialogueEvaluation(
+        rawText: String,
+        usageResult: TokenUsageResult
+    ): DialogueEvaluationResult {
+        if (rawText.isBlank()) {
             throw IllegalStateException("模型未返回对话回复，请重试。")
         }
 
-        val json = JSONObject(execution.text)
+        val json = JSONObject(rawText)
         val weakArray = json.optJSONArray("weakWords")
         val weakWords = buildList {
             if (weakArray != null) {
@@ -700,15 +803,6 @@ class GeminiAiService(
                 }
             }
         }.take(5)
-
-        val usageResult = buildUsageResult(
-            operation = UsageOperation.DIALOGUE_TURN,
-            modelName = execution.modelName,
-            tokens = execution.tokens,
-            audioSeconds = audioSeconds,
-            label = "对话 · ${scenario.titleZh}",
-            settings = settings
-        )
 
         return DialogueEvaluationResult(
             userTranscript = json.optString("userTranscript", ""),
@@ -728,8 +822,9 @@ class GeminiAiService(
 
     suspend fun wordLookup(
         word: String,
-        sentenceText: String
-    ): WordLookupResult {
+        sentenceText: String,
+        settings: UserSettings
+    ): WordLookupOutcome {
         ensureWithinMonthlyCostCap()
         val cleanedWord = word.trim()
         require(cleanedWord.isNotEmpty()) { "Word must not be blank" }
@@ -764,7 +859,20 @@ class GeminiAiService(
             }
         }
 
-        return parseWordLookupJson(cleanedWord, execution.text)
+        // Billed under an existing operation code: Firestore rules only accept the three
+        // established usage_logs operations.
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.ACCENT_SCORING,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = 0.0,
+            label = "查词 · ${cleanedWord.take(60)}",
+            settings = settings
+        )
+        val result = parseBilledResponse(usageResult) {
+            parseWordLookupJson(cleanedWord, execution.text)
+        }
+        return WordLookupOutcome(result = result, usage = usageResult)
     }
 
     suspend fun synthesizeSpeech(
@@ -832,10 +940,6 @@ class GeminiAiService(
         }
 
         val audioBytes = buffer.toByteArray()
-        if (audioBytes.isEmpty()) {
-            throw IllegalStateException("Gemini TTS 未返回音频数据，请重试或切换系统朗读。")
-        }
-
         val estimatedSeconds = (audioBytes.size.toDouble() / (24_000 * 2)).coerceAtLeast(0.5)
         val usageResult = buildUsageResult(
             operation = UsageOperation.GEMINI_TTS,
@@ -845,6 +949,11 @@ class GeminiAiService(
             label = "朗读 · ${label.take(80)}",
             settings = settings
         )
+        parseBilledResponse(usageResult) {
+            if (audioBytes.isEmpty()) {
+                throw IllegalStateException("Gemini TTS 未返回音频数据，请重试或切换系统朗读。")
+            }
+        }
 
         return SynthesizedSpeech(
             audioBytes = audioBytes,

@@ -20,8 +20,8 @@ android {
     applicationId = "im.kaiye.vocalab"
     minSdk = 24
     targetSdk = 36
-    versionCode = 29
-    versionName = "3.20.4"
+    versionCode = 30
+    versionName = "3.21.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     resourceConfigurations += listOf("en", "zh", "zh-rCN")
@@ -150,8 +150,8 @@ dependencies {
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
-  testImplementation(libs.mockwebserver)
   testImplementation(libs.junit)
+  testImplementation(libs.mockwebserver)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   androidTestImplementation(platform(libs.androidx.compose.bom))

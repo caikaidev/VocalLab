@@ -9,6 +9,7 @@ import com.example.data.model.TokenUsageResult
 import com.example.data.model.UsageLog
 import com.example.data.model.UserSettings
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Date
 
 class VocaLabRepository(
     private val db: FirebaseFirestore
@@ -131,13 +133,14 @@ class VocaLabRepository(
         }
     }
 
-    fun observePracticeSessions(limitCount: Long = 50L): Flow<List<PracticeSession>> = flow {
+    /** [limitCount] = null streams the full history (used for progress / review statistics). */
+    fun observePracticeSessions(limitCount: Long? = 50L): Flow<List<PracticeSession>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/practice_sessions"
         emitAll(
             db.collection("users").document(uid).collection("practice_sessions")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(limitCount)
+                .let { query -> if (limitCount != null) query.limit(limitCount) else query }
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -247,6 +250,38 @@ class VocaLabRepository(
             db.collection("users").document(uid).collection("usage_logs")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limitCount)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        UsageLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Month-scoped ledger query for the monthly cost cap: every usage log whose server
+     * `createdAt` is at or after [startMillis], with no document-count limit.
+     */
+    fun observeUsageLogsSince(startMillis: Long): Flow<List<UsageLog>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/usage_logs"
+        emitAll(
+            db.collection("users").document(uid).collection("usage_logs")
+                .whereGreaterThanOrEqualTo("createdAt", Timestamp(Date(startMillis)))
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(

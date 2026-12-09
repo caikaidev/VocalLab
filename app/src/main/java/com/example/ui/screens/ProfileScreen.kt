@@ -73,7 +73,6 @@ import com.example.ui.components.TYPING_MODE
 import com.example.ui.components.TodayReviewSection
 import com.example.ui.components.colorFor
 import com.example.ui.components.computeIntelligibility
-import com.example.ui.components.computeWordMastery
 import com.example.ui.components.containerColorFor
 import com.example.ui.components.isCfTranscribeSession
 import com.example.ui.components.scoreBand
@@ -98,6 +97,7 @@ fun ProfileScreen(
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     val archiveStats by viewModel.archiveStats.collectAsStateWithLifecycle()
     val vocabularyEntries by viewModel.vocabularyEntries.collectAsStateWithLifecycle()
+    val wordMastery by viewModel.wordMasterySummary.collectAsStateWithLifecycle()
     val sessions = (sessionsState as? SyncState.Ready)?.data.orEmpty()
     val syncErrorMessage = syncSaveError ?: (sessionsState as? SyncState.Error)?.message
 
@@ -125,9 +125,6 @@ fun ProfileScreen(
         )
     }
 
-    val wordMastery = remember(sessions) {
-        computeWordMastery(sessions)
-    }
     val weakWordBank = remember(wordMastery) {
         wordMastery.activeWeakWords
             .take(12)
