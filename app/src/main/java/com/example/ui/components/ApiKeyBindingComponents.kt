@@ -412,6 +412,7 @@ fun ServiceProfilesCard(
                     },
                     label = { Text("API Key") },
                     placeholder = { Text("AIza...（仅存本机）") },
+                    supportingText = { Text(API_KEY_OPTIONAL_FOR_CF_RELAY_HINT) },
                     singleLine = true,
                     visualTransformation = if (showTextApiKey) {
                         VisualTransformation.None
@@ -794,6 +795,9 @@ fun ServiceProfilesCard(
     }
 }
 
+internal const val API_KEY_OPTIONAL_FOR_CF_RELAY_HINT =
+    "使用 CF 中转的识别/朗读可不填；调用 Gemini 模型（评分/对话/Gemini 朗读）时才需要。"
+
 @Composable
 private fun ProfileConnectionTestResultBanner(
     testState: ApiKeyTestState,
@@ -838,7 +842,11 @@ private fun ProfileConnectionTestResultBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "连接有效（${testState.latencyMs}ms）",
+                        text = if (testState.message != null) {
+                            "${testState.message}（${testState.latencyMs}ms）"
+                        } else {
+                            "连接有效（${testState.latencyMs}ms）"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = semantic.good
                     )
@@ -877,7 +885,8 @@ fun ApiKeyBindingBottomSheet(
     serviceProfiles: ServiceProfilesConfig = ServiceProfilesConfig(),
     onSaveRelayConfig: (String, String) -> RelayBaseUrlValidation = { baseUrl, _ ->
         validateRelayBaseUrl(baseUrl)
-    }
+    },
+    onContinueWithRelayOnly: (() -> Unit)? = null
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -1001,6 +1010,7 @@ fun ApiKeyBindingBottomSheet(
                 onValueChange = { keyDraft = it.trim() },
                 label = { Text("粘贴 AI Studio API Key (AIza...)") },
                 placeholder = { Text("输入或点击右侧一键粘贴") },
+                supportingText = { Text(API_KEY_OPTIONAL_FOR_CF_RELAY_HINT) },
                 singleLine = true,
                 visualTransformation = if (showKeyText) {
                     VisualTransformation.None
@@ -1070,7 +1080,11 @@ fun ApiKeyBindingBottomSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "连接有效（延迟 ${testState.latencyMs}ms）",
+                                text = if (testState.message != null) {
+                                    "${testState.message}（延迟 ${testState.latencyMs}ms）"
+                                } else {
+                                    "连接有效（延迟 ${testState.latencyMs}ms）"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.good
                             )
@@ -1094,6 +1108,12 @@ fun ApiKeyBindingBottomSheet(
             }
 
             // Action Buttons
+            val hasCustomRelayConfig = serviceProfiles.text.hasCustomRelayConfig
+            val canContinueWithRelayOnly =
+                keyDraft.isBlank() &&
+                    connectionState.keySource == KeySource.NONE &&
+                    hasCustomRelayConfig &&
+                    onContinueWithRelayOnly != null
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1101,7 +1121,7 @@ fun ApiKeyBindingBottomSheet(
                 OutlinedButton(
                     onClick = { onVerifyKey(keyDraft.ifBlank { null }) },
                     enabled = testState !is ApiKeyTestState.Testing &&
-                        (keyDraft.isNotBlank() || connectionState.keySource != KeySource.NONE),
+                        (keyDraft.isNotBlank() || connectionState.keySource != KeySource.NONE || hasCustomRelayConfig),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -1118,15 +1138,25 @@ fun ApiKeyBindingBottomSheet(
                         } else if (connectionState.keySource != KeySource.NONE) {
                             onSelectRouteMode(AiRouteMode.AI_STUDIO_KEY)
                             onDismiss()
+                        } else if (canContinueWithRelayOnly) {
+                            onContinueWithRelayOnly?.invoke()
                         }
                     },
-                    enabled = keyDraft.isNotBlank() || connectionState.keySource != KeySource.NONE,
+                    enabled = keyDraft.isNotBlank() ||
+                        connectionState.keySource != KeySource.NONE ||
+                        (canContinueWithRelayOnly && testState !is ApiKeyTestState.Testing),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("save_api_key_button")
                 ) {
-                    Text(if (keyDraft.isNotBlank()) "保存密钥" else "切换至直连")
+                    Text(
+                        when {
+                            keyDraft.isNotBlank() -> "保存密钥"
+                            canContinueWithRelayOnly -> "仅用中转进入"
+                            else -> "切换至直连"
+                        }
+                    )
                 }
             }
 

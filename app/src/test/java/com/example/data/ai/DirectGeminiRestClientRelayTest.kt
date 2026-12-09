@@ -320,6 +320,8 @@ class DirectGeminiRestClientRelayTest {
         nextStatusCode = 200
         val okRes = restClient.testProfileConnection(ServiceProfileType.TTS)
         assertTrue(okRes.isSuccess)
+        assertEquals(false, okRes.getOrNull()?.isRelayOnly)
+        assertNull(okRes.getOrNull()?.message)
         assertEquals("GET", capturedRequests.last().method)
         assertEquals("https://relay-t59.workers.dev/v1beta/models", capturedRequests.last().url.toString())
         assertEquals("AIzaSyTextKeyT59", capturedRequests.last().header("x-goog-api-key"))
@@ -347,5 +349,115 @@ class DirectGeminiRestClientRelayTest {
         assertEquals("https://relay-t59.workers.dev", store.currentConfig().text.baseUrl)
         assertEquals("AIzaSyTextKeyT59", store.currentConfig().text.apiKey)
         assertEquals("relay-tok-59", store.currentConfig().text.relayToken)
+    }
+
+    @Test
+    fun `testConnection relay-only branch sends x-relay-token without api key and maps 401, other HTTP codes, and IO errors`() = runTest {
+        val capturedRequests = mutableListOf<Request>()
+        var nextStatusCode = 400
+        var throwIo = false
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedRequests.add(req)
+                if (throwIo) {
+                    throw java.io.IOException("simulated timeout")
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(nextStatusCode)
+                    .message("status-$nextStatusCode")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val relayOnlyProfile = ServiceProfile(
+            baseUrl = "https://cf-relay-only.workers.dev/",
+            apiKey = "",
+            model = DEFAULT_TEXT_MODEL,
+            relayToken = "relay-secret-token"
+        )
+        val restClient = DirectGeminiRestClient(
+            profileProvider = { relayOnlyProfile },
+            httpClientOverride = mockClient
+        )
+
+        // 401 -> 令牌无效（失败）
+        nextStatusCode = 401
+        val err401 = restClient.testConnection(relayOnlyProfile)
+        assertTrue(err401.isFailure)
+        val ex401 = err401.exceptionOrNull()
+        assertTrue(ex401 is DirectGeminiHttpException)
+        assertEquals(401, (ex401 as DirectGeminiHttpException).statusCode)
+        assertEquals(RELAY_TOKEN_INVALID_MESSAGE, ex401.message)
+        assertEquals("GET", capturedRequests.last().method)
+        assertEquals("https://cf-relay-only.workers.dev/v1beta/models", capturedRequests.last().url.toString())
+        assertNull(capturedRequests.last().header("x-goog-api-key"))
+        assertEquals("relay-secret-token", capturedRequests.last().header(RELAY_TOKEN_HEADER))
+
+        // 200 / 400 / 404 -> 中转可达且令牌有效（成功，带提示文案）
+        for (status in listOf(200, 400, 404)) {
+            nextStatusCode = status
+            val okRes = restClient.testConnection(relayOnlyProfile)
+            assertTrue("Expected success for relay-only HTTP $status", okRes.isSuccess)
+            val data = okRes.getOrNull()
+            assertEquals(true, data?.isRelayOnly)
+            assertEquals(RELAY_ONLY_CONNECTION_SUCCESS_MESSAGE, data?.message)
+            assertNull(capturedRequests.last().header("x-goog-api-key"))
+            assertEquals("relay-secret-token", capturedRequests.last().header(RELAY_TOKEN_HEADER))
+        }
+
+        // verifyApiKey(null) with relay-only profile also routes through relay-only probe
+        nextStatusCode = 400
+        val verifyRelayOnly = restClient.verifyApiKey(apiKey = null)
+        assertTrue(verifyRelayOnly.isSuccess)
+        assertEquals(true, verifyRelayOnly.getOrNull()?.isRelayOnly)
+        assertEquals(RELAY_ONLY_CONNECTION_SUCCESS_MESSAGE, verifyRelayOnly.getOrNull()?.message)
+        assertNull(capturedRequests.last().header("x-goog-api-key"))
+
+        // IOException -> 网络不通
+        throwIo = true
+        val errIo = restClient.testConnection(relayOnlyProfile)
+        assertTrue(errIo.isFailure)
+        assertEquals(CONNECTION_TEST_NETWORK_ERROR_MESSAGE, errIo.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `testConnection rejects blank apiKey when custom relay config is missing or incomplete`() = runTest {
+        var requestCount = 0
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestCount++
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val restClient = DirectGeminiRestClient(httpClientOverride = mockClient)
+
+        val invalidProfiles = listOf(
+            // Both empty
+            ServiceProfile(baseUrl = "", apiKey = "", relayToken = null),
+            // Official endpoint with token but no key
+            ServiceProfile(baseUrl = OFFICIAL_GEMINI_API_ORIGIN, apiKey = "   ", relayToken = "tok"),
+            // Custom baseUrl without relayToken and no key
+            ServiceProfile(baseUrl = "https://cf-relay-only.workers.dev", apiKey = "", relayToken = "   ")
+        )
+
+        for (profile in invalidProfiles) {
+            val res = restClient.testConnection(profile)
+            assertTrue(res.isFailure)
+            assertTrue(res.exceptionOrNull() is IllegalArgumentException)
+            assertEquals("API Key 不能为空", res.exceptionOrNull()?.message)
+        }
+        assertEquals(0, requestCount)
     }
 }
