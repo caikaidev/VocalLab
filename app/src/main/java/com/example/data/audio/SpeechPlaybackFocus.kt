@@ -49,14 +49,16 @@ internal class SpeechPlaybackFocus(private val request: (() -> Unit) -> (() -> U
     }
 
     companion object {
+        internal fun interruptsSpeech(change: Int) = change == AudioManager.AUDIOFOCUS_LOSS ||
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+
         private var shared: SpeechPlaybackFocus? = null
         @Synchronized fun process(context: Context): SpeechPlaybackFocus = shared ?: run {
             val manager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val main = Handler(Looper.getMainLooper())
             SpeechPlaybackFocus { lost ->
                 val listener = AudioManager.OnAudioFocusChangeListener { change ->
-                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) lost()
+                    if (interruptsSpeech(change)) lost()
                 }
                 if (Build.VERSION.SDK_INT >= 26) {
                     val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
