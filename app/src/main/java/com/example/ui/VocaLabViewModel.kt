@@ -731,6 +731,7 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        if (_selectedTab.value == tab && !_showSettings.value && !_showQuotaLedger.value && !_showVocabularyBook.value) return
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
