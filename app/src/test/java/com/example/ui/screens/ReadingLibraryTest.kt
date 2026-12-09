@@ -11,6 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.UUID
 
+@org.robolectric.annotation.Config(sdk = [36])
 @RunWith(RobolectricTestRunner::class)
 class ReadingLibraryTest {
     @get:Rule val compose = createComposeRule()
@@ -28,6 +29,19 @@ class ReadingLibraryTest {
         assertEquals(2, store.list().size)
         assertEquals("意思清楚", store.feedback(reading.id, wav))
         assertEquals("", store.feedback(reading.id, byteArrayOf(4)))
+    }
+
+    @Test fun readOnlyCanReturnAndStartFromSameQuestion() {
+        val store = store()
+        store.save(raw)
+        compose.setContent { ReadingLibrary(store, { _, _ -> error("Unexpected model request") }) {} }
+        compose.onNodeWithText("Sample").performClick()
+        compose.onNodeWithText("讲一遍 · 30–60 秒").assertExists()
+        compose.onNodeWithText("Think about the ending").assertDoesNotExist()
+        compose.onNodeWithText("返回材料库").performScrollTo().performClick()
+        compose.onNodeWithText("Sample").performClick()
+        compose.onNodeWithText("What happened?").assertExists()
+        compose.onNodeWithText("用当前录音获取反馈").assertDoesNotExist()
     }
 
     @Test fun pasteReadAndRetrySameQuestion() {
