@@ -1,16 +1,18 @@
 package com.example.ui
 
-import android.content.Context
 import android.provider.Settings
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.test.core.app.ApplicationProvider
-import com.example.ui.components.isSystemReducedMotionEnabled
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.example.PrimaryNavigationBar
+import com.example.SecondaryBackNavigation
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,46 +21,42 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class TabTransitionTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test
-    fun fadeThroughConstantsMatchMd3Spec() {
-        assertEquals(150, TAB_FADE_OUT_DURATION_MS)
-        assertEquals(150, TAB_FADE_IN_DURATION_MS)
-        assertEquals(90, TAB_FADE_IN_DELAY_MS)
-        assertEquals(0.92f, TAB_ENTER_INITIAL_SCALE, 0.0001f)
-    }
+    @Test fun normalMotion() = switchAndReturn(1f)
+    @Test fun reducedMotion() = switchAndReturn(0f)
 
-    @Test
-    fun reducedMotionUsesInstantNoAnimationTransition() {
-        val spec = tabFadeThroughTransitionSpec(reducedMotion = true)
-        assertEquals(EnterTransition.None, spec.targetContentEnter)
-        assertEquals(ExitTransition.None, spec.initialContentExit)
-        assertNull(spec.sizeTransform)
-    }
-
-    @Test
-    fun normalMotionUsesFadeThroughWithoutSizeTransform() {
-        val spec = tabFadeThroughTransitionSpec(reducedMotion = false)
-        assertNotEquals(EnterTransition.None, spec.targetContentEnter)
-        assertNotEquals(ExitTransition.None, spec.initialContentExit)
-        assertNull(spec.sizeTransform)
-    }
-
-    @Test
-    fun systemReducedMotionReflectsAnimatorDurationScale() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        Settings.Global.putFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            0f
-        )
-        assertTrue(isSystemReducedMotionEnabled(context))
-
-        Settings.Global.putFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f
-        )
-        assertFalse(isSystemReducedMotionEnabled(context))
+    private fun switchAndReturn(scale: Float) {
+        val resolver = rule.activity.contentResolver
+        val previous = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        try {
+            Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
+            rule.setContent {
+                var tab by remember { mutableStateOf(MainTab.ACCENT) }
+                var settings by remember { mutableStateOf(false) }
+                val holder = rememberSaveableStateHolder()
+                SecondaryBackNavigation(false, settings, false, {}, { settings = false }, {})
+                Column {
+                    if (settings) Text("设置页") else {
+                        PrimaryNavigationBar(tab) { tab = it }
+                        MainTabPage(holder, tab) {
+                            var position by rememberSaveable { mutableIntStateOf(0) }
+                            Button(onClick = { position++ }) { Text("${tab.name}:$position") }
+                        }
+                        Button(onClick = { settings = true }) { Text("打开设置") }
+                    }
+                }
+            }
+            rule.onNodeWithText("ACCENT:0").performClick()
+            repeat(2) {
+                for (tab in listOf(MainTab.EAR_TRAINING, MainTab.PROFILE, MainTab.DIALOGUE, MainTab.ACCENT)) {
+                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performClick().assertIsSelected()
+                    rule.onNodeWithText("${tab.name}:${if (tab == MainTab.ACCENT) 1 else 0}").assertExists()
+                }
+            }
+            rule.onNodeWithText("打开设置").performClick()
+            rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            rule.onNodeWithText("ACCENT:1").assertExists()
+        } finally { Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, previous) }
     }
 }
