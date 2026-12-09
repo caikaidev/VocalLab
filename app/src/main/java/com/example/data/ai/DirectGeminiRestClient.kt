@@ -128,33 +128,27 @@ class DirectGeminiRestClient(
         bodyJson: JSONObject,
         profile: ServiceProfile
     ): Request {
-        val url = resolveGeminiEndpointUrl(profile.baseUrl, path)
-        val builder = Request.Builder()
-            .url(url)
-            .addHeader("x-goog-api-key", profile.apiKey.trim())
+        return requestBuilder(profile, path, includeEmptyKey = true)
             .addHeader("Content-Type", "application/json")
-        val token = profile.effectiveRelayToken
-        if (token != null) {
-            builder.addHeader(RELAY_TOKEN_HEADER, token)
-        }
-        return builder
             .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
     }
 
-    internal fun buildListModelsRequest(profile: ServiceProfile): Request {
-        val url = resolveGeminiEndpointUrl(profile.baseUrl, GEMINI_API_PATH_PREFIX)
-        val builder = Request.Builder()
-            .url(url)
-        val apiKey = profile.apiKey.trim()
-        if (apiKey.isNotEmpty()) {
-            builder.addHeader("x-goog-api-key", apiKey)
-        }
+    internal fun buildListModelsRequest(profile: ServiceProfile): Request =
+        requestBuilder(profile, GEMINI_API_PATH_PREFIX, includeEmptyKey = false).get().build()
+
+    private fun requestBuilder(profile: ServiceProfile, path: String, includeEmptyKey: Boolean): Request.Builder {
+        val key = profile.apiKey.trim()
         val token = profile.effectiveRelayToken
-        if (token != null) {
-            builder.addHeader(RELAY_TOKEN_HEADER, token)
+        require(isValidCredential(key) && isValidCredential(token.orEmpty())) { INVALID_CREDENTIAL_MESSAGE }
+        val builder = try {
+            Request.Builder().url(resolveGeminiEndpointUrl(profile.baseUrl, path))
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("请求地址无效，请检查中转地址和模型配置。")
         }
-        return builder.get().build()
+        if (key.isNotEmpty() || includeEmptyKey) builder.addHeader("x-goog-api-key", key)
+        if (token != null) builder.addHeader(RELAY_TOKEN_HEADER, token)
+        return builder
     }
 
     /**
@@ -170,13 +164,10 @@ class DirectGeminiRestClient(
             return Result.failure(IllegalArgumentException("API Key 不能为空"))
         }
         val effectiveProfile = profile.copy(apiKey = cleanedKey)
-        if (!isValidCredential(cleanedKey) || !isValidCredential(profile.effectiveRelayToken.orEmpty())) {
-            return Result.failure(IllegalArgumentException(INVALID_CREDENTIAL_MESSAGE))
-        }
         val request = try {
             buildListModelsRequest(effectiveProfile)
-        } catch (_: IllegalArgumentException) {
-            return Result.failure(IllegalArgumentException("模型列表请求配置无效，请检查中转地址和凭据。"))
+        } catch (e: IllegalArgumentException) {
+            return Result.failure(e)
         }
         val startMs = System.currentTimeMillis()
         return try {

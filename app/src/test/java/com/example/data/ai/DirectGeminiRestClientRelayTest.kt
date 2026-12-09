@@ -49,6 +49,20 @@ class DirectGeminiRestClientRelayTest {
                     .putString(field, bad).commit()
                 val reopened = ServiceProfileStore(prefs)
                 val client = DirectGeminiRestClient(profileProvider = reopened::resolveProfile, httpClientOverride = http)
+                val productionCalls: List<suspend () -> Unit> = listOf(
+                    { client.generateStructuredAudioJson(5_000L, "score", byteArrayOf(1, 2), "evaluate", JSONObject()); Unit },
+                    { client.synthesizeSpeechAudio(timeoutMs = 5_000L, promptText = "Hello"); Unit }
+                )
+                for (call in productionCalls) {
+                    try {
+                        call()
+                        fail("Expected the saved credential to be rejected before transport")
+                    } catch (error: IllegalArgumentException) {
+                        assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, error.message)
+                        assertNull(error.cause)
+                    }
+                }
+                assertEquals(bad, prefs.getString(field, null))
                 val failure = client.verifyApiKey().exceptionOrNull()
                 assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, failure?.message)
                 assertNull(failure?.cause)
@@ -58,6 +72,11 @@ class DirectGeminiRestClientRelayTest {
                 }
             }
         }
+        val editable = ServiceProfileStore(prefs)
+        editable.saveTextProfile(base, good, "", null)
+        val corrected = ServiceProfileStore(prefs).resolveProfile(ServiceProfileType.TEXT)
+        assertEquals(good, corrected.apiKey)
+        assertNull(corrected.effectiveRelayToken)
     }
 
     @Test
