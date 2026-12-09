@@ -95,12 +95,12 @@ fun AuthScreen(
     var keyTestState by remember { mutableStateOf<ApiKeyTestState>(ApiKeyTestState.Idle) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun proceedWithDirectKeySignIn() {
+    fun proceedWithDirectKeySignIn(targetRouteMode: AiRouteMode = AiRouteMode.AI_STUDIO_KEY) {
         signingInWithKey = true
         errorMessage = null
         signInAnonymouslyForDirectKey(
             onAuthSuccess = {
-                apiKeyStore.setRouteMode(AiRouteMode.AI_STUDIO_KEY)
+                apiKeyStore.setRouteMode(targetRouteMode)
                 signingInWithKey = false
                 onAuthSuccess()
             },
@@ -160,17 +160,18 @@ fun AuthScreen(
                 keyTestState = ApiKeyTestState.Idle
             },
             onVerifyKey = { candidateKey ->
+                val textProfile = serviceProfileStore.resolveProfile(ServiceProfileType.TEXT)
                 val keyToTest = candidateKey?.trim()?.ifBlank { null }
-                    ?: serviceProfileStore.resolveProfile(ServiceProfileType.TEXT).apiKey.ifBlank { null }
+                    ?: textProfile.apiKey.ifBlank { null }
                     ?: apiKeyStore.getEffectiveApiKey()
-                if (keyToTest.isNullOrBlank()) {
+                if (keyToTest.isNullOrBlank() && !textProfile.hasCustomRelayConfig) {
                     keyTestState = ApiKeyTestState.Failed("当前没有可验证的 API Key")
                 } else {
                     scope.launch {
                         keyTestState = ApiKeyTestState.Testing
                         directClient.verifyApiKey(apiKey = keyToTest)
-                            .onSuccess { latency ->
-                                keyTestState = ApiKeyTestState.Success(latency)
+                            .onSuccess { result ->
+                                keyTestState = ApiKeyTestState.Success(result.latencyMs, result.message)
                             }
                             .onFailure { err ->
                                 keyTestState = ApiKeyTestState.Failed(
@@ -187,6 +188,31 @@ fun AuthScreen(
                     keyTestState = ApiKeyTestState.Idle
                 }
                 result
+            },
+            onContinueWithRelayOnly = {
+                val textProfile = serviceProfileStore.resolveProfile(ServiceProfileType.TEXT)
+                if (!textProfile.hasCustomRelayConfig) {
+                    keyTestState = ApiKeyTestState.Failed("请先在下方填写并保存自定义中转地址与中转令牌")
+                } else if (keyTestState is ApiKeyTestState.Success) {
+                    keyTestState = ApiKeyTestState.Idle
+                    showKeyBindingSheet = false
+                    proceedWithDirectKeySignIn(AiRouteMode.CF_TRANSCRIBE)
+                } else {
+                    scope.launch {
+                        keyTestState = ApiKeyTestState.Testing
+                        directClient.verifyApiKey(apiKey = null)
+                            .onSuccess { result ->
+                                keyTestState = ApiKeyTestState.Success(result.latencyMs, result.message)
+                                showKeyBindingSheet = false
+                                proceedWithDirectKeySignIn(AiRouteMode.CF_TRANSCRIBE)
+                            }
+                            .onFailure { err ->
+                                keyTestState = ApiKeyTestState.Failed(
+                                    err.localizedMessage ?: CONNECTION_TEST_NETWORK_ERROR_MESSAGE
+                                )
+                            }
+                    }
+                }
             }
         )
     }
@@ -363,11 +389,14 @@ fun AuthScreen(
                 onClick = {
                     errorMessage = null
                     val existingKey = apiKeyStore.getEffectiveApiKey()
+                    val textProfile = serviceProfileStore.resolveProfile(ServiceProfileType.TEXT)
                     if (!existingKey.isNullOrBlank()) {
                         if (!serviceProfileStore.currentConfig().text.hasApiKey) {
                             serviceProfileStore.updateTextApiKey(existingKey)
                         }
                         proceedWithDirectKeySignIn()
+                    } else if (textProfile.hasCustomRelayConfig) {
+                        proceedWithDirectKeySignIn(AiRouteMode.CF_TRANSCRIBE)
                     } else {
                         keyTestState = ApiKeyTestState.Idle
                         showKeyBindingSheet = true

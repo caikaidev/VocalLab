@@ -187,7 +187,10 @@ data class CachedSpeechAudio(
 sealed interface ApiKeyTestState {
     data object Idle : ApiKeyTestState
     data object Testing : ApiKeyTestState
-    data class Success(val latencyMs: Long) : ApiKeyTestState
+    data class Success(
+        val latencyMs: Long,
+        val message: String? = null
+    ) : ApiKeyTestState
     data class Failed(val message: String) : ApiKeyTestState
 }
 
@@ -3096,15 +3099,15 @@ class VocaLabViewModel(
             ServiceProfileType.TTS -> _ttsProfileTestState
         }
         val effectiveProfile = serviceProfileStore.resolveProfile(profileType)
-        if (!effectiveProfile.hasApiKey) {
+        if (!effectiveProfile.hasApiKey && !effectiveProfile.hasCustomRelayConfig) {
             targetState.value = ApiKeyTestState.Failed("尚未保存 API Key，请先填写并保存")
             return
         }
         viewModelScope.launch {
             targetState.value = ApiKeyTestState.Testing
             aiService.testServiceProfileConnection(profileType)
-                .onSuccess { latency ->
-                    targetState.value = ApiKeyTestState.Success(latency)
+                .onSuccess { result ->
+                    targetState.value = ApiKeyTestState.Success(result.latencyMs, result.message)
                 }
                 .onFailure { err ->
                     targetState.value = ApiKeyTestState.Failed(
@@ -3115,18 +3118,19 @@ class VocaLabViewModel(
     }
 
     fun verifyApiKey(candidateKey: String?) {
+        val textProfile = serviceProfileStore.resolveProfile(ServiceProfileType.TEXT)
         val keyToTest = candidateKey?.trim()?.ifBlank { null }
-            ?: serviceProfileStore.resolveProfile(ServiceProfileType.TEXT).apiKey.ifBlank { null }
+            ?: textProfile.apiKey.ifBlank { null }
             ?: apiKeyStore.getEffectiveApiKey()
-        if (keyToTest.isNullOrBlank()) {
+        if (keyToTest.isNullOrBlank() && !textProfile.hasCustomRelayConfig) {
             _apiKeyTestState.value = ApiKeyTestState.Failed("当前没有可验证的 API Key")
             return
         }
         viewModelScope.launch {
             _apiKeyTestState.value = ApiKeyTestState.Testing
             aiService.verifyDirectApiKey(keyToTest)
-                .onSuccess { latency ->
-                    _apiKeyTestState.value = ApiKeyTestState.Success(latency)
+                .onSuccess { result ->
+                    _apiKeyTestState.value = ApiKeyTestState.Success(result.latencyMs, result.message)
                 }
                 .onFailure { err ->
                     _apiKeyTestState.value = ApiKeyTestState.Failed(
