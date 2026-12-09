@@ -731,6 +731,7 @@ class VocaLabViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        if (_selectedTab.value == tab && !_showSettings.value && !_showQuotaLedger.value && !_showVocabularyBook.value) return
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
@@ -996,8 +997,9 @@ class VocaLabViewModel(
 
         val engine = settings.ttsEngineEnum
         val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
-        viewModelScope.launch {
+        player.prepare(viewModelScope, audioKey, { _vocabularyStudyTtsNotice.value = it }) prepare@{ current ->
             val cached = player.ttsCache.get(cacheKey)
+            if (!current()) return@prepare
             if (cached != null) {
                 _vocabularyStudyTtsNotice.value = null
                 player.playPcmOrWav(
@@ -1010,7 +1012,7 @@ class VocaLabViewModel(
                         _vocabularyStudyTtsNotice.value = "缓存音频播放失败，已降级为只看不听模式，可继续学习"
                     }
                 )
-                return@launch
+                return@prepare
             }
 
             if (engine == TtsEngineMode.CF_RELAY) {
@@ -1038,12 +1040,12 @@ class VocaLabViewModel(
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
-                return@launch
+                return@prepare
             }
 
             if (monthlyCostCapGuard.check() is MonthlyCostCapCheckResult.Blocked) {
                 _vocabularyStudyTtsNotice.value = "本月 AI 费用已达上限，未缓存词已降级为只看不听模式（已缓存词仍可正常播）"
-                return@launch
+                return@prepare
             }
 
             _vocabularyStudyTtsNotice.value = null
@@ -1096,7 +1098,6 @@ class VocaLabViewModel(
 
     fun toggleEarTrainingPlayPause() {
         if (!earTrainingState.value.isPlaying) {
-            player.stop()
             EarTrainingRuntime.updateSpeechConfig(appContext, userSettings.value)
         }
         EarTrainingPlaybackService.togglePlayPause(appContext)
@@ -1748,7 +1749,7 @@ class VocaLabViewModel(
             return
         }
         if (sessionId.isBlank()) return
-        viewModelScope.launch {
+        player.prepare(viewModelScope, key, { _toastMessage.value = it }) prepare@{ current ->
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -1757,9 +1758,10 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read local session audio for $sessionId", err)
                 }.getOrNull()
             }
+            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到该条记录的本地录音文件。"
-                return@launch
+                return@prepare
             }
             player.playPcmOrWav(
                 scope = viewModelScope,
@@ -2167,7 +2169,7 @@ class VocaLabViewModel(
             _toastMessage.value = "暂无进入前的本地录音可回放。"
             return
         }
-        viewModelScope.launch {
+        player.prepare(viewModelScope, FLUENCY_ENTRY_AUDIO_KEY, { _toastMessage.value = it }) prepare@{ current ->
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -2176,11 +2178,12 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read fluency entry audio for $sessionId", err)
                 }.getOrNull()
             }
+            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到进入前的本地录音文件。"
-                return@launch
+                return@prepare
             }
-            if (_fluencyDrillSession.value == null) return@launch
+            if (_fluencyDrillSession.value == null) return@prepare
             fluencyEntryWavBytes = wavBytes
             player.playPcmOrWav(
                 scope = viewModelScope,
@@ -2422,7 +2425,7 @@ class VocaLabViewModel(
             _toastMessage.value = "暂无该原句的本地录音可回放。"
             return
         }
-        viewModelScope.launch {
+        player.prepare(viewModelScope, ACCURACY_ITEM_LOCAL_AUDIO_KEY, { _toastMessage.value = it }) prepare@{ current ->
             val wavBytes = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = sessionAudioStore.file(sessionId)
@@ -2431,11 +2434,12 @@ class VocaLabViewModel(
                     Log.w(TAG, "Failed to read accuracy drill local audio for $sessionId", err)
                 }.getOrNull()
             }
+            if (!current()) return@prepare
             if (wavBytes == null || wavBytes.isEmpty()) {
                 _toastMessage.value = "未找到该原句的本地录音文件。"
-                return@launch
+                return@prepare
             }
-            if (_accuracyDrillSession.value == null) return@launch
+            if (_accuracyDrillSession.value == null) return@prepare
             player.playPcmOrWav(
                 scope = viewModelScope,
                 key = ACCURACY_ITEM_LOCAL_AUDIO_KEY,
@@ -2759,8 +2763,9 @@ class VocaLabViewModel(
         // Key by engine + accent + text so 1.0x and 0.8x reuse cached audio while isolating engines
         val engine = settings.ttsEngineEnum
         val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
-        viewModelScope.launch {
+        player.prepare(viewModelScope, audioKey, { _toastMessage.value = it }) prepare@{ current ->
             val cached = player.ttsCache.get(cacheKey)
+            if (!current()) return@prepare
             if (cached != null) {
                 player.playPcmOrWav(
                     scope = viewModelScope,
@@ -2770,7 +2775,7 @@ class VocaLabViewModel(
                     slowMode = slow,
                     onError = { msg -> _toastMessage.value = msg }
                 )
-                return@launch
+                return@prepare
             }
 
             if (engine == TtsEngineMode.CF_RELAY) {
@@ -2795,7 +2800,7 @@ class VocaLabViewModel(
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
-                return@launch
+                return@prepare
             }
 
             _ttsLoadingKey.value = audioKey

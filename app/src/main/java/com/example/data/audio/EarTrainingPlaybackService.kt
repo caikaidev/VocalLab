@@ -11,8 +11,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -52,6 +50,7 @@ class EarTrainingPlaybackService : Service() {
             val appContext = context.applicationContext
             val intent = Intent(appContext, EarTrainingPlaybackService::class.java).apply {
                 action = ACTION_PLAY
+                putExtra("play_intent", SpeechPlaybackFocus.process(appContext).newIntent())
             }
             try {
                 ContextCompat.startForegroundService(appContext, intent)
@@ -82,10 +81,8 @@ class EarTrainingPlaybackService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var coordinator: EarTrainingPlaybackCoordinator
     private lateinit var notificationManager: NotificationManager
-    private lateinit var audioManager: AudioManager
 
     private var mediaSession: MediaSession? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var isInForeground = false
     private var noisyReceiverRegistered = false
@@ -102,20 +99,10 @@ class EarTrainingPlaybackService : Service() {
         }
     }
 
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                handlePause()
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         coordinator = EarTrainingRuntime.coordinator(this)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         createNotificationChannelIfNeeded()
         setupMediaSession()
@@ -130,9 +117,6 @@ class EarTrainingPlaybackService : Service() {
                     acquireWakeLock()
                 } else {
                     releaseWakeLock()
-                    if (!state.isActive) {
-                        abandonAudioFocus()
-                    }
                 }
                 if (isInForeground && state.isActive) {
                     notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
@@ -142,7 +126,10 @@ class EarTrainingPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_PLAY
+        val action = intent?.action ?: run {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (action == ACTION_STOP) {
             handleStopAndTearDown()
             return START_NOT_STICKY
@@ -153,7 +140,9 @@ class EarTrainingPlaybackService : Service() {
         }
 
         when (action) {
-            ACTION_PLAY -> handlePlay()
+            ACTION_PLAY -> if (!intent.hasExtra("play_intent") ||
+                SpeechPlaybackFocus.process(this).isLatest(intent.getLongExtra("play_intent", -1L))) handlePlay()
+                else if (!coordinator.state.value.isActive) tearDownForegroundAndStopSelf()
             ACTION_PAUSE -> handlePause()
             ACTION_TOGGLE_PLAY_PAUSE -> {
                 if (coordinator.state.value.isPlaying) {
@@ -184,9 +173,9 @@ class EarTrainingPlaybackService : Service() {
         if (coordinator.onSessionEnded === sessionEndedHandler) {
             coordinator.onSessionEnded = null
         }
+        coordinator.pause()
         unregisterNoisyReceiver()
         releaseWakeLock()
-        abandonAudioFocus()
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -197,8 +186,8 @@ class EarTrainingPlaybackService : Service() {
     }
 
     private fun handlePlay() {
-        requestAudioFocus()
-        acquireWakeLock()
+        if (!isInForeground) enterForeground(coordinator.state.value)
+        if (!isInForeground) { stopSelf(); return }
         mediaSession?.isActive = true
         coordinator.play()
         val state = coordinator.state.value
@@ -216,7 +205,6 @@ class EarTrainingPlaybackService : Service() {
     private fun handlePause() {
         coordinator.pause()
         releaseWakeLock()
-        abandonAudioFocus()
         val state = coordinator.state.value
         if (isInForeground && state.isActive) {
             notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
@@ -246,7 +234,6 @@ class EarTrainingPlaybackService : Service() {
 
     private fun tearDownForegroundAndStopSelf() {
         releaseWakeLock()
-        abandonAudioFocus()
         mediaSession?.isActive = false
         isInForeground = false
         runCatching {
@@ -458,38 +445,6 @@ class EarTrainingPlaybackService : Service() {
             title,
             pendingIntent
         ).build()
-    }
-
-    private fun requestAudioFocus() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(audioFocusChangeListener)
-                .build()
-                .also { audioFocusRequest = it }
-            audioManager.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                audioFocusChangeListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN
-            )
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(audioFocusChangeListener)
-        }
     }
 
     private fun acquireWakeLock() {
