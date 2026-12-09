@@ -29,6 +29,7 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
     var paste by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var feedbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var busy by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf(false) }
     val recorder = remember { AudioRecorderManager(60.0) }
@@ -37,14 +38,14 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
     val wav = remember(selected, revision) { reading?.let { runCatching { store.audio(it.id).readFully() }.getOrNull() } }
     val feedback = remember(selected, revision) { if (reading != null && wav != null) store.feedback(reading.id, wav) else "" }
     var hints by remember(selected) { mutableStateOf(false) }
-    fun work(action: suspend () -> Unit) {
-        if (busy) return
+    fun work(action: suspend () -> Unit): kotlinx.coroutines.Job? {
+        if (busy) return null
         busy = true
         error = ""
-        scope.launch {
+        return scope.launch {
             try { action() } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.localizedMessage ?: "操作失败，可重试" }
-            finally { busy = false }
+            finally { busy = false; feedbackJob = null }
         }
     }
     fun importRaw(raw: String) {
@@ -117,11 +118,14 @@ internal fun ReadingLibrary(store: ReadingStore, getFeedback: suspend (ByteArray
                     }) { Text(if (active) "结束并保存 · ${seconds.toInt()} 秒" else if (wav == null) "讲一遍 · 30–60 秒" else "同题再讲一次") }
                     if (wav != null && !active) {
                         Text("本次录音已保存在本机")
-                        Button(enabled = !busy, onClick = { work {
+                        Button(enabled = !busy, onClick = { feedbackJob = work {
                             val result = getFeedback(wav, reading)
                             store.keepFeedback(reading.id, wav, result)
                             revision++
                         } }) { Text(if (busy) "处理中…" else "用当前录音获取反馈") }
+                        if (busy && provider == ReadingProvider.META && feedbackJob != null) {
+                            TextButton(onClick = { feedbackJob?.cancel() }) { Text("取消等待，保留录音") }
+                        }
                     }
                 } else if (paste) {
                     OutlinedTextField(draft, { draft = it }, label = { Text("shiju-lesson-v1 JSON") }, maxLines = 6)
