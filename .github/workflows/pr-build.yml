@@ -92,7 +92,7 @@ jobs:
         env:
           # Robolectric's Android FileDescriptor interceptor on JDK 21.
           JAVA_TOOL_OPTIONS: --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.example.ui.screens.ReadingLibraryTest'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.example.ui.screens.ReadingLibraryTest' --tests 'com.example.ui.screens.ReadingProviderTest'
 
       - name: Upload build log
         if: failure()
