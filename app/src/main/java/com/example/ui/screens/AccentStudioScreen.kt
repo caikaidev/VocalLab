@@ -491,7 +491,7 @@ fun AccentStudioScreen(
     }
 
     var showReadings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    if (showReadings) ReadingLibrary(viewModel) { showReadings = false }
+    if (showReadings) ReadingLibrary(viewModel.readingStore, viewModel::readingFeedback) { showReadings = false }
     if (showPhraseSheet) {
         PhraseLibraryBottomSheet(
             allPhrases = allPhrases,
