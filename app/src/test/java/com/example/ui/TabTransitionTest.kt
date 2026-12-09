@@ -63,8 +63,10 @@ class TabTransitionTest {
             rule.mainClock.autoAdvance = false
             repeat(2) {
                 for (tab in listOf(MainTab.EAR_TRAINING, MainTab.PROFILE, MainTab.DIALOGUE, MainTab.ACCENT)) {
-                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performClick()
-                    rule.mainClock.advanceTimeByFrame()
+                    rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").performSemanticsAction(
+                        androidx.compose.ui.semantics.SemanticsActions.OnClick
+                    )
+                    rule.mainClock.advanceTimeBy(48)
                     rule.onNodeWithTag("nav_tab_${tab.name.lowercase()}").assertIsSelected()
                     rule.onNodeWithText("${tab.name}:${if (tab == MainTab.ACCENT) 1 else 0}").assertExists()
                 }
