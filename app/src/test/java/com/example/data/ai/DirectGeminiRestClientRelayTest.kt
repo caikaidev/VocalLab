@@ -59,7 +59,12 @@ class DirectGeminiRestClientRelayTest {
                         fail("Expected the saved credential to be rejected before transport")
                     } catch (error: IllegalArgumentException) {
                         assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, error.message)
-                        assertNull(error.cause)
+                        // Coroutines may copy the exception when restoring a caller's stack.
+                        // Every retained cause must still be the sanitized application error.
+                        generateSequence(error.cause) { it.cause }.forEach { cause ->
+                            assertEquals(IllegalArgumentException::class.java, cause.javaClass)
+                            assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, cause.message)
+                        }
                     }
                 }
                 assertEquals(bad, prefs.getString(field, null))
