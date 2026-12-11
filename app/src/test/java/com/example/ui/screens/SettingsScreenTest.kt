@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.ServiceProfileStore
+import com.example.core.ServiceProfileType
+import com.example.core.INVALID_CREDENTIAL_MESSAGE
+import com.example.data.ai.DirectGeminiRestClient
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -7,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -210,6 +219,105 @@ class SettingsScreenTest {
 
         composeRule.onNodeWithTag("confirm_clear_imported_phrases_button").performClick()
         assertTrue(clearedImported)
+    }
+
+    @Test
+    fun settingsSheet_invalidPastedKeyCannotReplaceBoundKey() {
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection.copy(keySource = KeySource.IN_APP_LOCAL, hasInAppKey = true, maskedKeyPreview = "••••"),
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = { error("Invalid draft reached storage") },
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
+        composeRule.onNodeWithTag("api_key_input_field").performScrollTo().performTextInput("synthetic\u200Bcredential")
+        composeRule.onNodeWithTag("save_api_key_button").assertIsNotEnabled()
+        composeRule.onNodeWithText(com.example.core.INVALID_CREDENTIAL_MESSAGE).assertExists()
+    }
+
+    @Test
+    fun settingsScreen_testSavedTextAndLinkedTtsWithoutEditingCredentials() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("settings_saved_cf_probe", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        ServiceProfileStore(prefs).saveTextProfile("https://relay.invalid", "synthetic-key", "", "synthetic-token")
+        prefs.edit().putString(com.example.core.KEY_TEXT_RELAY_TOKEN, "synthetic\u200Btoken").commit()
+        val reopened = ServiceProfileStore(prefs)
+        val client = DirectGeminiRestClient(reopened::resolveProfile, OkHttpClient.Builder()
+            .addInterceptor { error("Unexpected network request") }.build())
+        fun probe(type: ServiceProfileType): ApiKeyTestState {
+            val failure = runBlocking { client.testProfileConnection(type) }.exceptionOrNull()
+            return ApiKeyTestState.Failed(requireNotNull(failure?.message))
+        }
+        var textState by mutableStateOf<ApiKeyTestState>(ApiKeyTestState.Idle)
+        var ttsState by mutableStateOf<ApiKeyTestState>(ApiKeyTestState.Idle)
+        composeRule.setContent {
+            VocaLabTheme {
+                SettingsScreenContent(
+                    userDisplayName = "Alice",
+                    userEmail = "alice@example.com",
+                    settings = UserSettings(),
+                    apiConnection = defaultApiConnection.copy(keySource = KeySource.IN_APP_LOCAL, hasInAppKey = true, maskedKeyPreview = "••••"),
+                    keyTestState = ApiKeyTestState.Idle,
+                    syncErrorMessage = null,
+                    syncRetrying = false,
+                    audioCacheSizeBytes = 0L,
+                    monthCostUsd = 0.0,
+                    monthlyCostCapUsd = 5.0,
+                    openCostCapEditorRequest = 0,
+                    onConsumeCostCapEditorRequest = {},
+                    onRetryCloudSync = {},
+                    onResetApiKeyTestState = {},
+                    onSelectRouteMode = {},
+                    onSaveInAppKey = { error("Invalid draft reached storage") },
+                    onClearInAppKey = {},
+                    onVerifyKey = {},
+                    onSwitchAccent = {},
+                    onSwitchTtsEngine = {},
+                    onUpdateMonthlyCostCapUsd = {},
+                    onOpenQuotaLedger = {},
+                    onClearTtsAudioCache = {},
+                    serviceProfiles = reopened.currentConfig(),
+                    textProfileTestState = textState,
+                    ttsProfileTestState = ttsState,
+                    onTestTextProfile = { textState = probe(ServiceProfileType.TEXT) },
+                    onTestTtsProfile = { ttsState = probe(ServiceProfileType.TTS) },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        for (section in listOf("text", "tts")) {
+            composeRule.onNodeWithTag("test_${section}_profile_button").performScrollTo().performClick()
+            composeRule.onNodeWithTag("${section}_profile_test_result").assertExists()
+            val state = if (section == "text") textState else ttsState
+            assertEquals(INVALID_CREDENTIAL_MESSAGE, (state as ApiKeyTestState.Failed).message)
+        }
     }
 
     @Test

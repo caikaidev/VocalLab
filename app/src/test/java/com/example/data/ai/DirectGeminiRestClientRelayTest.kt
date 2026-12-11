@@ -8,7 +8,7 @@ import com.example.core.OFFICIAL_GEMINI_API_ORIGIN
 import com.example.core.ServiceProfile
 import com.example.core.ServiceProfileStore
 import com.example.core.ServiceProfileType
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -28,6 +28,61 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DirectGeminiRestClientRelayTest {
+
+    @Test
+    fun `save and reopened legacy profile reject malformed headers without sending the request`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_legacy_probe_headers", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = ServiceProfileStore(prefs)
+        val base = "https://relay.invalid"
+        val good = "synthetic-credential-for-settings"
+        store.saveTextProfile(base, good, "", "synthetic-token")
+        val http = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
+        for (bad in listOf("synthetic\nvalue", "synthetic\u200Bvalue", "synthetic密钥")) {
+            val rejected = store.saveTextProfile(base, bad, "", null)
+            assertTrue(rejected is com.example.core.RelayBaseUrlValidation.Invalid)
+            assertEquals(good, store.resolveProfile(ServiceProfileType.TEXT).apiKey)
+            for (field in listOf(com.example.core.KEY_TEXT_API_KEY, com.example.core.KEY_TEXT_RELAY_TOKEN)) {
+                prefs.edit().putString(com.example.core.KEY_TEXT_API_KEY, good)
+                    .putString(com.example.core.KEY_TEXT_RELAY_TOKEN, "synthetic-token")
+                    .putString(field, bad).commit()
+                val reopened = ServiceProfileStore(prefs)
+                val client = DirectGeminiRestClient(profileProvider = reopened::resolveProfile, httpClientOverride = http)
+                val productionCalls: List<suspend () -> Unit> = listOf(
+                    { client.generateStructuredAudioJson(5_000L, "score", byteArrayOf(1, 2), "evaluate", JSONObject()); Unit },
+                    { client.synthesizeSpeechAudio(timeoutMs = 5_000L, promptText = "Hello"); Unit }
+                )
+                for (call in productionCalls) {
+                    try {
+                        call()
+                        fail("Expected the saved credential to be rejected before transport")
+                    } catch (error: IllegalArgumentException) {
+                        assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, error.message)
+                        // Coroutines may copy the exception when restoring a caller's stack.
+                        // Every retained cause must still be the sanitized application error.
+                        generateSequence(error.cause) { it.cause }.forEach { cause ->
+                            assertEquals(IllegalArgumentException::class.java, cause.javaClass)
+                            assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, cause.message)
+                        }
+                    }
+                }
+                assertEquals(bad, prefs.getString(field, null))
+                val failure = client.verifyApiKey().exceptionOrNull()
+                assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, failure?.message)
+                assertNull(failure?.cause)
+                for (type in ServiceProfileType.entries) {
+                    val result = client.testProfileConnection(type)
+                    assertEquals(com.example.core.INVALID_CREDENTIAL_MESSAGE, result.exceptionOrNull()?.message)
+                }
+            }
+        }
+        val editable = ServiceProfileStore(prefs)
+        editable.saveTextProfile(base, good, "", null)
+        val corrected = ServiceProfileStore(prefs).resolveProfile(ServiceProfileType.TEXT)
+        assertEquals(good, corrected.apiKey)
+        assertNull(corrected.effectiveRelayToken)
+    }
 
     @Test
     fun `resolveGeminiEndpointUrl handles empty, trailing slash, and normal baseUrl`() {
@@ -105,7 +160,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `directClient selects TEXT profile and model for text calls and TTS profile and model for Gemini TTS`() = runTest {
+    fun `directClient selects TEXT profile and model for text calls and TTS profile and model for Gemini TTS`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         val encodedAudio = Base64.encodeToString(byteArrayOf(1, 2, 3, 4), Base64.NO_WRAP)
 
@@ -197,7 +252,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `relay 401 returns readable unauthorized message for generateContent and TTS requests`() = runTest {
+    fun `relay 401 returns readable unauthorized message for generateContent and TTS requests`() = runBlocking {
         var capturedRequest: Request? = null
         val mock401Client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -277,7 +332,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testProfileConnection maps 200, 401, 403, 404 and IO error to T59 messages and respects linked TTS`() = runTest {
+    fun `testProfileConnection maps 200, 401, 403, 404 and IO error to T59 messages and respects linked TTS`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         var nextStatusCode = 200
         var throwIo = false
@@ -352,7 +407,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testConnection relay-only branch sends x-relay-token without api key and maps 401, other HTTP codes, and IO errors`() = runTest {
+    fun `testConnection relay-only branch sends x-relay-token without api key and maps 401, other HTTP codes, and IO errors`() = runBlocking {
         val capturedRequests = mutableListOf<Request>()
         var nextStatusCode = 400
         var throwIo = false
@@ -426,7 +481,7 @@ class DirectGeminiRestClientRelayTest {
     }
 
     @Test
-    fun `testConnection rejects blank apiKey when custom relay config is missing or incomplete`() = runTest {
+    fun `testConnection rejects blank apiKey when custom relay config is missing or incomplete`() = runBlocking {
         var requestCount = 0
         val mockClient = OkHttpClient.Builder()
             .addInterceptor { chain ->

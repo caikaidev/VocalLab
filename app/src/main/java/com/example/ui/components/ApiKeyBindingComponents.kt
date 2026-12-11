@@ -62,6 +62,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.INVALID_CREDENTIAL_MESSAGE
+import com.example.core.isValidCredential
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
 import com.example.core.DEFAULT_TEXT_MODEL
@@ -1010,7 +1012,8 @@ fun ApiKeyBindingBottomSheet(
                 onValueChange = { keyDraft = it.trim() },
                 label = { Text("粘贴 AI Studio API Key (AIza...)") },
                 placeholder = { Text("输入或点击右侧一键粘贴") },
-                supportingText = { Text(API_KEY_OPTIONAL_FOR_CF_RELAY_HINT) },
+                isError = !isValidCredential(keyDraft),
+                supportingText = { Text(if (isValidCredential(keyDraft)) API_KEY_OPTIONAL_FOR_CF_RELAY_HINT else INVALID_CREDENTIAL_MESSAGE) },
                 singleLine = true,
                 visualTransformation = if (showKeyText) {
                     VisualTransformation.None
@@ -1142,9 +1145,9 @@ fun ApiKeyBindingBottomSheet(
                             onContinueWithRelayOnly?.invoke()
                         }
                     },
-                    enabled = keyDraft.isNotBlank() ||
+                    enabled = isValidCredential(keyDraft) && (keyDraft.isNotBlank() ||
                         connectionState.keySource != KeySource.NONE ||
-                        (canContinueWithRelayOnly && testState !is ApiKeyTestState.Testing),
+                        (canContinueWithRelayOnly && testState !is ApiKeyTestState.Testing)),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
