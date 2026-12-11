@@ -92,7 +92,7 @@ jobs:
         env:
           # Robolectric's Android FileDescriptor interceptor on JDK 21.
           JAVA_TOOL_OPTIONS: --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.example.ui.screens.ReadingLibraryTest' --tests 'com.example.ui.screens.ReadingProviderTest' --tests 'com.example.data.audio.SpeechPlaybackFocusTest' --tests 'com.example.ui.TabTransitionTest' --tests 'com.example.ui.screens.SettingsScreenTest.settingsSheet_invalidPastedKeyCannotReplaceBoundKey' --tests 'com.example.ui.screens.SettingsScreenTest.settingsScreen_testSavedTextAndLinkedTtsWithoutEditingCredentials' --tests 'com.example.data.ai.DirectGeminiRestClientRelayTest'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.example.ui.screens.ReadingLibraryTest' --tests 'com.example.ui.screens.ReadingProviderTest' --tests 'com.example.data.audio.SpeechPlaybackFocusTest' --tests 'com.example.ui.TabTransitionTest' --tests 'com.example.ui.DialogueSubmissionTest' --tests 'com.example.ui.DialogueServiceContractTest' --tests 'com.example.ui.screens.DialogueReviewBubbleTest' --tests 'com.example.ui.screens.SettingsScreenTest.settingsSheet_invalidPastedKeyCannotReplaceBoundKey' --tests 'com.example.ui.screens.SettingsScreenTest.settingsScreen_testSavedTextAndLinkedTtsWithoutEditingCredentials' --tests 'com.example.data.ai.DirectGeminiRestClientRelayTest'
 
       - name: Upload build log
         if: failure()
