@@ -199,4 +199,28 @@ class ServiceProfileStoreTest {
         assertEquals("gemini-custom", reloadedText.model)
         assertEquals("post-tok", reloadedText.relayToken)
     }
+
+    @Test
+    fun `migrates persisted legacy default TTS model to stable model and leaves custom models untouched`() {
+        val legacyPrefs = freshPrefs("test_service_profiles_tts_legacy_migration")
+        legacyPrefs.edit()
+            .putString(KEY_TTS_MODEL, "gemini-3.1-flash-tts-preview")
+            .commit()
+
+        val migratedStore = ServiceProfileStore(prefs = legacyPrefs)
+        assertEquals("gemini-3.8-flash-lite-tts", DEFAULT_TTS_MODEL)
+        assertEquals(DEFAULT_TTS_MODEL, migratedStore.currentConfig().tts.model)
+        assertEquals(DEFAULT_TTS_MODEL, migratedStore.resolveProfile(ServiceProfileType.TTS).model)
+        assertEquals(DEFAULT_TTS_MODEL, legacyPrefs.getString(KEY_TTS_MODEL, null))
+
+        val customPrefs = freshPrefs("test_service_profiles_tts_custom_preserved")
+        customPrefs.edit()
+            .putString(KEY_TTS_MODEL, "my-custom-tts-model")
+            .commit()
+
+        val customStore = ServiceProfileStore(prefs = customPrefs)
+        assertEquals("my-custom-tts-model", customStore.currentConfig().tts.model)
+        assertEquals("my-custom-tts-model", customStore.resolveProfile(ServiceProfileType.TTS).model)
+        assertEquals("my-custom-tts-model", customPrefs.getString(KEY_TTS_MODEL, null))
+    }
 }

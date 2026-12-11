@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 const val DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
-const val DEFAULT_TTS_MODEL = "gemini-3.1-flash-tts-preview"
+const val DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+private const val LEGACY_DEFAULT_TTS_MODEL = "gemini-3.1-flash-tts-preview"
 
 internal const val SERVICE_PROFILE_PREFS_NAME = "vocalab_service_profiles_prefs"
 internal const val KEY_PROFILES_MIGRATED_V1 = "service_profiles_migrated_v1"
@@ -303,7 +304,14 @@ class ServiceProfileStore internal constructor(
 
         val ttsBaseUrl = readValidatedBaseUrl(KEY_TTS_BASE_URL)
         val ttsApiKey = prefs.getString(KEY_TTS_API_KEY, null)?.trim().orEmpty()
-        val ttsModel = prefs.getString(KEY_TTS_MODEL, null)?.trim().orEmpty()
+        val rawTtsModel = prefs.getString(KEY_TTS_MODEL, null)?.trim().orEmpty()
+        // Migrate persisted legacy default TTS model to the new stable default; keep custom model names untouched.
+        val ttsModel = if (rawTtsModel == LEGACY_DEFAULT_TTS_MODEL) {
+            prefs.edit().putString(KEY_TTS_MODEL, DEFAULT_TTS_MODEL).apply()
+            DEFAULT_TTS_MODEL
+        } else {
+            rawTtsModel
+        }
         val ttsRelayToken = prefs.getString(KEY_TTS_RELAY_TOKEN, null)?.trim()?.ifEmpty { null }
 
         val linkTtsToText = prefs.getBoolean(KEY_LINK_TTS_TO_TEXT, true)
