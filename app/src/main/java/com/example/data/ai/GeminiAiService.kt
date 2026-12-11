@@ -42,7 +42,7 @@ import java.io.ByteArrayOutputStream
 private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
+private const val TTS_MODEL = "gemini-3.8-flash-lite-tts"
 
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L

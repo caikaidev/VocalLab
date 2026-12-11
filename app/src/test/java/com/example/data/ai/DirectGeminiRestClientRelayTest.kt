@@ -277,7 +277,7 @@ class DirectGeminiRestClientRelayTest {
             rawModel = "",
             rawRelayToken = "wrong-token"
         )
-        store.saveTtsLinkedModel("gemini-3.1-flash-tts-preview")
+        store.saveTtsLinkedModel("gemini-3.8-flash-lite-tts")
 
         val restClient = DirectGeminiRestClient(
             profileProvider = { type -> store.resolveProfile(type) },
@@ -314,7 +314,7 @@ class DirectGeminiRestClientRelayTest {
             )
         }
         assertEquals(
-            "https://cf-relay.workers.dev/v1beta/models/gemini-3.1-flash-tts-preview:streamGenerateContent?alt=sse",
+            "https://cf-relay.workers.dev/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent?alt=sse",
             capturedRequest?.url?.toString()
         )
         assertEquals("wrong-token", capturedRequest?.header(RELAY_TOKEN_HEADER))

@@ -94,7 +94,7 @@ class ServiceProfileStoreTest {
         store.saveTextProfile(
             rawBaseUrl = "https://text-relay.workers.dev",
             rawApiKey = "AIzaSyTextOnlyKey1234567890",
-            rawModel = "gemini-3.5-flash-lite",
+            rawModel = "gemini-text-custom",
             rawRelayToken = "tok-text"
         )
         store.setLinkTtsToText(false)
@@ -121,7 +121,7 @@ class ServiceProfileStoreTest {
         val textResolved = reloaded.resolveProfile(ServiceProfileType.TEXT)
         assertEquals("https://text-relay.workers.dev", textResolved.baseUrl)
         assertEquals("AIzaSyTextOnlyKey1234567890", textResolved.apiKey)
-        assertEquals("gemini-3.5-flash-lite", textResolved.model)
+        assertEquals("gemini-text-custom", textResolved.model)
         assertEquals("tok-text", textResolved.relayToken)
 
         val ttsResolved = reloaded.resolveProfile(ServiceProfileType.TTS)
@@ -198,5 +198,53 @@ class ServiceProfileStoreTest {
         assertEquals("AIzaSyPostMigrationKey999999", reloadedText.apiKey)
         assertEquals("gemini-custom", reloadedText.model)
         assertEquals("post-tok", reloadedText.relayToken)
+    }
+
+    @Test
+    fun `migrates persisted legacy default text model to hydrogen and leaves custom models untouched`() {
+        val legacyPrefs = freshPrefs("test_service_profiles_text_legacy_migration")
+        legacyPrefs.edit()
+            .putString(KEY_TEXT_MODEL, "gemini-3.5-flash-lite")
+            .commit()
+
+        val migratedStore = ServiceProfileStore(prefs = legacyPrefs)
+        assertEquals("gemini-4-hydrogen", DEFAULT_TEXT_MODEL)
+        assertEquals(DEFAULT_TEXT_MODEL, migratedStore.currentConfig().text.model)
+        assertEquals(DEFAULT_TEXT_MODEL, migratedStore.resolveProfile(ServiceProfileType.TEXT).model)
+        assertEquals(DEFAULT_TEXT_MODEL, legacyPrefs.getString(KEY_TEXT_MODEL, null))
+
+        val customPrefs = freshPrefs("test_service_profiles_text_custom_preserved")
+        customPrefs.edit()
+            .putString(KEY_TEXT_MODEL, "my-custom-text-model")
+            .commit()
+
+        val customStore = ServiceProfileStore(prefs = customPrefs)
+        assertEquals("my-custom-text-model", customStore.currentConfig().text.model)
+        assertEquals("my-custom-text-model", customStore.resolveProfile(ServiceProfileType.TEXT).model)
+        assertEquals("my-custom-text-model", customPrefs.getString(KEY_TEXT_MODEL, null))
+    }
+
+    @Test
+    fun `migrates persisted legacy default TTS model to stable model and leaves custom models untouched`() {
+        val legacyPrefs = freshPrefs("test_service_profiles_tts_legacy_migration")
+        legacyPrefs.edit()
+            .putString(KEY_TTS_MODEL, "gemini-3.1-flash-tts-preview")
+            .commit()
+
+        val migratedStore = ServiceProfileStore(prefs = legacyPrefs)
+        assertEquals("gemini-3.8-flash-lite-tts", DEFAULT_TTS_MODEL)
+        assertEquals(DEFAULT_TTS_MODEL, migratedStore.currentConfig().tts.model)
+        assertEquals(DEFAULT_TTS_MODEL, migratedStore.resolveProfile(ServiceProfileType.TTS).model)
+        assertEquals(DEFAULT_TTS_MODEL, legacyPrefs.getString(KEY_TTS_MODEL, null))
+
+        val customPrefs = freshPrefs("test_service_profiles_tts_custom_preserved")
+        customPrefs.edit()
+            .putString(KEY_TTS_MODEL, "my-custom-tts-model")
+            .commit()
+
+        val customStore = ServiceProfileStore(prefs = customPrefs)
+        assertEquals("my-custom-tts-model", customStore.currentConfig().tts.model)
+        assertEquals("my-custom-tts-model", customStore.resolveProfile(ServiceProfileType.TTS).model)
+        assertEquals("my-custom-tts-model", customPrefs.getString(KEY_TTS_MODEL, null))
     }
 }
