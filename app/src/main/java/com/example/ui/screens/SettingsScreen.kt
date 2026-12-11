@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.AiRouteMode
 import com.example.core.ApiConnectionState
+import com.example.core.AppThemeMode
 import com.example.core.DEFAULT_MONTHLY_COST_CAP_USD
 import com.example.core.RelayBaseUrlValidation
 import com.example.core.ServiceProfileType
@@ -82,9 +83,11 @@ import com.example.ui.components.ApiChannelStatusCard
 import com.example.ui.components.ApiKeyBindingBottomSheet
 import com.example.ui.components.ServiceProfilesCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.OpticalSlidingSegmentedControl
 
 private const val SETTINGS_ACCOUNT_GROUP_INDEX = 0
-private const val SETTINGS_COST_GROUP_INDEX = 2
+private const val SETTINGS_COST_GROUP_INDEX = 3
 
 @Composable
 fun SettingsScreen(
@@ -94,6 +97,8 @@ fun SettingsScreen(
     onOpenQuotaLedger: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
     isAnonymousAccount: Boolean = false,
     linkingGoogleAccount: Boolean = false,
     linkGoogleAccountError: String? = null,
@@ -160,6 +165,8 @@ fun SettingsScreen(
         importedPhraseCount = importedPhrases.size,
         onClearImportedPhrases = { viewModel.clearAllImportedPhrases() },
         onSignOut = onSignOut,
+        themeMode = themeMode,
+        onSelectThemeMode = onSelectThemeMode,
         isAnonymousAccount = isAnonymousAccount,
         linkingGoogleAccount = linkingGoogleAccount,
         linkGoogleAccountError = linkGoogleAccountError,
@@ -216,6 +223,8 @@ internal fun SettingsScreenContent(
     importedPhraseCount: Int = 0,
     onClearImportedPhrases: () -> Unit = {},
     appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
     isAnonymousAccount: Boolean = false,
     linkingGoogleAccount: Boolean = false,
     linkGoogleAccountError: String? = null,
@@ -525,6 +534,59 @@ internal fun SettingsScreenContent(
                     onTestTextProfile = onTestTextProfile,
                     onTestTtsProfile = onTestTtsProfile
                 )
+            }
+        }
+
+        // 外观主题
+        item(key = "settings_group_appearance") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_group_appearance"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsGroupHeader(title = "外观")
+
+                OpticalFolioCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    elevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "显示模式",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when (themeMode) {
+                                    AppThemeMode.SYSTEM -> "当前自动跟随系统深浅色切换"
+                                    AppThemeMode.LIGHT -> "当前固定为浅色日光宣纸画廊"
+                                    AppThemeMode.DARK -> "当前固定为深色黑曜石声学室"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        OpticalSlidingSegmentedControl(
+                            items = AppThemeMode.entries,
+                            selectedItem = themeMode,
+                            onSelect = onSelectThemeMode,
+                            labelProvider = { it.labelZh },
+                            itemTagProvider = { "theme_mode_option_${it.code}" },
+                            itemWidth = null,
+                            height = 42.dp,
+                            containerTag = "theme_mode_toggle_row",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
 

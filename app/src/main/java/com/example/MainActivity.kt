@@ -3,15 +3,22 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,9 +43,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Forum
@@ -96,11 +105,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AccuracyDrillStore
 import com.example.core.ApiKeyStoreRuntime
+import com.example.core.AppThemeMode
 import com.example.core.FluencyDrillStore
 import com.example.core.ImportedPhraseRuntime
 import com.example.core.MonthlyCostCapRuntime
 import com.example.core.ServiceProfileRuntime
 import com.example.core.ServiceProfileType
+import com.example.core.ThemeModeRuntime
 import com.example.core.VocabularyBookStore
 import com.example.core.configureAppCheck
 import com.example.core.linkAnonymousAccountWithGoogle
@@ -153,8 +164,41 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            VocaLabTheme {
-                VocaLabRoot(openEarTrainingTrigger = openEarTrainingTrigger)
+            val themeModeStore = remember { ThemeModeRuntime.store(applicationContext) }
+            val themeMode by themeModeStore.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = themeMode.resolveDarkTheme(systemDark)
+
+            DisposableEffect(isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    },
+                    navigationBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                )
+                onDispose {}
+            }
+
+            VocaLabTheme(darkTheme = isDarkTheme) {
+                VocaLabRoot(
+                    openEarTrainingTrigger = openEarTrainingTrigger,
+                    themeMode = themeMode,
+                    isDarkTheme = isDarkTheme,
+                    onSelectThemeMode = themeModeStore::setThemeMode,
+                    onToggleQuickTheme = { themeModeStore.toggleLightDark(isDarkTheme) }
+                )
             }
         }
     }
@@ -169,7 +213,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun VocaLabRoot(openEarTrainingTrigger: Int) {
+private fun VocaLabRoot(
+    openEarTrainingTrigger: Int,
+    themeMode: AppThemeMode,
+    isDarkTheme: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onToggleQuickTheme: () -> Unit
+) {
     val viewModelStoreOwner = LocalViewModelStoreOwner.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     // FirebaseUser is mutated in place by linkWithCredential, so profile changes need a revision.
@@ -220,7 +270,11 @@ private fun VocaLabRoot(openEarTrainingTrigger: Int) {
                 userEmail = email,
                 isAnonymousAccount = isAnonymous,
                 onAccountLinked = { accountRevision += 1 },
-                openEarTrainingTrigger = openEarTrainingTrigger
+                openEarTrainingTrigger = openEarTrainingTrigger,
+                themeMode = themeMode,
+                isDarkTheme = isDarkTheme,
+                onSelectThemeMode = onSelectThemeMode,
+                onToggleQuickTheme = onToggleQuickTheme
             )
         }
     }
@@ -234,7 +288,11 @@ private fun VocaLabAuthenticatedShell(
     userEmail: String,
     isAnonymousAccount: Boolean,
     onAccountLinked: () -> Unit,
-    openEarTrainingTrigger: Int
+    openEarTrainingTrigger: Int,
+    themeMode: AppThemeMode,
+    isDarkTheme: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onToggleQuickTheme: () -> Unit
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -452,6 +510,47 @@ private fun VocaLabAuthenticatedShell(
                         },
                         actions = {
                             if (!hidePrimaryChrome) {
+                                val themeInteraction = remember { MutableInteractionSource() }
+                                IconButton(
+                                    onClick = onToggleQuickTheme,
+                                    interactionSource = themeInteraction,
+                                    modifier = Modifier
+                                        .tactilePressScale(themeInteraction, pressedScale = 0.92f)
+                                        .testTag("top_bar_theme_toggle_button")
+                                ) {
+                                    Surface(
+                                        color = LocalOpticalSurfaceTokens.current.glassFill,
+                                        shape = CircleShape,
+                                        border = opticalSpecularBorder(width = 0.85.dp),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            AnimatedContent(
+                                                targetState = isDarkTheme,
+                                                transitionSpec = {
+                                                    (fadeIn() + scaleIn(initialScale = 0.82f)) togetherWith fadeOut()
+                                                },
+                                                label = "top_bar_theme_icon"
+                                            ) { dark ->
+                                                Icon(
+                                                    imageVector = if (dark) {
+                                                        Icons.Outlined.LightMode
+                                                    } else {
+                                                        Icons.Outlined.DarkMode
+                                                    },
+                                                    contentDescription = if (dark) "切换至浅色模式" else "切换至深色模式",
+                                                    tint = if (dark) {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 val settingsInteraction = remember { MutableInteractionSource() }
                                 IconButton(
                                     onClick = { viewModel.openSettings() },
@@ -567,6 +666,8 @@ private fun VocaLabAuthenticatedShell(
                                         scope = scope
                                     )
                                 },
+                                themeMode = themeMode,
+                                onSelectThemeMode = onSelectThemeMode,
                                 isAnonymousAccount = isAnonymousAccount,
                                 linkingGoogleAccount = linkingGoogleAccount,
                                 linkGoogleAccountError = linkGoogleAccountError,

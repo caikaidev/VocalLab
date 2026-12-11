@@ -215,24 +215,23 @@ fun <T> OpticalSlidingSegmentedControl(
     itemTagProvider: (T) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 38.dp,
-    itemWidth: Dp = 56.dp,
+    itemWidth: Dp? = 56.dp,
     textStyle: TextStyle = MaterialTheme.typography.labelMedium,
     containerTag: String? = null
 ) {
     val optics = LocalOpticalSurfaceTokens.current
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
     val trackPadding = 3.dp
-    val totalWidth = itemWidth * items.size + trackPadding * 2
-
-    val thumbOffset by animateDpAsState(
-        targetValue = itemWidth * selectedIndex,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "optical_segment_thumb_offset"
-    )
 
     val outerModifier = modifier
         .height(height)
-        .width(totalWidth)
+        .let { base ->
+            if (itemWidth != null) {
+                base.width(itemWidth * items.size + trackPadding * 2)
+            } else {
+                base
+            }
+        }
         .let { if (containerTag != null) it.testTag(containerTag) else it }
 
     Surface(
@@ -247,6 +246,11 @@ fun <T> OpticalSlidingSegmentedControl(
                 .padding(trackPadding)
         ) {
             val slotWidth = maxWidth / items.size.coerceAtLeast(1)
+            val thumbOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "optical_segment_thumb_offset"
+            )
 
             // Sliding optical capsule indicator
             Box(
