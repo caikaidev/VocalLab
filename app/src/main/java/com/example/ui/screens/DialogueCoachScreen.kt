@@ -43,6 +43,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -190,6 +192,8 @@ private fun ActiveDialogueView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val reviewTurn by viewModel.reviewTurn.collectAsStateWithLifecycle()
+    val reviewIds by viewModel.reviewIds.collectAsStateWithLifecycle()
     val turns by viewModel.dialogueTurns.collectAsStateWithLifecycle()
     val isRecording by viewModel.dialogueRecordingActive.collectAsStateWithLifecycle()
     val isProcessing by viewModel.dialogueProcessing.collectAsStateWithLifecycle()
@@ -359,7 +363,7 @@ private fun ActiveDialogueView(
                         isPlaying = playingKey == turn.id,
                         isLoadingTts = ttsLoadingKey == turn.id,
                         onPlay = {
-                            viewModel.playSpeech(
+                            if (!isRecording) viewModel.playSpeech(
                                 audioKey = turn.id,
                                 text = turn.englishText,
                                 label = scenario.titleZh
@@ -371,6 +375,12 @@ private fun ActiveDialogueView(
                         turn = turn,
                         hasRecording = turn.id in recordedTurnIds,
                         isPlayingRecording = playingKey == "user_turn_${turn.id}",
+                        canReview = hasMicPermission && !isProcessing && (!isRecording || reviewTurn == turn.id),
+                        recordingReview = isRecording && reviewTurn == turn.id,
+                        hasReview = turn.id in reviewIds,
+                        playingReview = playingKey == "review_turn_${turn.id}",
+                        onRetake = { viewModel.toggleDialogueRecording(turn.id) },
+                        onPlayReview = { viewModel.playUserDialogueRecording(turn.id, review = true) },
                         onReplaySelf = { viewModel.playUserDialogueRecording(turn.id) },
                         onPlayAlternative = { alt ->
                             viewModel.playSpeech(
@@ -494,15 +504,17 @@ private fun ActiveDialogueView(
                             Text(
                                 text = when {
                                     isProcessing && turns.isEmpty() -> "正在围绕刚练的句子生成开场提问…"
-                                    isProcessing -> "正在评估发音并生成回复…"
+                                    isProcessing -> "搭档正在回复…"
+                                    isRecording && recordingSec >= recordingMaxSec -> if (reviewTurn == null) "已到时长上限 · 点击发送" else "已到时长上限 · 点击保存重说"
+                                    isRecording && reviewTurn != null -> "就地重说中 · 点击保存到本轮"
                                     isRecording -> recordingCountdownLabel(
                                         elapsedSec = recordingSec,
                                         maxSec = recordingMaxSec,
-                                        actionZh = "自动发送"
+                                        actionZh = "停止采集"
                                     )?.let { countdown ->
                                         "录音中 ${"%.1f".format(recordingSec)}s · $countdown"
                                     } ?: "录音中 ${"%.1f".format(recordingSec)}s · 点击发送"
-                                    else -> "轻触麦克风用英文回复"
+                                    else -> "点击录音，中英都可以；再次点击发送"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when {
@@ -519,7 +531,7 @@ private fun ActiveDialogueView(
                             )
 
                             Button(
-                                onClick = { viewModel.toggleDialogueRecording() },
+                                onClick = { viewModel.toggleDialogueRecording(reviewTurn) },
                                 enabled = !isProcessing,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
@@ -548,7 +560,7 @@ private fun ActiveDialogueView(
                                 } else {
                                     Icon(
                                         imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                        contentDescription = if (isRecording) "停止录音并发送" else "开始语音回复",
+                                        contentDescription = if (isRecording && reviewTurn != null) "保存本地重说" else if (isRecording) "停止录音并发送" else "开始语音回复",
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -634,164 +646,44 @@ private fun CoachBubble(
 }
 
 @Composable
-private fun UserTurnBubble(
+internal fun UserTurnBubble(
     turn: DialogueTurn,
     hasRecording: Boolean,
     isPlayingRecording: Boolean,
+    canReview: Boolean,
+    recordingReview: Boolean,
+    hasReview: Boolean,
+    playingReview: Boolean,
+    onRetake: () -> Unit,
+    onPlayReview: () -> Unit,
     onReplaySelf: () -> Unit,
     onPlayAlternative: (String) -> Unit
 ) {
-    val semantic = LocalSemanticScoreColors.current
-    var expanded by remember(turn.id) { mutableStateOf(true) }
-    val score = turn.accentScore ?: 0
-    val (scoreBg, scoreFg) = when {
-        score >= 85 -> semantic.goodContainer to semantic.good
-        score >= 68 -> semantic.fairContainer to semantic.fair
-        else -> semantic.needsWorkContainer to semantic.needsWork
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.End
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 4.dp,
-                bottomStart = 18.dp,
-                bottomEnd = 18.dp
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-            modifier = Modifier.fillMaxWidth(0.88f)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        text = turn.englishText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (hasRecording) {
-                        IconButton(
-                            onClick = onReplaySelf,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("replay_dialogue_turn_${turn.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingRecording) {
-                                    Icons.Rounded.Stop
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = if (isPlayingRecording) "停止回放我的录音" else "回放我的录音",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
+    var expanded by rememberSaveable(turn.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(0.88f)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(turn.englishText, style = MaterialTheme.typography.bodyLarge)
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "收起复盘" else "复盘这一句")
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (turn.accentScore != null) {
-                        Surface(
-                            color = scoreBg,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { expanded = !expanded }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "口音 ${turn.accentScore}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = scoreFg
-                                )
-                                Icon(
-                                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = "展开或收起反馈",
-                                    tint = scoreFg,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
+                if (expanded) {
+                    if (hasRecording) TextButton(onClick = onReplaySelf, enabled = canReview && !recordingReview) {
+                        Text(if (isPlayingRecording) "停止原声" else "听我的原声")
                     }
-
-                    if (turn.usageLabel.isNotBlank()) {
-                        Text(
-                            text = turn.usageLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
-                        )
+                    if (turn.naturalAlternative.isNotBlank()) {
+                        Text(turn.naturalAlternative)
+                        TextButton(onClick = { onPlayAlternative(turn.naturalAlternative) }, enabled = canReview && !recordingReview) { Text("听自然表达") }
                     }
-                }
-
-                AnimatedVisibility(visible = expanded && (turn.pronunciationTip.isNotBlank() || turn.naturalAlternative.isNotBlank())) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
-                        )
-                        if (turn.pronunciationTip.isNotBlank()) {
-                            Text(
-                                text = turn.pronunciationTip,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
-                            )
-                        }
-                        if (turn.naturalAlternative.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "更地道表达",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = turn.naturalAlternative,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { onPlayAlternative(turn.naturalAlternative) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = "听地道表达",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                        }
+                    if (turn.pronunciationTip.isNotBlank()) Text(turn.pronunciationTip)
+                    turn.accentScore?.let { Text("口音 $it", style = MaterialTheme.typography.labelSmall) }
+                    if (turn.usageLabel.isNotBlank()) Text(turn.usageLabel, style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = onRetake, enabled = canReview) {
+                        Text(if (recordingReview) "结束并保存重说" else "就地重说（仅本地）")
+                    }
+                    if (hasReview) TextButton(onClick = onPlayReview, enabled = canReview && !recordingReview) {
+                        Text(if (playingReview) "停止重说回放" else "听这次重说")
                     }
                 }
             }

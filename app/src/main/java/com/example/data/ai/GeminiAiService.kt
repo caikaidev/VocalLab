@@ -295,7 +295,7 @@ class GeminiAiService(
 
     private val dialogueSchema = Schema.obj(
         properties = mapOf(
-            "userTranscript" to Schema.string(description = "Exact English transcription of the user's spoken audio"),
+            "userTranscript" to Schema.string(description = "Exact transcription of the user's spoken audio, preserving English and Mandarin"),
             "accentScore" to Schema.integer(description = "Overall accent & pronunciation score 0-100"),
             "accuracyScore" to Schema.integer(description = "Phoneme accuracy score 0-100"),
             "fluencyScore" to Schema.integer(description = "Fluency score 0-100"),
@@ -356,11 +356,11 @@ class GeminiAiService(
     private val dialogueSystemPrompt =
         "You are VocaLab, a focused English conversation partner and accent coach. " +
             "Listen to the user's spoken audio turn in the given scenario. " +
-            "1) Transcribe what the user said accurately. " +
+            "1) Preserve English and Mandarin as spoken. Accept mixed-language responses and thinking pauses. " +
             "2) Score their English pronunciation & accent honestly (0-100). " +
-            "In pronunciationTip, give ONLY ONE highest-impact pronunciation or expression tip in Simplified Chinese—focus strictly on the single issue that most affects intelligibility, without listing multiple tips. " +
-            "In naturalAlternative, provide a clearer English rephrasing ONLY when the user's original wording impairs intelligibility; otherwise return an empty string \"\". " +
-            "3) In coachReplyEn, respond briefly in character (1-2 natural English sentences) and always end with EXACTLY ONE follow-up question."
+            "In pronunciationTip, give at most ONE pronunciation or expression tip, or an empty string when already clear, in Simplified Chinese—focus strictly on the single issue that most affects intelligibility, without listing multiple tips. " +
+            "In naturalAlternative, give one simple, natural English sentence that preserves the learner's meaning. " +
+            "3) In coachReplyEn, respond to the meaning first in character using simple English (1-2 short sentences) and always end with EXACTLY ONE follow-up question."
 
     private val wordLookupSystemPrompt =
         "You are VocaLab, an English-Chinese dictionary and General American (GA) phonetics assistant. " +

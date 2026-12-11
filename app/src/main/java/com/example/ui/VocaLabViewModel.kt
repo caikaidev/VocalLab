@@ -763,6 +763,11 @@ class VocaLabViewModel(
     val wordLookupState: StateFlow<WordLookupState> = _wordLookupState.asStateFlow()
 
     // Dialogue Coach state
+    private val _reviewTurn = MutableStateFlow<String?>(null)
+    val reviewTurn = _reviewTurn.asStateFlow()
+    private val reviewAudio = LinkedHashMap<String, ByteArray>()
+    private val _reviewIds = MutableStateFlow(emptySet<String>())
+    val reviewIds = _reviewIds.asStateFlow()
     private val dialogueUserAudioMap = LinkedHashMap<String, ByteArray>()
     private val _recordedTurnIds = MutableStateFlow<Set<String>>(emptySet())
     val recordedTurnIds: StateFlow<Set<String>> = _recordedTurnIds.asStateFlow()
@@ -788,7 +793,7 @@ class VocaLabViewModel(
     private var dialogueOpeningJob: Job? = null
     private var dialogueTurnJob: Job? = null
     private var dialogueSessionToken: Long = 0L
-    private var pendingDialogueTurn: PendingDialogueTurn? = null
+    private val dialogueSubmission = DialogueSubmission<PendingDialogueTurn>()
 
     private val _dialogueTurnRetryAvailable = MutableStateFlow(false)
     val dialogueTurnRetryAvailable: StateFlow<Boolean> = _dialogueTurnRetryAvailable.asStateFlow()
@@ -1868,13 +1873,14 @@ class VocaLabViewModel(
         )
     }
 
-    fun playUserDialogueRecording(turnId: String) {
-        val key = "user_turn_$turnId"
+    fun playUserDialogueRecording(turnId: String, review: Boolean = false) {
+        if (_dialogueRecordingActive.value) return
+        val key = if (review) "review_turn_$turnId" else "user_turn_$turnId"
         if (player.playingKey.value == key) {
             player.stop()
             return
         }
-        val wav = dialogueUserAudioMap[turnId]
+        val wav = if (review) reviewAudio[turnId] else dialogueUserAudioMap[turnId]
         if (wav == null || wav.isEmpty()) {
             _toastMessage.value = "该条录音缓存已释放。"
             return
@@ -2688,6 +2694,9 @@ class VocaLabViewModel(
         dialogueTurnJob = null
         player.stop()
         recorder.cancelRecording()
+        _reviewTurn.value = null
+        reviewAudio.clear()
+        _reviewIds.value = emptySet()
         dialogueUserAudioMap.clear()
         clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
@@ -2720,6 +2729,9 @@ class VocaLabViewModel(
         dialogueTurnJob = null
         player.stop()
         recorder.cancelRecording()
+        _reviewTurn.value = null
+        reviewAudio.clear()
+        _reviewIds.value = emptySet()
         dialogueUserAudioMap.clear()
         clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
@@ -2810,6 +2822,9 @@ class VocaLabViewModel(
         dialogueTurnJob = null
         player.stop()
         recorder.cancelRecording()
+        _reviewTurn.value = null
+        reviewAudio.clear()
+        _reviewIds.value = emptySet()
         dialogueUserAudioMap.clear()
         clearPendingDialogueTurn()
         _recordedTurnIds.value = emptySet()
@@ -2821,15 +2836,16 @@ class VocaLabViewModel(
         _dialogueTurns.value = emptyList()
     }
 
-    fun toggleDialogueRecording() {
+    fun toggleDialogueRecording(reviewId: String? = null) {
         val scenario = _activeScenario.value ?: return
-        if (_dialogueProcessing.value) return
+        if (_dialogueProcessing.value || dialogueTurnJob?.isActive == true) return
+        if (reviewId != null && _dialogueTurns.value.none { it.id == reviewId && it.speaker == "user" }) return
         if (_accentRecordingActive.value || _drillRecordingActive.value) {
             _toastMessage.value = "跟读录音进行中，麦克风已被占用，请先结束或取消跟读录音"
             return
         }
         if (_dialogueRecordingActive.value) {
-            stopAndSubmitDialogueTurn(scenario)
+            if (_reviewTurn.value == reviewId) finishDialogueRecording(scenario)
         } else {
             player.stop()
             _dialogueError.value = null
@@ -2837,55 +2853,60 @@ class VocaLabViewModel(
                 scope = viewModelScope,
                 maxDurationSeconds = DIALOGUE_MAX_RECORD_SECONDS,
                 onMaxDurationReached = {
-                    if (_dialogueRecordingActive.value) {
-                        _toastMessage.value = "已达单轮 ${DIALOGUE_MAX_RECORD_SECONDS.toInt()} 秒上限，已自动发送"
-                    }
-                    stopAndSubmitDialogueTurn(scenario)
+                    // AudioRecorderManager has stopped capture. Only the user's button consumes the buffer.
                 },
                 onError = { msg ->
+                    _reviewTurn.value = null
                     _dialogueRecordingActive.value = false
                     _dialogueError.value = msg
                 }
             )
             if (started) {
-                // A fresh answer supersedes the failed turn that was waiting for a resubmit.
-                clearPendingDialogueTurn()
+                _reviewTurn.value = reviewId
             }
             _dialogueRecordingActive.value = started
         }
     }
 
-    private fun stopAndSubmitDialogueTurn(scenario: DialogueScenario) {
+    private fun finishDialogueRecording(scenario: DialogueScenario) {
         if (!_dialogueRecordingActive.value) return
+        val reviewId = _reviewTurn.value
+        _reviewTurn.value = null
         _dialogueRecordingActive.value = false
         val sessionToken = dialogueSessionToken
         dialogueTurnJob = viewModelScope.launch {
             val recorded = recorder.stopRecording()
             if (recorded == null) {
                 if (dialogueSessionToken == sessionToken) {
-                    _dialogueError.value = "录音太短，请说出一句完整的英文回复。"
+                    _dialogueError.value = "录音太短，请再说一次。"
                 }
                 return@launch
             }
             if (dialogueSessionToken != sessionToken) return@launch
-            val pending = PendingDialogueTurn(
-                sessionToken = sessionToken,
-                scenario = scenario,
-                wavBytes = recorded.wavBytes,
-                durationSeconds = recorded.durationSeconds,
-                history = _dialogueTurns.value,
-                seedPhraseText = _dialogueSeedPhraseText.value
-            )
-            pendingDialogueTurn = pending
-            _dialogueTurnRetryAvailable.value = false
-            submitDialogueTurn(pending)
+            dialogueSubmission.finish(reviewId, saveReview = { turnId ->
+                if (reviewAudio.size >= 16 && turnId !in reviewAudio) reviewAudio.remove(reviewAudio.keys.first())
+                reviewAudio[turnId] = recorded.wavBytes
+                _reviewIds.value = reviewAudio.keys.toSet()
+            }, makeTurn = {
+                PendingDialogueTurn(
+                    sessionToken = sessionToken,
+                    scenario = scenario,
+                    wavBytes = recorded.wavBytes,
+                    durationSeconds = recorded.durationSeconds,
+                    history = _dialogueTurns.value,
+                    seedPhraseText = _dialogueSeedPhraseText.value
+                )
+            }, send = { pending ->
+                _dialogueTurnRetryAvailable.value = false
+                submitDialogueTurn(pending)
+            })
         }
     }
 
     /** Resubmits the kept recording and context of the last failed dialogue turn. */
     fun retryDialogueTurn() {
-        val pending = pendingDialogueTurn ?: return
-        if (_dialogueProcessing.value || _dialogueRecordingActive.value) return
+        val pending = dialogueSubmission.pending ?: return
+        if (_dialogueProcessing.value || _dialogueRecordingActive.value || dialogueTurnJob?.isActive == true) return
         if (pending.sessionToken != dialogueSessionToken) {
             clearPendingDialogueTurn()
             return
@@ -2897,7 +2918,7 @@ class VocaLabViewModel(
     }
 
     private fun clearPendingDialogueTurn() {
-        pendingDialogueTurn = null
+        dialogueSubmission.clear()
         _dialogueTurnRetryAvailable.value = false
     }
 
@@ -2920,7 +2941,7 @@ class VocaLabViewModel(
             )
             recordUsageAsync(result.usage)
             if (dialogueSessionToken != sessionToken) return
-            if (pendingDialogueTurn === pending) {
+            if (dialogueSubmission.pending === pending) {
                 clearPendingDialogueTurn()
             }
             val userTurn = DialogueTurn(
@@ -2980,7 +3001,7 @@ class VocaLabViewModel(
         }
         if (failureMessage != null && dialogueSessionToken == sessionToken) {
             _dialogueError.value = failureMessage
-            _dialogueTurnRetryAvailable.value = pendingDialogueTurn === pending
+            _dialogueTurnRetryAvailable.value = dialogueSubmission.pending === pending
         }
     }
 
