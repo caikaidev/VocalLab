@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ai.isLiveRouteSupported
 import com.example.data.model.CurriculumCatalog
 import com.example.data.model.DialogueScenario
 import com.example.data.model.DialogueTurn
@@ -84,9 +86,22 @@ fun DialogueCoachScreen(
     modifier: Modifier = Modifier
 ) {
     val activeScenario by viewModel.activeScenario.collectAsStateWithLifecycle()
+    val showLiveDialogue by viewModel.showLiveDialogue.collectAsStateWithLifecycle()
+    val apiConnectionState by viewModel.apiConnectionState.collectAsStateWithLifecycle()
 
-    if (activeScenario == null) {
+    if (showLiveDialogue) {
+        BackHandler {
+            viewModel.closeLiveDialogue()
+        }
+        LiveDialogueScreen(
+            viewModel = viewModel,
+            onExit = { viewModel.closeLiveDialogue() },
+            modifier = modifier
+        )
+    } else if (activeScenario == null) {
         ScenarioPickerView(
+            isFirebaseRoute = isLiveRouteSupported(apiConnectionState.routeMode),
+            onOpenLiveDialogue = { viewModel.openLiveDialogue() },
             onSelectScenario = { viewModel.startScenario(it) },
             modifier = modifier
         )
@@ -105,6 +120,8 @@ fun DialogueCoachScreen(
 
 @Composable
 private fun ScenarioPickerView(
+    isFirebaseRoute: Boolean,
+    onOpenLiveDialogue: () -> Unit,
     onSelectScenario: (DialogueScenario) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -120,6 +137,116 @@ private fun ScenarioPickerView(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item(key = "live_dialogue_entry_card") {
+            val liveInteractionSource = remember { MutableInteractionSource() }
+            OpticalFolioCard(
+                shape = MaterialTheme.shapes.large,
+                elevation = 4.dp,
+                accentRim = if (isFirebaseRoute) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tactilePressScale(liveInteractionSource, pressedScale = 0.98f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.large)
+                        .clickable(
+                            interactionSource = liveInteractionSource,
+                            indication = androidx.compose.material3.ripple()
+                        ) { onOpenLiveDialogue() }
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                        .testTag("live_dialogue_entry_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(
+                        color = if (isFirebaseRoute) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "实时对话",
+                                tint = if (isFirebaseRoute) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "实时对话",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                color = if (isFirebaseRoute) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = if (isFirebaseRoute) "Live" else "仅 Firebase 路线",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isFirebaseRoute) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isFirebaseRoute) {
+                                "低延迟实时双向语音对话，支持中英混说与结束后逐句复盘"
+                            } else {
+                                "实时对话暂只支持 Firebase 路线（点击查看切换提示）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "进入实时对话",
+                        tint = if (isFirebaseRoute) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
         groupedScenarios.forEachIndexed { groupIndex, (category, scenarios) ->
             if (category.isNotEmpty()) {
                 item(key = "scenario_group_header_$category") {

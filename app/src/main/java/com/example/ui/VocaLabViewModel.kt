@@ -48,8 +48,10 @@ import com.example.data.ai.CfRelayTtsClient
 import com.example.data.ai.DEFAULT_CF_AUDIO_CONTENT_TYPE
 import com.example.data.ai.DialogueEvaluationResult
 import com.example.data.ai.GeminiAiService
+import com.example.data.ai.LIVE_FIREBASE_ONLY_MESSAGE
 import com.example.data.ai.SynthesizedSpeech
 import com.example.data.ai.WordLookupResult
+import com.example.data.ai.isLiveRouteSupported
 import com.example.data.audio.ACCENT_MAX_RECORD_SECONDS
 import com.example.data.audio.AudioPlayerManager
 import com.example.data.audio.AudioRecorderManager
@@ -798,6 +800,27 @@ class VocaLabViewModel(
     private val _dialogueTurnRetryAvailable = MutableStateFlow(false)
     val dialogueTurnRetryAvailable: StateFlow<Boolean> = _dialogueTurnRetryAvailable.asStateFlow()
 
+    // Live Real-time Dialogue state (Firebase AI Logic Live API)
+    private val _showLiveDialogue = MutableStateFlow(false)
+    val showLiveDialogue: StateFlow<Boolean> = _showLiveDialogue.asStateFlow()
+
+    private val liveDialogueController = LiveDialogueController(
+        scope = viewModelScope,
+        costCapGuard = monthlyCostCapGuard,
+        routeModeProvider = { apiKeyStore.state.value.routeMode },
+        reviewTranscript = { scenario, entries, accent, settings ->
+            aiService.reviewLiveDialogueTranscript(
+                scenario = scenario,
+                entries = entries,
+                accent = accent,
+                settings = settings
+            )
+        },
+        recordUsage = { usage -> recordUsageAsync(usage) },
+        onAiFailureSideEffects = { error -> handleAiFailureSideEffects(error) }
+    )
+    val liveDialogueState: StateFlow<LiveDialogueUiState> = liveDialogueController.state
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -898,6 +921,9 @@ class VocaLabViewModel(
                 cancelDrillRecording()
             }
         }
+        if (tab != MainTab.DIALOGUE) {
+            liveDialogueController.stopIfActive(triggerReview = false)
+        }
         if (tab == MainTab.EAR_TRAINING) {
             earTrainingCoordinator.ensurePlaylistLoaded()
             earTrainingCoordinator.restoreCheckpointIfIdle()
@@ -906,6 +932,7 @@ class VocaLabViewModel(
     }
 
     fun openSettings() {
+        liveDialogueController.stopIfActive(triggerReview = false)
         _showQuotaLedger.value = false
         _showSettings.value = true
         viewModelScope.launch {
@@ -919,6 +946,7 @@ class VocaLabViewModel(
     }
 
     fun openQuotaLedger() {
+        liveDialogueController.stopIfActive(triggerReview = false)
         if (_vocabularyStudySession.value != null) {
             exitVocabularyStudy()
         }
@@ -2684,9 +2712,56 @@ class VocaLabViewModel(
         }
     }
 
+    // --- Live Real-time Dialogue ---
+
+    fun openLiveDialogue() {
+        if (!isLiveRouteSupported(apiKeyStore.state.value.routeMode)) {
+            _toastMessage.value = LIVE_FIREBASE_ONLY_MESSAGE
+            return
+        }
+        player.stop()
+        _showLiveDialogue.value = true
+    }
+
+    fun closeLiveDialogue() {
+        liveDialogueController.stopIfActive(triggerReview = false)
+        _showLiveDialogue.value = false
+    }
+
+    fun selectLiveScenario(scenario: DialogueScenario) {
+        liveDialogueController.selectScenario(scenario)
+    }
+
+    fun startLiveDialogue() {
+        if (!isLiveRouteSupported(apiKeyStore.state.value.routeMode)) {
+            _toastMessage.value = LIVE_FIREBASE_ONLY_MESSAGE
+            return
+        }
+        if (_accentRecordingActive.value || _drillRecordingActive.value || _dialogueRecordingActive.value) {
+            _toastMessage.value = "其他录音正在进行，麦克风已被占用，请先结束当前录音"
+            return
+        }
+        player.stop()
+        liveDialogueController.start(settings = userSettings.value)
+    }
+
+    fun stopLiveDialogue() {
+        liveDialogueController.endSession(reachedDurationCap = false, triggerReview = true)
+    }
+
+    fun stopLiveDialogueIfActive() {
+        liveDialogueController.stopIfActive(triggerReview = false)
+    }
+
+    fun retryLiveDialogueReview() {
+        liveDialogueController.retryReview(settings = userSettings.value)
+    }
+
     // --- Dialogue Coach ---
 
     fun startScenario(scenario: DialogueScenario) {
+        liveDialogueController.stopIfActive(triggerReview = false)
+        _showLiveDialogue.value = false
         dialogueSessionToken += 1L
         dialogueOpeningJob?.cancel()
         dialogueOpeningJob = null
@@ -2717,6 +2792,8 @@ class VocaLabViewModel(
 
     fun startDialogueFromPhrase(phrase: PracticePhrase) {
         val scenario = PhraseScenarioMapping.scenarioForPhrase(phrase.id) ?: return
+        liveDialogueController.stopIfActive(triggerReview = false)
+        _showLiveDialogue.value = false
         if (_accentRecordingActive.value) {
             cancelRecording()
         }
@@ -3632,6 +3709,7 @@ class VocaLabViewModel(
     }
 
     override fun onCleared() {
+        liveDialogueController.release()
         drillTempWavBytes = null
         fluencyEntryWavBytes = null
         fluencyEntrySessionId = null

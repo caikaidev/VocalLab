@@ -20,8 +20,8 @@ android {
     applicationId = "im.kaiye.vocalab"
     minSdk = 24
     targetSdk = 36
-    versionCode = 31
-    versionName = "3.21.1"
+    versionCode = 32
+    versionName = "3.22.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     resourceConfigurations += listOf("en", "zh", "zh-rCN")
@@ -138,7 +138,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.playintegrity)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
