@@ -327,6 +327,22 @@ class GeminiAiService(
         )
     )
 
+    private val liveReviewSchema = Schema.obj(
+        properties = mapOf(
+            "summaryZh" to Schema.string(description = "Brief encouraging overall takeaway of the live conversation in Simplified Chinese (1-2 sentences)"),
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "originalSentence" to Schema.string(description = "The learner's original spoken sentence from the transcript"),
+                        "issueZh" to Schema.string(description = "Concise explanation of the grammar, wording, or clarity issue in Simplified Chinese"),
+                        "naturalExpression" to Schema.string(description = "A more natural, everyday English way to say the same idea")
+                    )
+                ),
+                description = "Up to 5 highest-value sentence improvements from the learner's turns"
+            )
+        )
+    )
+
     private fun buildStructuredModel(
         modelName: String,
         level: ThinkingLevel,
@@ -375,6 +391,13 @@ class GeminiAiService(
             "The learner just finished shadowing an English sentence and wants to practice using that topic in a real conversation within the given scenario. " +
             "In coachReplyEn, open naturally in character (1-2 concise English sentences) and always end with EXACTLY ONE focused opening question centered on the topic of that sentence. " +
             "In coachReplyZh, provide a natural Simplified Chinese translation of coachReplyEn."
+
+    private val liveReviewSystemPrompt =
+        "You are VocaLab, an encouraging English speaking coach reviewing a learner's live conversation transcript. " +
+            "Analyze ONLY the Learner's turns (which may mix Chinese and English). " +
+            "Select at most 5 highest-impact sentences where grammar, phrasing, or mixed Chinese-English can be made more natural. " +
+            "Keep issueZh concise and practical in Simplified Chinese, and naturalExpression simple and idiomatic in English. " +
+            "Return JSON strictly matching the schema."
 
     private val primaryScoringModel by lazy {
         buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
@@ -429,6 +452,26 @@ class GeminiAiService(
             schema = dialogueOpeningSchema,
             systemPrompt = dialogueOpeningSystemPrompt,
             outputTokenLimit = 1024
+        )
+    }
+
+    private val primaryLiveReviewModel by lazy {
+        buildStructuredModel(
+            modelName = PRIMARY_MODEL,
+            level = ThinkingLevel.LOW,
+            schema = liveReviewSchema,
+            systemPrompt = liveReviewSystemPrompt,
+            outputTokenLimit = 2048
+        )
+    }
+
+    private val fallbackLiveReviewModel by lazy {
+        buildStructuredModel(
+            modelName = FALLBACK_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            schema = liveReviewSchema,
+            systemPrompt = liveReviewSystemPrompt,
+            outputTokenLimit = 2048
         )
     }
 
@@ -693,6 +736,46 @@ class GeminiAiService(
         return DialogueOpeningResult(
             coachReplyEn = replyEn,
             coachReplyZh = replyZh,
+            usage = usageResult
+        )
+    }
+
+    suspend fun reviewLiveDialogueTranscript(
+        scenario: DialogueScenario,
+        entries: List<LiveTranscriptEntry>,
+        accent: AccentType,
+        settings: UserSettings
+    ): LiveDialogueReviewResult {
+        ensureWithinMonthlyCostCap()
+        require(hasReviewableUserTranscript(entries)) { "没有可复盘的用户转写内容" }
+
+        val promptText = buildLiveReviewPrompt(
+            scenario = scenario,
+            entries = entries,
+            accent = accent
+        )
+        val execution = executeStructuredStreamWithFailover(
+            primary = primaryLiveReviewModel,
+            fallback = fallbackLiveReviewModel
+        ) {
+            content {
+                text(promptText)
+            }
+        }
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.DIALOGUE_TURN,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = 0.0,
+            label = "实时对话复盘 · ${scenario.titleZh}".take(120),
+            settings = settings
+        )
+        val (summaryZh, items) = parseBilledResponse(usageResult) {
+            parseLiveReviewJson(execution.text)
+        }
+        return LiveDialogueReviewResult(
+            summaryZh = summaryZh,
+            items = items,
             usage = usageResult
         )
     }
