@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-const val DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
+const val DEFAULT_TEXT_MODEL = "gemini-4-hydrogen"
+private const val LEGACY_DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
 const val DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 private const val LEGACY_DEFAULT_TTS_MODEL = "gemini-3.1-flash-tts-preview"
 
@@ -299,7 +300,14 @@ class ServiceProfileStore internal constructor(
     private fun readConfigFromPrefs(): ServiceProfilesConfig {
         val textBaseUrl = readValidatedBaseUrl(KEY_TEXT_BASE_URL)
         val textApiKey = prefs.getString(KEY_TEXT_API_KEY, null)?.trim().orEmpty()
-        val textModel = prefs.getString(KEY_TEXT_MODEL, null)?.trim().orEmpty()
+        val rawTextModel = prefs.getString(KEY_TEXT_MODEL, null)?.trim().orEmpty()
+        // Migrate persisted legacy default text model to the new default; keep custom model names untouched.
+        val textModel = if (rawTextModel == LEGACY_DEFAULT_TEXT_MODEL) {
+            prefs.edit().putString(KEY_TEXT_MODEL, DEFAULT_TEXT_MODEL).apply()
+            DEFAULT_TEXT_MODEL
+        } else {
+            rawTextModel
+        }
         val textRelayToken = prefs.getString(KEY_TEXT_RELAY_TOKEN, null)?.trim()?.ifEmpty { null }
 
         val ttsBaseUrl = readValidatedBaseUrl(KEY_TTS_BASE_URL)
