@@ -13,8 +13,16 @@ class DialogueSubmissionTest {
         var requests = 0
         var formalTurns = 0
         val review = mutableMapOf<String, ByteArray>()
+        var hitLimit: (() -> Unit)? = null
+        var finishes = 0
+        onDialogueMicTap(false, finish = { finishes++ }) { hitLimit = it }
         delay(8_000)
+        assertEquals(0, finishes)
+        requireNotNull(hitLimit).invoke()
+        assertEquals(0, finishes)
         assertEquals(0, requests)
+        onDialogueMicTap(true, finish = { finishes++ }) { error("Unexpected second capture") }
+        assertEquals(1, finishes)
         try {
             submission.finish(null, { error("Unexpected review") }, { audio }) {
                 requests++

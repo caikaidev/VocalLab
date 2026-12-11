@@ -2844,17 +2844,14 @@ class VocaLabViewModel(
             _toastMessage.value = "跟读录音进行中，麦克风已被占用，请先结束或取消跟读录音"
             return
         }
-        if (_dialogueRecordingActive.value) {
-            if (_reviewTurn.value == reviewId) finishDialogueRecording(scenario)
-        } else {
+        if (_dialogueRecordingActive.value && _reviewTurn.value != reviewId) return
+        onDialogueMicTap(recording = _dialogueRecordingActive.value, finish = { finishDialogueRecording(scenario) }) { onLimit ->
             player.stop()
-            _dialogueError.value = null
+            if (!_dialogueTurnRetryAvailable.value) _dialogueError.value = null
             val started = recorder.startRecording(
                 scope = viewModelScope,
                 maxDurationSeconds = DIALOGUE_MAX_RECORD_SECONDS,
-                onMaxDurationReached = {
-                    // AudioRecorderManager has stopped capture. Only the user's button consumes the buffer.
-                },
+                onMaxDurationReached = onLimit,
                 onError = { msg ->
                     _reviewTurn.value = null
                     _dialogueRecordingActive.value = false

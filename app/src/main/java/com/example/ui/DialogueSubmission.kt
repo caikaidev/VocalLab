@@ -19,3 +19,8 @@ internal class DialogueSubmission<T : Any> {
         pending = null
     }
 }
+
+// The recorder stops capturing samples at its limit. Consuming the buffer belongs to the next tap.
+internal fun onDialogueMicTap(recording: Boolean, finish: () -> Unit, start: (onLimit: () -> Unit) -> Unit) {
+    if (recording) finish() else start { }
+}
