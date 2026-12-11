@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
@@ -440,149 +442,45 @@ private fun VocaLabAuthenticatedShell(
                 if (!isDrillOverlayOpen && !isVocabularyStudyOpen) {
                     val isBrandTitle = !isQuotaLedgerOpen && !isSettingsOpen &&
                         !isVocabularyBookOpen && selectedTab == MainTab.ACCENT
-                    TopAppBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        isQuotaLedgerOpen -> "额度与费用"
-                                        isSettingsOpen -> "设置"
-                                        isVocabularyBookOpen -> "生词本"
-                                        else -> when (selectedTab) {
-                                            MainTab.ACCENT -> "VocaLab"
-                                            MainTab.DIALOGUE -> "情景对话"
-                                            MainTab.EAR_TRAINING -> "磨耳朵"
-                                            MainTab.PROFILE -> "复习"
-                                        }
-                                    },
-                                    style = if (isBrandTitle) {
-                                        MaterialTheme.typography.headlineMedium
-                                    } else {
-                                        MaterialTheme.typography.headlineSmall
-                                    },
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                if (isBrandTitle) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary)
-                                    )
-                                }
-                            }
-                        },
-                        navigationIcon = {
-                            if (isQuotaLedgerOpen) {
-                                IconButton(
-                                    onClick = { viewModel.closeQuotaLedger() },
-                                    modifier = Modifier.testTag("quota_ledger_back_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "返回设置"
-                                    )
-                                }
-                            } else if (isSettingsOpen) {
-                                IconButton(
-                                    onClick = { viewModel.closeSettings() },
-                                    modifier = Modifier.testTag("settings_back_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "返回"
-                                    )
-                                }
-                            } else if (isVocabularyBookOpen) {
-                                IconButton(
-                                    onClick = { viewModel.closeVocabularyBook() },
-                                    modifier = Modifier.testTag("vocabulary_book_back_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "返回复习"
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            if (!hidePrimaryChrome) {
-                                val themeInteraction = remember { MutableInteractionSource() }
-                                IconButton(
-                                    onClick = onToggleQuickTheme,
-                                    interactionSource = themeInteraction,
-                                    modifier = Modifier
-                                        .tactilePressScale(themeInteraction, pressedScale = 0.92f)
-                                        .testTag("top_bar_theme_toggle_button")
-                                ) {
-                                    Surface(
-                                        color = LocalOpticalSurfaceTokens.current.glassFill,
-                                        shape = CircleShape,
-                                        border = opticalSpecularBorder(width = 0.85.dp),
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            AnimatedContent(
-                                                targetState = isDarkTheme,
-                                                transitionSpec = {
-                                                    (fadeIn() + scaleIn(initialScale = 0.82f)) togetherWith fadeOut()
-                                                },
-                                                label = "top_bar_theme_icon"
-                                            ) { dark ->
-                                                Icon(
-                                                    imageVector = if (dark) {
-                                                        Icons.Outlined.LightMode
-                                                    } else {
-                                                        Icons.Outlined.DarkMode
-                                                    },
-                                                    contentDescription = if (dark) "切换至浅色模式" else "切换至深色模式",
-                                                    tint = if (dark) {
-                                                        MaterialTheme.colorScheme.secondary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                val settingsInteraction = remember { MutableInteractionSource() }
-                                IconButton(
-                                    onClick = { viewModel.openSettings() },
-                                    interactionSource = settingsInteraction,
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .tactilePressScale(settingsInteraction, pressedScale = 0.92f)
-                                        .testTag("top_bar_settings_button")
-                                ) {
-                                    Surface(
-                                        color = LocalOpticalSurfaceTokens.current.glassFill,
-                                        shape = CircleShape,
-                                        border = opticalSpecularBorder(width = 0.85.dp),
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Settings,
-                                                contentDescription = "设置",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = LocalOpticalSurfaceTokens.current.glassFill,
-                            titleContentColor = MaterialTheme.colorScheme.onBackground
+                    val headerTitle = when {
+                        isQuotaLedgerOpen -> "额度与费用"
+                        isSettingsOpen -> "设置"
+                        isVocabularyBookOpen -> "生词本"
+                        else -> when (selectedTab) {
+                            MainTab.ACCENT -> "VocaLab"
+                            MainTab.DIALOGUE -> "情景对话"
+                            MainTab.EAR_TRAINING -> "磨耳朵"
+                            MainTab.PROFILE -> "复习"
+                        }
+                    }
+                    val backSpec: Triple<() -> Unit, String, String>? = when {
+                        isQuotaLedgerOpen -> Triple(
+                            { viewModel.closeQuotaLedger() },
+                            "返回设置",
+                            "quota_ledger_back_button"
                         )
+                        isSettingsOpen -> Triple(
+                            { viewModel.closeSettings() },
+                            "返回",
+                            "settings_back_button"
+                        )
+                        isVocabularyBookOpen -> Triple(
+                            { viewModel.closeVocabularyBook() },
+                            "返回复习",
+                            "vocabulary_book_back_button"
+                        )
+                        else -> null
+                    }
+                    VocaLabCompactHeader(
+                        title = headerTitle,
+                        isBrandTitle = isBrandTitle,
+                        backAction = backSpec?.first,
+                        backContentDescription = backSpec?.second,
+                        backTestTag = backSpec?.third,
+                        showPrimaryActions = !hidePrimaryChrome,
+                        isDarkTheme = isDarkTheme,
+                        onToggleQuickTheme = onToggleQuickTheme,
+                        onOpenSettings = { viewModel.openSettings() }
                     )
                 }
             },
@@ -727,6 +625,172 @@ private fun VocaLabAuthenticatedShell(
     }
 }
 
+@Composable
+private fun VocaLabCompactHeader(
+    title: String,
+    isBrandTitle: Boolean,
+    backAction: (() -> Unit)?,
+    backContentDescription: String?,
+    backTestTag: String?,
+    showPrimaryActions: Boolean,
+    isDarkTheme: Boolean,
+    onToggleQuickTheme: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val optics = LocalOpticalSurfaceTokens.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
+            .height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (backAction != null && backContentDescription != null && backTestTag != null) {
+                val backInteraction = remember { MutableInteractionSource() }
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 44.dp)
+                        .tactilePressScale(backInteraction, pressedScale = 0.92f)
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = ripple(bounded = false, radius = 22.dp),
+                            onClick = backAction
+                        )
+                        .testTag(backTestTag)
+                ) {
+                    OpticalGlassSurface(
+                        shape = CircleShape,
+                        containerColor = optics.glassFill,
+                        elevation = 3.dp,
+                        borderWidth = 0.75.dp,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = backContentDescription,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = title,
+                style = if (isBrandTitle) {
+                    MaterialTheme.typography.titleLarge
+                } else {
+                    MaterialTheme.typography.titleMedium
+                },
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            if (isBrandTitle) {
+                Box(
+                    modifier = Modifier
+                        .size(5.5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
+
+        if (showPrimaryActions) {
+            val themeInteraction = remember { MutableInteractionSource() }
+            val settingsInteraction = remember { MutableInteractionSource() }
+            OpticalGlassSurface(
+                shape = RoundedCornerShape(50),
+                containerColor = optics.glassFill,
+                elevation = 3.dp,
+                borderWidth = 0.75.dp,
+                modifier = Modifier.height(36.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(42.dp)
+                            .fillMaxHeight()
+                            .tactilePressScale(themeInteraction, pressedScale = 0.90f)
+                            .clickable(
+                                interactionSource = themeInteraction,
+                                indication = ripple(bounded = true),
+                                onClick = onToggleQuickTheme
+                            )
+                            .testTag("top_bar_theme_toggle_button")
+                    ) {
+                        AnimatedContent(
+                            targetState = isDarkTheme,
+                            transitionSpec = {
+                                (fadeIn() + scaleIn(initialScale = 0.82f)) togetherWith fadeOut()
+                            },
+                            label = "top_bar_theme_icon"
+                        ) { dark ->
+                            Icon(
+                                imageVector = if (dark) {
+                                    Icons.Outlined.LightMode
+                                } else {
+                                    Icons.Outlined.DarkMode
+                                },
+                                contentDescription = if (dark) "切换至浅色模式" else "切换至深色模式",
+                                tint = if (dark) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(0.75.dp)
+                            .height(16.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(42.dp)
+                            .fillMaxHeight()
+                            .tactilePressScale(settingsInteraction, pressedScale = 0.90f)
+                            .clickable(
+                                interactionSource = settingsInteraction,
+                                indication = ripple(bounded = true),
+                                onClick = onOpenSettings
+                            )
+                            .testTag("top_bar_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
@@ -744,12 +808,12 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
         OpticalGlassSurface(
             shape = RoundedCornerShape(32.dp),
             containerColor = optics.dockFill,
-            elevation = 12.dp,
-            borderWidth = 1.dp,
+            elevation = 14.dp,
+            borderWidth = 0.75.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 400.dp)
-                .height(64.dp)
+                .height(62.dp)
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -764,33 +828,36 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                 )
 
                 // Spring-sliding active optical capsule behind the selected tab
+                val pillShape = RoundedCornerShape(26.dp)
                 Box(
                     modifier = Modifier
                         .offset(x = pillOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
                         .padding(horizontal = 2.dp)
-                        .shadow(
-                            elevation = if (optics.isDark) 4.dp else 2.dp,
-                            shape = RoundedCornerShape(26.dp),
-                            ambientColor = optics.shadowTint,
-                            spotColor = optics.shadowTint
-                        )
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(pillShape)
                         .background(
                             if (optics.isDark) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
                             } else {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
                             }
                         )
                         .border(
-                            width = 0.8.dp,
+                            width = 0.75.dp,
                             brush = Brush.verticalGradient(
-                                0f to optics.specularTop,
-                                1f to MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                                0f to if (optics.isDark) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                },
+                                1f to if (optics.isDark) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                                }
                             ),
-                            shape = RoundedCornerShape(26.dp)
+                            shape = pillShape
                         )
                 )
 

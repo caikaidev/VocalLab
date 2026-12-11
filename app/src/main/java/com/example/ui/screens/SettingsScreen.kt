@@ -377,12 +377,8 @@ internal fun SettingsScreenContent(
             ) {
                 SettingsGroupHeader(title = "账号与连接")
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -600,12 +596,8 @@ internal fun SettingsScreenContent(
             ) {
                 SettingsGroupHeader(title = "语音")
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -736,12 +728,8 @@ internal fun SettingsScreenContent(
             ) {
                 SettingsGroupHeader(title = "费用")
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -895,12 +883,8 @@ internal fun SettingsScreenContent(
             ) {
                 SettingsGroupHeader(title = "存储")
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_audio_cache_section")
@@ -953,12 +937,8 @@ internal fun SettingsScreenContent(
                     }
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_imported_phrases_section")
@@ -1027,12 +1007,8 @@ internal fun SettingsScreenContent(
             ) {
                 SettingsGroupHeader(title = "关于")
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.large,
+                OpticalFolioCard(
+                    elevation = 2.5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(

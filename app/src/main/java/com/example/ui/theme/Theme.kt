@@ -99,8 +99,12 @@ data class OpticalSurfaceTokens(
     val specularTop: Color,
     val specularMid: Color,
     val specularBottom: Color,
+    val innerBevelTop: Color,
     val innerSheen: Color,
+    val outerAnchor: Color,
     val activePill: Color,
+    val shadowContact: Color,
+    val shadowAmbient: Color,
     val shadowTint: Color
 )
 
@@ -113,8 +117,12 @@ private val LightOpticalTokens = OpticalSurfaceTokens(
     specularTop = OpticalSpecularTopLight,
     specularMid = OpticalSpecularMidLight,
     specularBottom = OpticalSpecularBottomLight,
+    innerBevelTop = OpticalInnerBevelTopLight,
     innerSheen = OpticalInnerSheenLight,
+    outerAnchor = OpticalOuterAnchorLight,
     activePill = OpticalActivePillLight,
+    shadowContact = OpticalShadowContactLight,
+    shadowAmbient = OpticalShadowAmbientLight,
     shadowTint = OpticalShadowTintLight
 )
 
@@ -127,8 +135,12 @@ private val DarkOpticalTokens = OpticalSurfaceTokens(
     specularTop = OpticalSpecularTopDark,
     specularMid = OpticalSpecularMidDark,
     specularBottom = OpticalSpecularBottomDark,
+    innerBevelTop = OpticalInnerBevelTopDark,
     innerSheen = OpticalInnerSheenDark,
+    outerAnchor = OpticalOuterAnchorDark,
     activePill = OpticalActivePillDark,
+    shadowContact = OpticalShadowContactDark,
+    shadowAmbient = OpticalShadowAmbientDark,
     shadowTint = OpticalShadowTintDark
 )
 

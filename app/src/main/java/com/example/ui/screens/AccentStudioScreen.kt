@@ -193,6 +193,7 @@ import com.example.ui.theme.LocalOpticalSurfaceTokens
 import com.example.ui.theme.LocalSemanticScoreColors
 import com.example.ui.theme.OpticalFolioCard
 import com.example.ui.theme.OpticalSlidingSegmentedControl
+import com.example.ui.theme.opticalElevationShadow
 import com.example.ui.theme.opticalSpecularBorder
 import com.example.ui.theme.tactilePressScale
 import kotlin.math.PI
@@ -718,7 +719,7 @@ fun AccentStudioScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
-                top = 12.dp,
+                top = 6.dp,
                 end = 16.dp,
                 bottom = if (isTypingMode || isDailyHidden) 28.dp else 150.dp
             ),
@@ -760,15 +761,14 @@ fun AccentStudioScreen(
                     Surface(
                         color = optics.glassFill,
                         shape = RoundedCornerShape(50),
-                        border = opticalSpecularBorder(width = 0.85.dp),
+                        border = opticalSpecularBorder(width = 0.75.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
-                            .shadow(
-                                elevation = 2.dp,
+                            .opticalElevationShadow(
                                 shape = RoundedCornerShape(50),
-                                ambientColor = optics.shadowTint,
-                                spotColor = optics.shadowTint
+                                elevation = 2.5.dp,
+                                surfaceColor = optics.glassFill
                             )
                             .clip(RoundedCornerShape(50))
                             .clickable(enabled = !phraseSwitchLocked) { showPhraseSheet = true }
@@ -798,28 +798,28 @@ fun AccentStudioScreen(
                         }
                     }
 
+                    val customFill = if (customSentence.isNotBlank()) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        optics.glassFill
+                    }
                     Surface(
-                        color = if (customSentence.isNotBlank()) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            optics.glassFill
-                        },
+                        color = customFill,
                         shape = CircleShape,
                         border = opticalSpecularBorder(
-                            width = 0.85.dp,
+                            width = 0.75.dp,
                             accentHighlight = if (customSentence.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
                             } else {
                                 null
                             }
                         ),
                         modifier = Modifier
                             .size(40.dp)
-                            .shadow(
-                                elevation = 2.dp,
+                            .opticalElevationShadow(
                                 shape = CircleShape,
-                                ambientColor = optics.shadowTint,
-                                spotColor = optics.shadowTint
+                                elevation = 2.5.dp,
+                                surfaceColor = customFill
                             )
                             .clip(CircleShape)
                             .clickable(enabled = !phraseSwitchLocked) {
@@ -1690,7 +1690,7 @@ private fun FloatingRecordingDock(
             )
         )
     } else {
-        opticalSpecularBorder(width = 1.dp)
+        opticalSpecularBorder(width = 0.75.dp)
     }
 
     Surface(
@@ -1700,19 +1700,11 @@ private fun FloatingRecordingDock(
                 end = 24.dp,
                 bottom = outerBottomPadding.coerceAtLeast(0.dp)
             )
-            .shadow(
-                elevation = if (isIdle) 10.dp else 14.dp,
+            .opticalElevationShadow(
                 shape = dockShape,
-                ambientColor = if (isIdle) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                } else {
-                    optics.shadowTint
-                },
-                spotColor = if (isIdle) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                } else {
-                    optics.shadowTint
-                }
+                elevation = if (isIdle) 10.dp else 13.dp,
+                surfaceColor = surfaceColor,
+                accentTint = if (isIdle) MaterialTheme.colorScheme.primary else null
             ),
         shape = dockShape,
         color = surfaceColor,
