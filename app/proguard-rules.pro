@@ -3,7 +3,7 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
--keep class com.example.data.model.** { *; }
+-keep class im.kaiye.vocalab.data.model.** { *; }
 
 # Preserve attributes and Firestore property annotations used by reflection
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations

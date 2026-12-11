@@ -9,7 +9,7 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "im.kaiye.vocalab"
   compileSdk {
     version = release(37) {
       minorApiLevel = 2
