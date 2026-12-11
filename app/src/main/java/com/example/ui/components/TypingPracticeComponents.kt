@@ -56,6 +56,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalSlidingSegmentedControl
 
 @Composable
 fun StudioPracticeModeSwitcher(
@@ -63,53 +64,18 @@ fun StudioPracticeModeSwitcher(
     onSelect: (StudioPracticeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .height(34.dp)
-            .testTag("studio_practice_mode_switcher")
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StudioPracticeMode.entries.forEach { mode ->
-                val active = selected == mode
-                Surface(
-                    color = if (active) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onSelect(mode) }
-                        .testTag("studio_mode_${mode.name.lowercase()}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    ) {
-                        Text(
-                            text = mode.labelZh,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (active) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
+    OpticalSlidingSegmentedControl(
+        items = StudioPracticeMode.entries,
+        selectedItem = selected,
+        onSelect = onSelect,
+        labelProvider = { it.labelZh },
+        itemTagProvider = { "studio_mode_${it.name.lowercase()}" },
+        modifier = modifier,
+        height = 36.dp,
+        itemWidth = 62.dp,
+        textStyle = MaterialTheme.typography.labelMedium,
+        containerTag = "studio_practice_mode_switcher"
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

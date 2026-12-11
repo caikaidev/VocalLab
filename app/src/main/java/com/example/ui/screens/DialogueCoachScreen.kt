@@ -8,7 +8,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,7 +71,12 @@ import com.example.ui.components.MicPermissionCard
 import com.example.ui.components.recordingCountdownLabel
 import com.example.ui.components.recordingCountdownSecondsRemaining
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalOpticalSurfaceTokens
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.OpticalGlassSurface
+import com.example.ui.theme.opticalSpecularBorder
+import com.example.ui.theme.tactilePressScale
 
 @Composable
 fun DialogueCoachScreen(
@@ -134,26 +141,30 @@ private fun ScenarioPickerView(
             }
 
             items(scenarios, key = { it.id }) { scenario ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                val interactionSource = remember { MutableInteractionSource() }
+                OpticalFolioCard(
                     shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = 3.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .clickable { onSelectScenario(scenario) }
-                        .testTag("scenario_card_${scenario.id}")
+                        .tactilePressScale(interactionSource, pressedScale = 0.98f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = androidx.compose.material3.ripple()
+                            ) { onSelectScenario(scenario) }
+                            .padding(horizontal = 20.dp, vertical = 18.dp)
+                            .testTag("scenario_card_${scenario.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = scenario.titleZh,
@@ -172,7 +183,7 @@ private fun ScenarioPickerView(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "进入 ${scenario.titleZh}",
-                            tint = MaterialTheme.colorScheme.outline,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -232,9 +243,9 @@ private fun ActiveDialogueView(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Minimal flat scenario header
+        // Translucent optical scenario header
         Surface(
-            color = MaterialTheme.colorScheme.background,
+            color = LocalOpticalSurfaceTokens.current.glassFill,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
@@ -467,16 +478,19 @@ private fun ActiveDialogueView(
             }
         }
 
-        // Bottom Minimal Voice Dock
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier.fillMaxWidth()
+        // Bottom Floating Optical Voice Dock
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
+            OpticalGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                containerColor = LocalOpticalSurfaceTokens.current.dockFill,
+                elevation = 8.dp,
+                borderWidth = 0.9.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -581,19 +595,18 @@ private fun CoachBubble(
     isLoadingTts: Boolean,
     onPlay: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    OpticalFolioCard(
         shape = RoundedCornerShape(
-            topStart = 4.dp,
-            topEnd = 18.dp,
-            bottomStart = 18.dp,
-            bottomEnd = 18.dp
+            topStart = 6.dp,
+            topEnd = 20.dp,
+            bottomStart = 20.dp,
+            bottomEnd = 20.dp
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = 3.dp,
         modifier = Modifier.fillMaxWidth(0.90f)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -661,9 +674,21 @@ internal fun UserTurnBubble(
 ) {
     var expanded by rememberSaveable(turn.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(0.88f)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(
+                topStart = 20.dp,
+                topEnd = 6.dp,
+                bottomStart = 20.dp,
+                bottomEnd = 20.dp
+            ),
+            border = opticalSpecularBorder(
+                width = 0.85.dp,
+                accentHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            ),
+            modifier = Modifier.fillMaxWidth(0.88f)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(turn.englishText, style = MaterialTheme.typography.bodyLarge)
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "收起复盘" else "复盘这一句")

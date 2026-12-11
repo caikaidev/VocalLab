@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -66,6 +67,8 @@ import com.example.data.model.UserSettings
 import com.example.ui.DailyUsagePoint
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
+import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -222,9 +225,26 @@ fun AnimatedScoreRing(
             val strokePx = strokeWidth.toPx()
             val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
             val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+            val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            val radius = (this.size.minDimension - strokePx) / 2f
 
+            // Subtle ambient optical halo behind the score ring
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ringColor.copy(alpha = 0.11f * renderedProgress.coerceAtLeast(0.35f)),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = (this.size.minDimension * 0.56f).coerceAtLeast(1f)
+                ),
+                radius = this.size.minDimension * 0.56f,
+                center = center
+            )
+
+            // Recessed track groove
             drawArc(
-                color = trackColor,
+                color = trackColor.copy(alpha = 0.75f),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -232,15 +252,32 @@ fun AnimatedScoreRing(
                 size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
-            drawArc(
-                color = ringColor,
-                startAngle = -90f,
-                sweepAngle = 360f * renderedProgress,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
+            if (renderedProgress > 0.001f) {
+                val sweepAngle = 360f * renderedProgress
+                drawArc(
+                    brush = Brush.verticalGradient(
+                        0f to ringColor,
+                        1f to ringColor.copy(alpha = 0.80f)
+                    ),
+                    startAngle = -90f,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+                // Crisp specular pin highlight at the leading edge of the arc
+                val tipRad = ((-90f + sweepAngle) * PI / 180.0)
+                val tipCenter = Offset(
+                    x = center.x + (radius * cos(tipRad)).toFloat(),
+                    y = center.y + (radius * sin(tipRad)).toFloat()
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.55f),
+                    radius = (strokePx * 0.22f).coerceAtLeast(1.5f),
+                    center = tipCenter
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (useHandwrittenDigits) {
@@ -334,8 +371,18 @@ fun LiveWaveformBars(
         }
         val totalWidth = size.width
         val totalHeight = size.height
-        val barWidth = (totalWidth / (barCount * 2f)).coerceIn(4.dp.toPx(), 10.dp.toPx())
+        val midY = totalHeight / 2f
+        val barWidth = (totalWidth / (barCount * 2.05f)).coerceIn(3.5.dp.toPx(), 8.dp.toPx())
         val gap = (totalWidth - barWidth * barCount) / (barCount + 1)
+
+        // Quiet acoustic baseline filament
+        drawLine(
+            color = idleColor.copy(alpha = 0.32f),
+            start = Offset(gap, midY),
+            end = Offset(totalWidth - gap, midY),
+            strokeWidth = 1.dp.toPx(),
+            cap = StrokeCap.Round
+        )
 
         for (i in 0 until barCount) {
             val historyLevel = if (i == barCount - 1) {
@@ -353,17 +400,31 @@ fun LiveWaveformBars(
             val barH = totalHeight * hFraction
             val left = gap + i * (barWidth + gap)
             val top = (totalHeight - barH) / 2f
-            val color = when {
+            val baseColor = when {
                 !isRecording -> idleColor
-                historyLevel >= 0.55f -> secondary
-                else -> primary.copy(alpha = 0.55f + 0.45f * historyLevel)
+                historyLevel >= 0.56f -> secondary
+                else -> primary.copy(alpha = 0.52f + 0.48f * historyLevel)
             }
+            val barBrush = Brush.verticalGradient(
+                0f to baseColor,
+                0.5f to baseColor.copy(alpha = (baseColor.alpha * 0.92f).coerceIn(0f, 1f)),
+                1f to baseColor.copy(alpha = (baseColor.alpha * 0.70f).coerceIn(0f, 1f)),
+                startY = top,
+                endY = top + barH
+            )
             drawRoundRect(
-                color = color,
+                brush = barBrush,
                 topLeft = Offset(left, top),
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
+            if (isRecording && historyLevel >= 0.48f) {
+                drawCircle(
+                    color = baseColor.copy(alpha = 0.22f),
+                    radius = barWidth * 0.85f,
+                    center = Offset(left + barWidth / 2f, top + barWidth / 2f)
+                )
+            }
         }
     }
 }
@@ -509,8 +570,13 @@ fun AnalyzingSketchWaveform(
                     val tipPos = cache.pathMeasure.getPosition(stopDist)
                     if (tipPos != Offset.Unspecified) {
                         drawCircle(
+                            color = penTipColor.copy(alpha = 0.24f),
+                            radius = strokeWidthPx * 1.9f,
+                            center = tipPos
+                        )
+                        drawCircle(
                             color = penTipColor,
-                            radius = strokeWidthPx * 0.65f,
+                            radius = strokeWidthPx * 0.72f,
                             center = tipPos
                         )
                     }
@@ -643,23 +709,41 @@ fun AccentTrendChart(
         }
 
         if (pts.size >= 2) {
-            val path = Path().apply {
+            val linePath = Path().apply {
                 moveTo(pts.first().x, pts.first().y)
                 for (i in 1 until pts.size) {
-                    lineTo(pts[i].x, pts[i].y)
+                    val prev = pts[i - 1]
+                    val curr = pts[i]
+                    val ctrlX = (prev.x + curr.x) * 0.5f
+                    cubicTo(ctrlX, prev.y, ctrlX, curr.y, curr.x, curr.y)
                 }
             }
+            val fillPath = Path().apply {
+                addPath(linePath)
+                lineTo(pts.last().x, padV + usableH)
+                lineTo(pts.first().x, padV + usableH)
+                close()
+            }
             drawPath(
-                path = path,
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent),
+                    startY = padV,
+                    endY = padV + usableH
+                )
+            )
+            drawPath(
+                path = linePath,
                 color = primary,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = 2.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
         pts.forEachIndexed { idx, pt ->
             val dotColor = if (idx == pts.lastIndex) accent else primary
-            drawCircle(color = Color.White, radius = 6.dp.toPx(), center = pt)
-            drawCircle(color = dotColor, radius = 4.dp.toPx(), center = pt)
+            drawCircle(color = dotColor.copy(alpha = 0.18f), radius = 8.dp.toPx(), center = pt)
+            drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = pt)
+            drawCircle(color = dotColor, radius = 3.75.dp.toPx(), center = pt)
         }
     }
 }
@@ -669,11 +753,11 @@ fun MicPermissionCard(
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    OpticalFolioCard(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        elevation = 2.dp
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -700,6 +784,7 @@ fun MicPermissionCard(
             }
             Button(
                 onClick = onRequestPermission,
+                shape = RoundedCornerShape(50),
                 modifier = Modifier.testTag("request_mic_permission_button")
             ) {
                 Text("授权")
@@ -708,6 +793,7 @@ fun MicPermissionCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DimensionScoreBar(
     label: String,
@@ -720,18 +806,23 @@ fun DimensionScoreBar(
     val clamped = score.coerceIn(0, 100)
     val band = scoreBand(clamped)
     val barColor = semantic.colorFor(band.tier)
+    val animatedFraction by animateFloatAsState(
+        targetValue = (clamped / 100f).coerceIn(0f, 1f),
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "dimension_score_bar_fraction_$label"
+    )
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 3.dp)
+            .padding(vertical = 4.dp)
     } else {
         modifier.fillMaxWidth()
     }
     Column(
         modifier = rowModifier,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -741,21 +832,27 @@ fun DimensionScoreBar(
             Row(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
                 if (isWeakest) {
-                    Text(
-                        text = "先练这个",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semantic.colorFor(BandTier.NEEDS_WORK),
-                        maxLines = 1
-                    )
+                    Surface(
+                        color = semantic.needsWorkContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "先练这个",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.colorFor(BandTier.NEEDS_WORK),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(4.dp))
@@ -785,16 +882,21 @@ fun DimensionScoreBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(5.dp)
                 .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f))
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(clamped / 100f)
-                    .height(4.dp)
+                    .fillMaxWidth(animatedFraction)
+                    .height(5.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(barColor)
+                    .background(
+                        Brush.horizontalGradient(
+                            0f to barColor.copy(alpha = 0.78f),
+                            1f to barColor
+                        )
+                    )
             )
         }
     }

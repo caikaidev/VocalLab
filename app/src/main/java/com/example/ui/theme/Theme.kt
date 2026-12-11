@@ -89,6 +89,49 @@ data class SemanticScoreColors(
     val needsWorkContainer: Color
 )
 
+@Immutable
+data class OpticalSurfaceTokens(
+    val isDark: Boolean,
+    val ambientZenith: Color,
+    val ambientWarmWash: Color,
+    val glassFill: Color,
+    val dockFill: Color,
+    val specularTop: Color,
+    val specularMid: Color,
+    val specularBottom: Color,
+    val innerSheen: Color,
+    val activePill: Color,
+    val shadowTint: Color
+)
+
+private val LightOpticalTokens = OpticalSurfaceTokens(
+    isDark = false,
+    ambientZenith = OpticalAmbientZenithLight,
+    ambientWarmWash = OpticalAmbientWarmWashLight,
+    glassFill = OpticalGlassFillLight,
+    dockFill = OpticalGlassDockFillLight,
+    specularTop = OpticalSpecularTopLight,
+    specularMid = OpticalSpecularMidLight,
+    specularBottom = OpticalSpecularBottomLight,
+    innerSheen = OpticalInnerSheenLight,
+    activePill = OpticalActivePillLight,
+    shadowTint = OpticalShadowTintLight
+)
+
+private val DarkOpticalTokens = OpticalSurfaceTokens(
+    isDark = true,
+    ambientZenith = OpticalAmbientZenithDark,
+    ambientWarmWash = OpticalAmbientWarmWashDark,
+    glassFill = OpticalGlassFillDark,
+    dockFill = OpticalGlassDockFillDark,
+    specularTop = OpticalSpecularTopDark,
+    specularMid = OpticalSpecularMidDark,
+    specularBottom = OpticalSpecularBottomDark,
+    innerSheen = OpticalInnerSheenDark,
+    activePill = OpticalActivePillDark,
+    shadowTint = OpticalShadowTintDark
+)
+
 val LocalSemanticScoreColors = staticCompositionLocalOf {
     SemanticScoreColors(
         good = ScoreExcellentLight,
@@ -100,11 +143,13 @@ val LocalSemanticScoreColors = staticCompositionLocalOf {
     )
 }
 
+val LocalOpticalSurfaceTokens = staticCompositionLocalOf { LightOpticalTokens }
+
 val VocaLabShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
@@ -115,6 +160,7 @@ fun VocaLabTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) VocaLabDarkColorScheme else VocaLabLightColorScheme
+    val opticalTokens = if (darkTheme) DarkOpticalTokens else LightOpticalTokens
     val semanticColors = if (darkTheme) {
         SemanticScoreColors(
             good = ScoreExcellentDark,
@@ -135,7 +181,10 @@ fun VocaLabTheme(
         )
     }
 
-    CompositionLocalProvider(LocalSemanticScoreColors provides semanticColors) {
+    CompositionLocalProvider(
+        LocalSemanticScoreColors provides semanticColors,
+        LocalOpticalSurfaceTokens provides opticalTokens
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),

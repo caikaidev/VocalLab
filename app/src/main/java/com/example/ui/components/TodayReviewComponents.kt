@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.opticalSpecularBorder
 
 /**
  * Reusable "今日复习" recommendation section (T27 / Issue #39).
@@ -41,18 +43,15 @@ fun TodayReviewSection(
 
     val semantic = LocalSemanticScoreColors.current
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    OpticalFolioCard(
         shape = MaterialTheme.shapes.large,
+        elevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("today_review_section")
     ) {
         Column(
-            modifier = Modifier.padding(if (compact) 14.dp else 18.dp),
+            modifier = Modifier.padding(if (compact) 16.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         ) {
             Row(
@@ -99,9 +98,9 @@ fun TodayReviewSection(
 
                 Surface(
                     onClick = { onStartPractice(item) },
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                     shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = opticalSpecularBorder(width = 0.75.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("today_review_item_$index")
@@ -228,7 +227,7 @@ fun TodayReviewEntryBar(
         onClick = onOpenReview,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = opticalSpecularBorder(width = 0.9.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("today_review_entry_bar")

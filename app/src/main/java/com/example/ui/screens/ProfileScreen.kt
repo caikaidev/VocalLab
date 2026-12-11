@@ -78,6 +78,8 @@ import com.example.ui.components.isCfTranscribeSession
 import com.example.ui.components.scoreBand
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.opticalSpecularBorder
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -217,16 +219,13 @@ fun ProfileScreen(
         // 3. Weak Words Pronunciation Bank
         if (wordMastery.hasData) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                OpticalFolioCard(
                     shape = MaterialTheme.shapes.large,
+                    elevation = 3.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
@@ -355,7 +354,7 @@ private fun PracticeHistoryCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = opticalSpecularBorder(width = 0.85.dp),
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier
             .fillMaxWidth()

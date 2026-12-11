@@ -28,9 +28,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +100,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -185,7 +189,12 @@ import com.example.ui.components.scoreBand
 import com.example.ui.components.weakestScoreDimension
 import com.example.core.normalizeVocabularyWordKey
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalOpticalSurfaceTokens
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.OpticalSlidingSegmentedControl
+import com.example.ui.theme.opticalSpecularBorder
+import com.example.ui.theme.tactilePressScale
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -737,6 +746,7 @@ fun AccentStudioScreen(
 
             // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
             item {
+                val optics = LocalOpticalSurfaceTokens.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -748,12 +758,18 @@ fun AccentStudioScreen(
                     )
 
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        color = optics.glassFill,
                         shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = opticalSpecularBorder(width = 0.85.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
+                            .shadow(
+                                elevation = 2.dp,
+                                shape = RoundedCornerShape(50),
+                                ambientColor = optics.shadowTint,
+                                spotColor = optics.shadowTint
+                            )
                             .clip(RoundedCornerShape(50))
                             .clickable(enabled = !phraseSwitchLocked) { showPhraseSheet = true }
                             .testTag("open_phrase_picker_button")
@@ -786,19 +802,25 @@ fun AccentStudioScreen(
                         color = if (customSentence.isNotBlank()) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
+                            optics.glassFill
                         },
                         shape = CircleShape,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (customSentence.isNotBlank()) {
+                        border = opticalSpecularBorder(
+                            width = 0.85.dp,
+                            accentHighlight = if (customSentence.isNotBlank()) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant
+                                null
                             }
                         ),
                         modifier = Modifier
                             .size(40.dp)
+                            .shadow(
+                                elevation = 2.dp,
+                                shape = CircleShape,
+                                ambientColor = optics.shadowTint,
+                                spotColor = optics.shadowTint
+                            )
                             .clip(CircleShape)
                             .clickable(enabled = !phraseSwitchLocked) {
                                 customInputDraft = customSentence
@@ -822,7 +844,7 @@ fun AccentStudioScreen(
                 }
             }
 
-            // 2. Hero Minimalist Practice Card (with 1-tap prev/next cycling & inline TTS)
+            // 2. Hero Editorial Folio Practice Card (with 1-tap prev/next cycling & inline TTS)
             item {
                 Box(
                     modifier = Modifier
@@ -831,15 +853,14 @@ fun AccentStudioScreen(
                             phraseCardWidthPx = coords.size.width
                         }
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    OpticalFolioCard(
                         shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = 4.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Quiet metadata header + 1-tap phrase cycling
                         Row(
@@ -983,7 +1004,7 @@ fun AccentStudioScreen(
 
                         Text(
                             text = annotatedSentence,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             onTextLayout = { sentenceTextLayout = it },
                             modifier = Modifier
@@ -1011,13 +1032,22 @@ fun AccentStudioScreen(
                         )
 
                         if (customSentence.isBlank()) {
-                            Text(
-                                text = if (settings.accentEnum == AccentType.UK) selectedPhrase.ipaUk else selectedPhrase.ipaUs,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            val ipaText = if (settings.accentEnum == AccentType.UK) selectedPhrase.ipaUk else selectedPhrase.ipaUs
+                            if (ipaText.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = ipaText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
 
                             if (isDailyPhrase && selectedPhrase.effectiveChunks.size > 1) {
                                 FlowRow(
@@ -1639,25 +1669,54 @@ private fun FloatingRecordingDock(
         animationSpec = motionScheme.defaultSpatialSpec(),
         label = "dock_icon_size"
     )
+    val optics = LocalOpticalSurfaceTokens.current
     val surfaceColor by animateColorAsState(
         targetValue = if (isIdle) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            optics.dockFill
         },
         animationSpec = motionScheme.defaultEffectsSpec(),
         label = "dock_surface_color"
     )
+    val dockShape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
+    val dockBorder = if (isIdle) {
+        BorderStroke(
+            width = 0.9.dp,
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.36f),
+                0.55f to Color.White.copy(alpha = 0.08f),
+                1f to Color.Transparent
+            )
+        )
+    } else {
+        opticalSpecularBorder(width = 1.dp)
+    }
 
     Surface(
-        modifier = modifier.padding(
-            start = 24.dp,
-            end = 24.dp,
-            bottom = outerBottomPadding.coerceAtLeast(0.dp)
-        ),
-        shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp)),
+        modifier = modifier
+            .padding(
+                start = 24.dp,
+                end = 24.dp,
+                bottom = outerBottomPadding.coerceAtLeast(0.dp)
+            )
+            .shadow(
+                elevation = if (isIdle) 10.dp else 14.dp,
+                shape = dockShape,
+                ambientColor = if (isIdle) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    optics.shadowTint
+                },
+                spotColor = if (isIdle) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    optics.shadowTint
+                }
+            ),
+        shape = dockShape,
         color = surfaceColor,
-        shadowElevation = 6.dp
+        border = dockBorder
     ) {
         Column(
             modifier = Modifier
@@ -1964,10 +2023,12 @@ private fun AccentRecordButton(
         animationSpec = motionScheme.defaultEffectsSpec(),
         label = "record_button_border_color"
     )
+    val buttonInteraction = remember { MutableInteractionSource() }
 
     Button(
         onClick = onClick,
         enabled = !isAnalyzing,
+        interactionSource = buttonInteraction,
         shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
@@ -1976,9 +2037,10 @@ private fun AccentRecordButton(
             disabledContentColor = contentColor
         ),
         border = BorderStroke(width = 2.dp, color = borderColor),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
         modifier = Modifier
             .height(buttonHeight)
+            .tactilePressScale(buttonInteraction, pressedScale = 0.96f)
             .testTag("accent_record_button")
     ) {
         AnimatedContent(
@@ -2036,54 +2098,19 @@ private fun MinimalAccentSwitcher(
     selected: AccentType,
     onSelect: (AccentType) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .height(40.dp)
-            .testTag("accent_toggle_row")
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AccentType.entries.forEach { accent ->
-                val active = selected == accent
-                Surface(
-                    color = if (active) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onSelect(accent) }
-                        .testTag("accent_option_${accent.code.lowercase()}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = accent.code,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (active) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
+    OpticalSlidingSegmentedControl(
+        items = AccentType.entries,
+        selectedItem = selected,
+        onSelect = onSelect,
+        labelProvider = { it.code },
+        itemTagProvider = { "accent_option_${it.code.lowercase()}" },
+        height = 40.dp,
+        itemWidth = 46.dp,
+        textStyle = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily
+        ),
+        containerTag = "accent_toggle_row"
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

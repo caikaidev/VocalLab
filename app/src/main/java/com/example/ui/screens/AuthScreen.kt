@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +73,12 @@ import com.example.data.ai.CONNECTION_TEST_NETWORK_ERROR_MESSAGE
 import com.example.data.ai.DirectGeminiRestClient
 import com.example.ui.ApiKeyTestState
 import com.example.ui.components.ApiKeyBindingBottomSheet
+import com.example.ui.theme.LocalOpticalSurfaceTokens
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.OpticalGlassSurface
+import com.example.ui.theme.opticalSpecularBorder
+import com.example.ui.theme.studioAmbientCanvas
+import com.example.ui.theme.tactilePressScale
 import kotlinx.coroutines.launch
 
 @Composable
@@ -217,10 +229,20 @@ fun AuthScreen(
         )
     }
 
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+        )
+    }
+    val googleBtnInteraction = remember { MutableInteractionSource() }
+    val keyBtnInteraction = remember { MutableInteractionSource() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .studioAmbientCanvas()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
@@ -230,26 +252,39 @@ fun AuthScreen(
                 .fillMaxSize()
                 .widthIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 28.dp, vertical = 24.dp),
+                .padding(horizontal = 28.dp, vertical = 24.dp)
+                .graphicsLayer {
+                    alpha = 0.25f + 0.75f * entrance.value
+                    translationY = (1f - entrance.value) * 18f
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Spacer(modifier = Modifier.weight(1f, fill = true))
 
-            // Minimalist geometric app mark
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.size(76.dp)
+            // Sculpted optical glass bezel framing the geometric app mark
+            OpticalGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                containerColor = LocalOpticalSurfaceTokens.current.glassFill,
+                elevation = 10.dp,
+                borderWidth = 1.dp,
+                modifier = Modifier.size(84.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_vocalab_mark_1796378069908),
-                    contentDescription = "VocaLab 图标",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(22.dp))
-                )
+                        .padding(5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_vocalab_mark_1796378069908),
+                        contentDescription = "VocaLab 图标",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(21.dp))
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -260,7 +295,7 @@ fun AuthScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = "极简英语口音跟读与情景对话实验室",
@@ -269,13 +304,12 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
-            // Restrained hairline feature list
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            // Editorial optical folio feature list
+            OpticalFolioCard(
                 shape = MaterialTheme.shapes.large,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -286,8 +320,8 @@ fun AuthScreen(
                     )
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 18.dp)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                     FeatureItemRow(
                         icon = Icons.Rounded.Forum,
@@ -296,8 +330,8 @@ fun AuthScreen(
                     )
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 18.dp)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                     FeatureItemRow(
                         icon = Icons.Rounded.AccountBalanceWallet,
@@ -348,6 +382,7 @@ fun AuthScreen(
                     )
                 },
                 enabled = !signingIn && !signingInWithKey && !checkingSession,
+                interactionSource = googleBtnInteraction,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -355,7 +390,8 @@ fun AuthScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(54.dp)
+                    .tactilePressScale(googleBtnInteraction, pressedScale = 0.97f)
                     .testTag("google_sign_in_button")
             ) {
                 if (signingIn || checkingSession) {
@@ -403,11 +439,13 @@ fun AuthScreen(
                     }
                 },
                 enabled = !signingIn && !signingInWithKey && !checkingSession,
+                interactionSource = keyBtnInteraction,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = opticalSpecularBorder(width = 1.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(54.dp)
+                    .tactilePressScale(keyBtnInteraction, pressedScale = 0.97f)
                     .testTag("api_key_sign_in_button")
             ) {
                 if (signingInWithKey) {
@@ -456,16 +494,24 @@ private fun FeatureItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            shape = CircleShape,
+            modifier = Modifier.size(38.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)

@@ -5,9 +5,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -61,8 +70,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +92,13 @@ import com.example.data.audio.EarTrainingState
 import com.example.data.model.TtsEngineMode
 import com.example.ui.VocaLabViewModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalOpticalSurfaceTokens
+import com.example.ui.theme.OpticalFolioCard
+import com.example.ui.theme.OpticalGlassSurface
+import com.example.ui.theme.opticalSpecularBorder
+import com.example.ui.theme.tactilePressScale
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun EarTrainingScreen(
@@ -406,13 +424,10 @@ internal fun EarTrainingScreenContent(
                 }
             }
 
-            // 2. Main Now-Playing Card (Bilingual Sentence Display + Rhythm Guide)
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            // 2. Main Now-Playing Listening Folio Card (Bilingual Display + Acoustic Phase Pulse)
+            OpticalFolioCard(
                 shape = MaterialTheme.shapes.large,
+                elevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ear_training_now_playing_card")
@@ -420,41 +435,50 @@ internal fun EarTrainingScreenContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     if (phrase != null) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = phrase.level.labelZh,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = phrase.level.labelZh,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (phrase.titleZh.isNotBlank()) {
+                                    Text(
+                                        text = phrase.titleZh,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            if (phrase.titleZh.isNotBlank()) {
-                                Text(
-                                    text = phrase.titleZh,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            EarTrainingAcousticPulse(
+                                isPlaying = state.isPlaying,
+                                phase = state.phase
+                            )
                         }
 
                         Text(
                             text = phrase.englishText,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                lineHeight = 32.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
+                            style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -463,9 +487,7 @@ internal fun EarTrainingScreenContent(
 
                         Text(
                             text = phrase.chineseMeaning,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                lineHeight = 25.sp
-                            ),
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -485,7 +507,7 @@ internal fun EarTrainingScreenContent(
 
                     // Rhythm guide note
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -575,33 +597,42 @@ internal fun EarTrainingPlayerBar(
             MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp,
-        shadowElevation = 4.dp,
+    val optics = LocalOpticalSurfaceTokens.current
+    val playInteraction = remember { MutableInteractionSource() }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("ear_training_player_bar")
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Top thin playlist progress line (整单进度: displayIndex / totalCount)
-            LinearProgressIndicator(
-                progress = { progressFraction },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                strokeCap = StrokeCap.Butt,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .testTag("ear_training_player_bar_progress")
-            )
+        OpticalGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = optics.dockFill,
+            elevation = 8.dp,
+            borderWidth = 0.9.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ear_training_player_bar")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Top thin playlist progress line (整单进度: displayIndex / totalCount)
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .testTag("ear_training_player_bar_progress")
+                )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -682,6 +713,7 @@ internal fun EarTrainingPlayerBar(
                     FilledIconButton(
                         onClick = onPlayPause,
                         enabled = state.playlist.isNotEmpty(),
+                        interactionSource = playInteraction,
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -689,6 +721,7 @@ internal fun EarTrainingPlayerBar(
                         ),
                         modifier = Modifier
                             .size(56.dp)
+                            .tactilePressScale(playInteraction, pressedScale = 0.93f)
                             .testTag("ear_training_play_pause_button")
                     ) {
                         Icon(
@@ -714,6 +747,50 @@ internal fun EarTrainingPlayerBar(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun EarTrainingAcousticPulse(
+    isPlaying: Boolean,
+    phase: EarTrainingPhase
+) {
+    val activeColor = when {
+        isPlaying && phase == EarTrainingPhase.FOLLOW_PAUSE -> MaterialTheme.colorScheme.secondary
+        isPlaying -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val transition = rememberInfiniteTransition(label = "ear_acoustic_pulse")
+    val phaseAnim by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ear_acoustic_phase"
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0..2) {
+            val scaleY = if (isPlaying) {
+                val wave = (sin((phaseAnim + i * 0.28f) * 2.0 * PI).toFloat() + 1f) * 0.5f
+                0.45f + 0.55f * wave
+            } else {
+                0.35f
+            }
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .graphicsLayer { this.scaleY = scaleY }
+                    .clip(RoundedCornerShape(50))
+                    .background(activeColor)
+            )
+        }
     }
 }
 
@@ -728,9 +805,9 @@ internal fun EarTrainingPreloadCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = opticalSpecularBorder(width = 0.85.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("ear_training_preload_card")

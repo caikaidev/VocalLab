@@ -6,16 +6,34 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Forum
@@ -30,23 +48,22 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,9 +77,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -104,7 +128,12 @@ import com.example.ui.screens.QuotaLedgerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VocabularyBookScreen
 import com.example.ui.screens.VocabularyStudyOverlay
+import com.example.ui.theme.LocalOpticalSurfaceTokens
+import com.example.ui.theme.OpticalGlassSurface
 import com.example.ui.theme.VocaLabTheme
+import com.example.ui.theme.opticalSpecularBorder
+import com.example.ui.theme.studioAmbientCanvas
+import com.example.ui.theme.tactilePressScale
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -338,31 +367,55 @@ private fun VocaLabAuthenticatedShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .studioAmbientCanvas()
+    ) {
         val useNavRail = maxWidth >= 700.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 if (!isDrillOverlayOpen && !isVocabularyStudyOpen) {
+                    val isBrandTitle = !isQuotaLedgerOpen && !isSettingsOpen &&
+                        !isVocabularyBookOpen && selectedTab == MainTab.ACCENT
                     TopAppBar(
                         title = {
-                            Text(
-                                text = when {
-                                    isQuotaLedgerOpen -> "额度与费用"
-                                    isSettingsOpen -> "设置"
-                                    isVocabularyBookOpen -> "生词本"
-                                    else -> when (selectedTab) {
-                                        MainTab.ACCENT -> "VocaLab"
-                                        MainTab.DIALOGUE -> "情景对话"
-                                        MainTab.EAR_TRAINING -> "磨耳朵"
-                                        MainTab.PROFILE -> "复习"
-                                    }
-                                },
-                                style = MaterialTheme.typography.headlineSmall
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        isQuotaLedgerOpen -> "额度与费用"
+                                        isSettingsOpen -> "设置"
+                                        isVocabularyBookOpen -> "生词本"
+                                        else -> when (selectedTab) {
+                                            MainTab.ACCENT -> "VocaLab"
+                                            MainTab.DIALOGUE -> "情景对话"
+                                            MainTab.EAR_TRAINING -> "磨耳朵"
+                                            MainTab.PROFILE -> "复习"
+                                        }
+                                    },
+                                    style = if (isBrandTitle) {
+                                        MaterialTheme.typography.headlineMedium
+                                    } else {
+                                        MaterialTheme.typography.headlineSmall
+                                    },
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                if (isBrandTitle) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                            }
                         },
                         navigationIcon = {
                             if (isQuotaLedgerOpen) {
@@ -399,19 +452,36 @@ private fun VocaLabAuthenticatedShell(
                         },
                         actions = {
                             if (!hidePrimaryChrome) {
+                                val settingsInteraction = remember { MutableInteractionSource() }
                                 IconButton(
                                     onClick = { viewModel.openSettings() },
-                                    modifier = Modifier.testTag("top_bar_settings_button")
+                                    interactionSource = settingsInteraction,
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .tactilePressScale(settingsInteraction, pressedScale = 0.92f)
+                                        .testTag("top_bar_settings_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "设置"
-                                    )
+                                    Surface(
+                                        color = LocalOpticalSurfaceTokens.current.glassFill,
+                                        shape = CircleShape,
+                                        border = opticalSpecularBorder(width = 0.85.dp),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Settings,
+                                                contentDescription = "设置",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = LocalOpticalSurfaceTokens.current.glassFill,
                             titleContentColor = MaterialTheme.colorScheme.onBackground
                         )
                     )
@@ -429,30 +499,46 @@ private fun VocaLabAuthenticatedShell(
                     .padding(innerPadding)
             ) {
                 if (useNavRail && !hidePrimaryChrome) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        modifier = Modifier.fillMaxHeight()
+                    OpticalGlassSurface(
+                        shape = RoundedCornerShape(28.dp),
+                        containerColor = LocalOpticalSurfaceTokens.current.dockFill,
+                        elevation = 6.dp,
+                        modifier = Modifier
+                            .padding(start = 12.dp, top = 8.dp, bottom = 16.dp)
+                            .fillMaxHeight()
                     ) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = selectedTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.labelZh
-                                    )
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
-                            )
+                        NavigationRail(
+                            containerColor = Color.Transparent,
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            MainTab.entries.forEach { tab ->
+                                val selected = selectedTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tabIcon(tab, selected),
+                                            contentDescription = tab.labelZh
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.labelZh,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
@@ -540,37 +626,136 @@ private fun VocaLabAuthenticatedShell(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
-    Column {
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.background,
-            tonalElevation = 0.dp
+    val optics = LocalOpticalSurfaceTokens.current
+    val tabs = MainTab.entries
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        OpticalGlassSurface(
+            shape = RoundedCornerShape(32.dp),
+            containerColor = optics.dockFill,
+            elevation = 12.dp,
+            borderWidth = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 400.dp)
+                .height(64.dp)
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = selectedTab == tab
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelect(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = tabIcon(tab, selected),
-                            contentDescription = tab.labelZh
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                val slotWidth = maxWidth / tabs.size.coerceAtLeast(1)
+                val pillOffset by animateDpAsState(
+                    targetValue = slotWidth * selectedIndex,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "floating_dock_active_pill_offset"
                 )
+
+                // Spring-sliding active optical capsule behind the selected tab
+                Box(
+                    modifier = Modifier
+                        .offset(x = pillOffset)
+                        .width(slotWidth)
+                        .fillMaxHeight()
+                        .padding(horizontal = 2.dp)
+                        .shadow(
+                            elevation = if (optics.isDark) 4.dp else 2.dp,
+                            shape = RoundedCornerShape(26.dp),
+                            ambientColor = optics.shadowTint,
+                            spotColor = optics.shadowTint
+                        )
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(
+                            if (optics.isDark) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                            }
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            brush = Brush.verticalGradient(
+                                0f to optics.specularTop,
+                                1f to MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                            ),
+                            shape = RoundedCornerShape(26.dp)
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = selectedTab == tab
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val iconColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "dock_icon_color_${tab.name}"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.08f else 0.96f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "dock_icon_scale_${tab.name}"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .width(slotWidth)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(26.dp))
+                                .selectable(
+                                    selected = selected,
+                                    onClick = { onSelect(tab) },
+                                    role = Role.Tab,
+                                    interactionSource = interactionSource,
+                                    indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
+                                )
+                                .testTag("nav_tab_${tab.name.lowercase()}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tabIcon(tab, selected),
+                                contentDescription = tab.labelZh,
+                                tint = iconColor,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tab.labelZh,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = iconColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }

@@ -73,6 +73,7 @@ import com.example.data.model.WordFeedback
 import com.example.data.model.WordRating
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.opticalSpecularBorder
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -137,15 +138,15 @@ fun ReportFocusPointSection(
     footerContent: (@Composable () -> Unit)? = null
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = opticalSpecularBorder(width = 0.85.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("report_focus_section")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(

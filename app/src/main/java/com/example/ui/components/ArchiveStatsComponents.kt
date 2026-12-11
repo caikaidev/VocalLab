@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.PracticeSession
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSemanticScoreColors
+import com.example.ui.theme.OpticalFolioCard
 import com.example.ui.theme.SemanticScoreColors
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -92,18 +94,15 @@ fun ArchiveStatsSection(
         stats.dailyTrendPoints.firstOrNull { it.dayKey == selectedDayKey }
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    OpticalFolioCard(
         shape = MaterialTheme.shapes.large,
+        elevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("archive_stats_section")
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header
@@ -456,17 +455,34 @@ private fun DailyAverageTrendChart(
                 )
 
                 if (offsets.size >= 2) {
-                    val path = Path().apply {
+                    val linePath = Path().apply {
                         moveTo(offsets.first().x, offsets.first().y)
                         for (i in 1 until offsets.size) {
-                            lineTo(offsets[i].x, offsets[i].y)
+                            val prev = offsets[i - 1]
+                            val curr = offsets[i]
+                            val ctrlX = (prev.x + curr.x) * 0.5f
+                            cubicTo(ctrlX, prev.y, ctrlX, curr.y, curr.x, curr.y)
                         }
                     }
+                    val fillPath = Path().apply {
+                        addPath(linePath)
+                        lineTo(offsets.last().x, padVPx + usableH)
+                        lineTo(offsets.first().x, padVPx + usableH)
+                        close()
+                    }
                     drawPath(
-                        path = path,
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent),
+                            startY = padVPx,
+                            endY = padVPx + usableH
+                        )
+                    )
+                    drawPath(
+                        path = linePath,
                         color = primary,
                         style = Stroke(
-                            width = 2.5.dp.toPx(),
+                            width = 2.6.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
@@ -483,13 +499,19 @@ private fun DailyAverageTrendChart(
                     }
                     if (isSelected) {
                         drawCircle(
-                            color = secondary.copy(alpha = 0.22f),
+                            color = secondary.copy(alpha = 0.24f),
                             radius = 10.dp.toPx(),
                             center = pt
                         )
+                    } else {
+                        drawCircle(
+                            color = dotColor.copy(alpha = 0.14f),
+                            radius = 7.5.dp.toPx(),
+                            center = pt
+                        )
                     }
-                    drawCircle(color = dotOutlineColor, radius = 6.dp.toPx(), center = pt)
-                    drawCircle(color = dotColor, radius = 4.dp.toPx(), center = pt)
+                    drawCircle(color = dotOutlineColor, radius = 5.5.dp.toPx(), center = pt)
+                    drawCircle(color = dotColor, radius = 3.75.dp.toPx(), center = pt)
                 }
             }
         }
