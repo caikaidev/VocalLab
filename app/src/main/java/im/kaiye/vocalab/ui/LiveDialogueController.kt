@@ -100,6 +100,7 @@ data class LiveDialogueUiState(
 }
 
 interface LiveSessionHandle {
+    val transportClosed: Boolean get() = false
     suspend fun close()
 }
 
@@ -116,6 +117,8 @@ interface LiveSessionConnector {
 private class FirebaseLiveSessionHandle(
     private val session: LiveSession
 ) : LiveSessionHandle {
+    override val transportClosed: Boolean get() = session.isClosed()
+
     @SuppressLint("MissingPermission")
     override suspend fun close() {
         runCatching { session.stopAudioConversation() }
@@ -346,7 +349,7 @@ class LiveDialogueController(
             transcriptAccumulator.clear()
             ++connectionAttempt
         }
-        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val ready = kotlinx.coroutines.CompletableDeferred<LiveSessionHandle>()
         val owner = scope.launch(ioDispatcher) {
             var handle: LiveSessionHandle? = null
             try {
@@ -354,7 +357,7 @@ class LiveDialogueController(
                     handleTranscriptChunk(generation, attempt, input, output)
                 }
                 // SDK audio jobs can be children of this coroutine for the entire call.
-                ready.complete(Unit)
+                ready.complete(handle)
                 kotlinx.coroutines.awaitCancellation()
             } catch (e: Throwable) {
                 ready.completeExceptionally(e)
@@ -366,7 +369,7 @@ class LiveDialogueController(
         owner.invokeOnCompletion { cause ->
             if (cause != null) ready.completeExceptionally(cause)
         }
-        try {
+        val started = try {
             withTimeout(LIVE_CONNECT_TIMEOUT_MS) { ready.await() }
         } catch (e: Throwable) {
             owner.cancel()
@@ -377,6 +380,7 @@ class LiveDialogueController(
             throw e
         }
         return object : LiveSessionHandle {
+            override val transportClosed: Boolean get() = started.transportClosed
             override suspend fun close() { owner.cancelAndJoin() }
         }
     }
@@ -507,6 +511,11 @@ class LiveDialogueController(
         val job = scope.launch {
             while (isActive) {
                 delay(1_000L)
+                val disconnected = synchronized(lock) { sessionGeneration == generation && activeHandle?.transportClosed == true }
+                if (disconnected) {
+                    endSession(triggerReview = false, transportFailure = true)
+                    return@launch
+                }
                 val reachedCap = synchronized(lock) {
                     if (sessionGeneration != generation || _state.value.status != LiveSessionStatus.ACTIVE) {
                         return@launch
@@ -540,7 +549,8 @@ class LiveDialogueController(
 
     fun endSession(
         reachedDurationCap: Boolean = false,
-        triggerReview: Boolean = true
+        triggerReview: Boolean = true,
+        transportFailure: Boolean = false
     ) {
         val handleToClose: LiveSessionHandle?
         val wasActive: Boolean
@@ -604,8 +614,9 @@ class LiveDialogueController(
                     "会话已结束"
                 }
                 _state.value = current.copy(
-                    status = LiveSessionStatus.ENDED,
-                    statusDetailZh = statusDetail,
+                    status = if (transportFailure) LiveSessionStatus.ERROR else LiveSessionStatus.ENDED,
+                    errorMessage = if (transportFailure) "实时连接已断开，可重新开始。" else null,
+                    statusDetailZh = if (transportFailure) "连接中断" else statusDetail,
                     elapsedSeconds = finalElapsedSeconds,
                     endedByDurationCap = reachedDurationCap,
                     transcript = finalTranscript,

@@ -46,6 +46,7 @@ class LiveDialogueControllerTest {
     )
 
     private class FakeSessionHandle : LiveSessionHandle {
+        override var transportClosed = false
         var closeCalls = 0
         override suspend fun close() {
             closeCalls += 1
@@ -146,6 +147,10 @@ class LiveDialogueControllerTest {
         runCurrent()
         assertEquals(LiveSessionStatus.ACTIVE, controller.state.value.status)
         assertEquals(2, connectCalls)
+        handles.last().transportClosed = true
+        advanceTimeBy(1_001)
+        assertEquals(LiveSessionStatus.ERROR, controller.state.value.status)
+        assertEquals(1, handles.last().closeCalls)
     }
 
     @Test

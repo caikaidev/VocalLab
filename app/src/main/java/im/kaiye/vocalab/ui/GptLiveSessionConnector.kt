@@ -361,7 +361,11 @@ private class GptLiveSessionHandle(
         }
     }
 
+    @Volatile private var remoteClosed = false
+    override val transportClosed: Boolean get() = remoteClosed
+
     fun onTransportClosed() {
+        remoteClosed = true
         if (!closed) {
             Log.i(TAG, "GPT Live transport closed")
         }
