@@ -224,13 +224,7 @@ class VocaLabRepository(
                     transaction.set(docRef, payload)
                 } else {
                     // A previous write may have committed before its local acknowledgement.
-                    check(payload.all { (key, value) ->
-                        when {
-                            key == "createdAt" -> true
-                            value is Int -> existing.getLong(key) == value.toLong()
-                            else -> existing.get(key) == value
-                        }
-                    }) { "已有练习记录与待同步内容不一致" }
+                    check(matchesSavedPractice(payload, existing.data.orEmpty())) { "已有练习记录与待同步内容不一致" }
                 }
                 docRef.id
             }.await()
@@ -374,3 +368,13 @@ class VocaLabRepository(
         }
     }
 }
+
+// Firestore returns integral score fields as Long and resolves the server timestamp on commit.
+internal fun matchesSavedPractice(expected: Map<String, Any>, saved: Map<String, Any>): Boolean =
+    expected.all { (key, value) ->
+        when {
+            key == "createdAt" -> true
+            value is Int -> saved[key] == value.toLong()
+            else -> saved[key] == value
+        }
+    }

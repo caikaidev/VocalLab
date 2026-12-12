@@ -1,5 +1,6 @@
 package im.kaiye.vocalab.ui
 
+import im.kaiye.vocalab.data.firestore.matchesSavedPractice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -19,6 +20,16 @@ class PracticeOutboxTest {
     private fun session(mode: String) = PendingSessionSave(
         mode, "US", "Tea", "Two teas", "Two teas", 81, 82, 83, 84, 85, "Try again", listOf("tea")
     )
+
+    @Test fun serverAcknowledgementRequiresTheSameOwnerAndContent() {
+        val local = mapOf("userId" to "owner", "mode" to "ACCENT", "overallScore" to 81,
+            "weakWords" to listOf("tea"), "createdAt" to "pending")
+        val saved = local + mapOf("overallScore" to 81L, "createdAt" to "confirmed")
+        assertTrue(matchesSavedPractice(local, saved))
+        assertFalse(matchesSavedPractice(local, saved + ("userId" to "other")))
+        assertFalse(matchesSavedPractice(local, saved + ("overallScore" to 82L)))
+        assertFalse(matchesSavedPractice(local, saved - "weakWords"))
+    }
 
     @Test fun concurrentFailureSurvivesBothOutcomesOfAnOlderRetry() = runBlocking {
         for (success in listOf(true, false)) {
