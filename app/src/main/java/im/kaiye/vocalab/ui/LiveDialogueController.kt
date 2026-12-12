@@ -620,7 +620,6 @@ class LiveDialogueController(
                     elapsedSeconds = finalElapsedSeconds,
                     endedByDurationCap = reachedDurationCap,
                     transcript = finalTranscript,
-                    errorMessage = null,
                     lastUsageSummaryZh = usageSummaryZh,
                     reviewState = LiveReviewState.Idle
                 )
