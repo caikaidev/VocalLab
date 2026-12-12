@@ -347,6 +347,51 @@ class LiveDialogueControllerTest {
         assertFalse(controller.state.value.isBusy)
     }
 
+    @Test fun reviewRespectsCapAndChangingScenarioCancelsWithoutTimeoutError() = runTest {
+        val guard = MonthlyCostCapGuard(capProvider = { 1.0 }, nowMillisProvider = { 10_000L })
+        var attempts = 0
+        var failures = 0
+        val controller = LiveDialogueController(
+            scope = backgroundScope,
+            costCapGuard = guard,
+            routeModeProvider = { AiRouteMode.FIREBASE_AI_LOGIC },
+            reviewTranscript = { _, _, _, _ ->
+                attempts++
+                kotlinx.coroutines.withTimeout(500L) { kotlinx.coroutines.awaitCancellation() }
+            },
+            recordUsage = {},
+            onAiFailureSideEffects = { failures++ },
+            connector = object : LiveSessionConnector {
+                override suspend fun connectAndStart(
+                    modelName: String, systemInstruction: String, voiceName: String,
+                    onTranscript: (String?, String?) -> Unit
+                ): LiveSessionHandle {
+                    onTranscript("Tea please", null)
+                    return FakeSessionHandle()
+                }
+            },
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        controller.start(UserSettings())
+        runCurrent()
+        controller.endSession()
+        runCurrent()
+        assertTrue(controller.state.value.reviewState is LiveReviewState.Loading)
+        controller.selectScenario(scenario)
+        advanceTimeBy(1_000)
+        assertTrue(controller.state.value.reviewState is LiveReviewState.Idle)
+        assertEquals(0, failures)
+        controller.start(UserSettings())
+        runCurrent()
+        guard.recordPendingUsage("call", costUsd = 1.5, timestampMillis = 10_000L)
+        controller.endSession()
+        runCurrent()
+        assertTrue(controller.state.value.reviewState is LiveReviewState.Error)
+        controller.retryReview(UserSettings())
+        runCurrent()
+        assertEquals(1, attempts)
+    }
+
     @Test
     fun `gpt engine bypasses firebase route and cost cap and records zero cost usage`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)

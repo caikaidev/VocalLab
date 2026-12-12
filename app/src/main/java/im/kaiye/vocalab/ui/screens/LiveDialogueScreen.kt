@@ -389,8 +389,12 @@ fun LiveDialogueScreen(
                                         } else {
                                             if (isGpt) "实时对话中 · 点击结束" else "实时对话中 · 点击结束并生成复盘"
                                         }
-                                        LiveSessionStatus.ENDED -> "会话已结束 · 可随时再次开始"
-                                        LiveSessionStatus.ERROR -> "连接未成功 · 可重试开始"
+                                        LiveSessionStatus.ENDED -> when (uiState.reviewState) {
+                                            is LiveReviewState.Loading -> "正在生成复盘，开始新会话将取消等待"
+                                            is LiveReviewState.Error -> "复盘未完成，可在转写下方重试"
+                                            else -> "会话已结束 · 可随时再次开始"
+                                        }
+                                        LiveSessionStatus.ERROR -> uiState.statusDetailZh ?: "连接失败，可重试"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = when {
