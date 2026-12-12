@@ -305,24 +305,8 @@ class VocaLabViewModel(
         val seedPhraseText: String?
     )
 
-    private data class PendingSessionSave(
-        val mode: String,
-        val accent: String,
-        val title: String,
-        val targetText: String,
-        val transcript: String,
-        val overallScore: Int,
-        val accuracyScore: Int,
-        val fluencyScore: Int,
-        val intonationScore: Int,
-        val rhythmScore: Int,
-        val summaryFeedback: String,
-        val weakWords: List<String>,
-        val wavBytes: ByteArray? = null
-    )
-
     private val syncRetryTrigger = MutableStateFlow(0)
-    private val pendingSessionSaves = mutableListOf<PendingSessionSave>()
+    private val practiceOutbox = PracticeOutbox(appContext.noBackupFilesDir, userId)
     private var pendingSettingsSave: UserSettings? = null
     private val _syncSaveError = MutableStateFlow<String?>(null)
     val syncSaveError: StateFlow<String?> = _syncSaveError.asStateFlow()
@@ -844,6 +828,10 @@ class VocaLabViewModel(
     val apiKeyRequiredNotice: StateFlow<String?> = _apiKeyRequiredNotice.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            practiceOutbox.restore()
+            refreshSyncSaveError()
+        }
         monthlyCostCapGuard.resetForUserSwitch()
         usageLogRecorder.onUserSessionStarted(userId)
         initializeDefaultPhraseFromSessions()
@@ -1780,8 +1768,8 @@ class VocaLabViewModel(
     private fun persistTypingSession(result: im.kaiye.vocalab.ui.components.TypingSessionResult) {
         val settings = userSettings.value
         val title = currentTypingTitle()
-        viewModelScope.launch {
-            repository.savePracticeSession(
+        persistPractice(
+            PendingSessionSave(
                 mode = TYPING_MODE,
                 accent = settings.accentEnum.code,
                 title = title,
@@ -1794,28 +1782,8 @@ class VocaLabViewModel(
                 rhythmScore = 0,
                 summaryFeedback = result.summaryFeedback,
                 weakWords = result.weakWords
-            ).onSuccess {
-                refreshSyncSaveError()
-            }.onFailure { err ->
-                Log.w(TAG, "Failed to persist typing practice session", err)
-                enqueuePendingSessionSave(
-                    PendingSessionSave(
-                        mode = TYPING_MODE,
-                        accent = settings.accentEnum.code,
-                        title = title,
-                        targetText = result.targetText,
-                        transcript = result.transcript,
-                        overallScore = result.overallScore,
-                        accuracyScore = 0,
-                        fluencyScore = 0,
-                        intonationScore = 0,
-                        rhythmScore = 0,
-                        summaryFeedback = result.summaryFeedback,
-                        weakWords = result.weakWords
-                    )
-                )
-            }
-        }
+            )
+        )
     }
 
     // --- Accent Studio Contextual Word Lookup ---
@@ -2200,8 +2168,8 @@ class VocaLabViewModel(
         report: PronunciationReport,
         weakWords: List<String>
     ) {
-        viewModelScope.launch {
-            repository.savePracticeSession(
+        persistPractice(
+            PendingSessionSave(
                 mode = "ACCENT",
                 accent = accentCode,
                 title = attempt.title,
@@ -2214,30 +2182,8 @@ class VocaLabViewModel(
                 rhythmScore = report.rhythmScore,
                 summaryFeedback = report.summaryFeedback,
                 weakWords = weakWords
-            ).onSuccess { sessionId ->
-                saveAccentSessionAudioQuietly(sessionId, attempt.wavBytes)
-                refreshSyncSaveError()
-            }.onFailure { err ->
-                Log.w(TAG, "Failed to persist practice session", err)
-                enqueuePendingSessionSave(
-                    PendingSessionSave(
-                        mode = "ACCENT",
-                        accent = accentCode,
-                        title = attempt.title,
-                        targetText = attempt.targetText,
-                        transcript = report.transcript,
-                        overallScore = report.overallScore,
-                        accuracyScore = report.accuracyScore,
-                        fluencyScore = report.fluencyScore,
-                        intonationScore = report.intonationScore,
-                        rhythmScore = report.rhythmScore,
-                        summaryFeedback = report.summaryFeedback,
-                        weakWords = weakWords,
-                        wavBytes = attempt.wavBytes
-                    )
-                )
-            }
-        }
+            ), attempt.wavBytes
+        )
     }
 
     /** Bills tokens of an unusable-but-paid response and surfaces the "bind a key" guide. */
@@ -3116,8 +3062,8 @@ class VocaLabViewModel(
         result: DialogueEvaluationResult
     ) {
         val targetText = result.naturalAlternative.ifBlank { result.userTranscript }
-        viewModelScope.launch {
-            repository.savePracticeSession(
+        persistPractice(
+            PendingSessionSave(
                 mode = "DIALOGUE",
                 accent = accentCode,
                 title = scenarioTitle,
@@ -3130,28 +3076,8 @@ class VocaLabViewModel(
                 rhythmScore = result.rhythmScore,
                 summaryFeedback = result.pronunciationTip,
                 weakWords = result.weakWords
-            ).onSuccess {
-                refreshSyncSaveError()
-            }.onFailure { err ->
-                Log.w(TAG, "Failed to persist dialogue practice session", err)
-                enqueuePendingSessionSave(
-                    PendingSessionSave(
-                        mode = "DIALOGUE",
-                        accent = accentCode,
-                        title = scenarioTitle,
-                        targetText = targetText,
-                        transcript = result.userTranscript,
-                        overallScore = result.accentScore,
-                        accuracyScore = result.accuracyScore,
-                        fluencyScore = result.fluencyScore,
-                        intonationScore = result.intonationScore,
-                        rhythmScore = result.rhythmScore,
-                        summaryFeedback = result.pronunciationTip,
-                        weakWords = result.weakWords
-                    )
-                )
-            }
-        }
+            )
+        )
     }
     // --- TTS Speech Playback (Persistent Cache + Streaming Gemini TTS + Local Slow Speed) ---
 
@@ -3288,17 +3214,37 @@ class VocaLabViewModel(
 
     // --- Settings & Persistence ---
 
-    private fun enqueuePendingSessionSave(item: PendingSessionSave) {
-        if (pendingSessionSaves.size >= 10) {
-            pendingSessionSaves.removeAt(0)
+    private fun persistPractice(item: PendingSessionSave, audio: ByteArray? = null) {
+        viewModelScope.launch {
+            practiceOutbox.submit(item) { saved ->
+                if (audio != null) saveAccentSessionAudioQuietly(saved.id, audio)
+                sendPractice(saved)
+            }
+            refreshSyncSaveError()
         }
-        pendingSessionSaves.add(item)
-        _syncSaveError.value = "练习记录云端保存失败"
     }
+
+    private suspend fun sendPractice(item: PendingSessionSave): Boolean =
+        repository.savePracticeSession(
+            mode = item.mode,
+            accent = item.accent,
+            title = item.title,
+            targetText = item.targetText,
+            transcript = item.transcript,
+            overallScore = item.overallScore,
+            accuracyScore = item.accuracyScore,
+            fluencyScore = item.fluencyScore,
+            intonationScore = item.intonationScore,
+            rhythmScore = item.rhythmScore,
+            summaryFeedback = item.summaryFeedback,
+            weakWords = item.weakWords,
+            sessionId = item.id,
+            ownerId = userId
+        ).isSuccess
 
     private fun refreshSyncSaveError() {
         _syncSaveError.value = when {
-            pendingSessionSaves.isNotEmpty() -> "练习记录云端保存失败"
+            practiceOutbox.warning != null -> practiceOutbox.warning
             pendingSettingsSave != null -> "偏好设置云端保存失败"
             usageLogRecorder.failedCount.value > 0 -> "账单记录云端写入失败（已保留，待重试）"
             settingsStreamFailed -> "偏好设置云端同步失败"
@@ -3322,35 +3268,7 @@ class VocaLabViewModel(
                         }
                 }
 
-                if (pendingSessionSaves.isNotEmpty()) {
-                    val remaining = mutableListOf<PendingSessionSave>()
-                    val snapshot = pendingSessionSaves.toList()
-                    for (item in snapshot) {
-                        repository.savePracticeSession(
-                            mode = item.mode,
-                            accent = item.accent,
-                            title = item.title,
-                            targetText = item.targetText,
-                            transcript = item.transcript,
-                            overallScore = item.overallScore,
-                            accuracyScore = item.accuracyScore,
-                            fluencyScore = item.fluencyScore,
-                            intonationScore = item.intonationScore,
-                            rhythmScore = item.rhythmScore,
-                            summaryFeedback = item.summaryFeedback,
-                            weakWords = item.weakWords
-                        ).onSuccess { sessionId ->
-                            item.wavBytes?.let { wav ->
-                                saveAccentSessionAudioQuietly(sessionId, wav)
-                            }
-                        }.onFailure {
-                            remaining.add(item)
-                        }
-                    }
-                    pendingSessionSaves.clear()
-                    pendingSessionSaves.addAll(remaining)
-                }
-
+                practiceOutbox.retry(::sendPractice)
                 usageLogRecorder.retryFailed()
 
                 // Resubscribes every Firestore stream (settings, history, ledgers), e.g. after a
@@ -3410,6 +3328,7 @@ class VocaLabViewModel(
         viewModelScope.launch {
             repository.deletePracticeSession(sessionId)
                 .onSuccess {
+                    practiceOutbox.acknowledge(sessionId)
                     if (player.playingKey.value == sessionAudioPlaybackKey(sessionId)) {
                         player.stop()
                     }

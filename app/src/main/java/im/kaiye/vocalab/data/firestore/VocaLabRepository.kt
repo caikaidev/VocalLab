@@ -174,13 +174,16 @@ class VocaLabRepository(
         intonationScore: Int,
         rhythmScore: Int,
         summaryFeedback: String,
-        weakWords: List<String>
+        weakWords: List<String>,
+        sessionId: String = java.util.UUID.randomUUID().toString(),
+        ownerId: String? = null
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/practice_sessions"
         return try {
             val uid = requireUserId()
+            require(ownerId == null || ownerId == uid) { "练习账号已切换" }
             val docRef = db.collection("users").document(uid)
-                .collection("practice_sessions").document()
+                .collection("practice_sessions").document(sessionId)
             docPath = docRef.path
 
             val safeMode = when (mode) {
@@ -215,7 +218,22 @@ class VocaLabRepository(
                 "weakWords" to safeWeakWords,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            db.runTransaction { transaction ->
+                val existing = transaction.get(docRef)
+                if (!existing.exists()) {
+                    transaction.set(docRef, payload)
+                } else {
+                    // A previous write may have committed before its local acknowledgement.
+                    check(payload.all { (key, value) ->
+                        when {
+                            key == "createdAt" -> true
+                            value is Int -> existing.getLong(key) == value.toLong()
+                            else -> existing.get(key) == value
+                        }
+                    }) { "已有练习记录与待同步内容不一致" }
+                }
+                docRef.id
+            }.await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
