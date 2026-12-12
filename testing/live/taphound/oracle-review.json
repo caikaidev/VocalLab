@@ -1,0 +1,335 @@
+{
+  "version": 1,
+  "expectations": [
+    {
+      "id": "five-minute-conversation",
+      "scope": "target",
+      "when": "同一签名 preview 真机以 Firebase + Gemini 开始会话，主动往返对话约 360 秒，留下至少 330 秒同一会话有效采样跨度",
+      "then": "实际连续双向对话超过 300 秒、能听到且能被听见、期间无断线；UI 采样/模型日志仅为辅助，人工听音确认必需。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/screens/LiveDialogueScreen.kt"
+        }
+      ]
+    },
+    {
+      "id": "barge-in",
+      "scope": "target",
+      "when": "模型正在可听地说话时，用户至少在三个不同轮次开口打断",
+      "then": "旧回复停止且新发言被识别，模型针对新输入继续；真实重叠和停止时刻留证。麦克风图标和转写变化不单独证明打断。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        }
+      ]
+    },
+    {
+      "id": "transcript-review",
+      "scope": "target",
+      "when": "用户说出预先记录的至少一处真实错误表达并结束会话",
+      "then": "双方转写能对应实际话语；复盘指出至少一处真实问题并给出相符的自然表达。仅卡片出现或空列表不满足此场景。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/data/ai/LiveDialogueLogic.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/screens/LiveDialogueScreen.kt"
+        }
+      ]
+    },
+    {
+      "id": "latency-observation",
+      "scope": "target",
+      "when": "在双向对话与打断试次中，保存包含用户话音和手机扬声器的同一音视频时间轴",
+      "then": "记录至少五个正常轮次的用户结束到模型首个可听声音间隔，以及至少三个打断试次的旧声音停止延迟；报告样本、中位数和最大值，不把 UI 轮询时间当首音延迟。Issue 未定义硬阈值，不能虚构通过阈值。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        }
+      ]
+    },
+    {
+      "id": "usage-and-cost",
+      "scope": "target",
+      "when": "结束一段有实际音频交互的 Gemini 会话，并核对费用明细和账户月度上限",
+      "then": "会话按实际计时时长估算并写 DIALOGUE_TURN；复盘另记一条；不重复会话记账。估算、T45 拦截与云端实际账单三者分别标注。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/data/ai/LiveDialogueLogic.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/core/MonthlyCostCapGuard.kt"
+        }
+      ]
+    },
+    {
+      "id": "normal-end-releases-mic",
+      "scope": "target",
+      "when": "从 ACTIVE 按结束后保持进程存活",
+      "then": "麦克风占用解除，Android 活跃录音证据/其他录音器实际可用支持释放判断；权限 granted 和 appops 历史时间不等同正在录音。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "用户当前任务：覆盖麦克风释放"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        }
+      ]
+    },
+    {
+      "id": "play-integrity",
+      "scope": "target",
+      "when": "同一可信证书签名 release preview 的 Gemini Firebase 请求到达启用 App Check enforcement 的项目",
+      "then": "证明 artifact/安装 APK 绑定、release provider 及服务端有效请求；保留该时间窗口的项目/应用/通道策略和有效请求证据。缺 token 服务端证据时只说明前置条件通过，不宣称 Integrity 通过。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "requirement",
+          "ref": "用户当前任务：覆盖 Play Integrity"
+        },
+        {
+          "kind": "requirement",
+          "ref": "https://github.com/caikaidev/VocalLab/issues/100"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/core/AppCheckConfig.kt"
+        }
+      ]
+    },
+    {
+      "id": "route-guard",
+      "scope": "regression",
+      "when": "执行 route-guard 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "Gemini 引擎在非 Firebase 路线被拒绝，连接调用为零；切回 Firebase 后可正常开始。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "restart-after-end",
+      "scope": "regression",
+      "when": "执行 restart-after-end 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "结束后重新开始只创建新会话，旧转写、计时与复盘不串入；重复点击开始不创建重复连接。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "cancel-connecting",
+      "scope": "regression",
+      "when": "执行 cancel-connecting 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "连接中取消后不进入 ACTIVE；晚到连接关闭，无遗留麦克风录制。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        }
+      ]
+    },
+    {
+      "id": "leave-releases-mic",
+      "scope": "regression",
+      "when": "执行 leave-releases-mic 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "页面返回结束当前会话，麦克风最终释放，其他录音功能仍可使用。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/screens/LiveDialogueScreen.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        }
+      ]
+    },
+    {
+      "id": "duration-cap",
+      "scope": "regression",
+      "when": "执行 duration-cap 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "Gemini 会话在 600 秒上限自动结束，记账一次，并尝试复盘。单元测试的 5 秒注入只证明控制器分支，真机 10 分钟另验。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/data/ai/LiveDialogueLogic.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "fallback-double-failure",
+      "scope": "regression",
+      "when": "执行 fallback-double-failure 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "主模型失败后仅尝试一次配置的回退模型；回退成功进入 ACTIVE 并显示实际回退模型，两个模型都失败时展示两条原始错误且允许重试。单元与真实现场证据分别标注。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "cost-cap-block",
+      "scope": "regression",
+      "when": "执行 cost-cap-block 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "Gemini 已达到 T45 月上限时拒绝新的会话且不发起连接；复盘费用单独记账，原会话不重复计费。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/core/MonthlyCostCapGuard.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "review-failure-isolated",
+      "scope": "regression",
+      "when": "执行 review-failure-isolated 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "复盘失败保留本次转写与原会话记账；重试成功时只增加复盘费用记录。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "gpt-boundary",
+      "scope": "regression",
+      "when": "执行 gpt-boundary 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "最新 main 的 GPT 引擎保持自身路线和费用规则；它的成功不能满足本次 Gemini / Firebase / Play Integrity 验收。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/GptLiveSessionConnector.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/LiveDialogueControllerTest.kt"
+        }
+      ]
+    },
+    {
+      "id": "legacy-turn-based",
+      "scope": "regression",
+      "when": "执行 legacy-turn-based 对应的独立场景（详见 docs/testing/live-acceptance.md）",
+      "then": "退出 Live 后原回合制情景对话仍可录音、提交并收到评分与回复；本次签名 preview 的其他入口可继续使用。播放一次示范或回复语音，人工确认没有朗读 Read aloud 等指令前缀；relay 合约测试只证明其自身请求约定。",
+      "confidence": "supported",
+      "sources": [
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/DialogueSubmission.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/ui/screens/DialogueCoachScreen.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/ui/DialogueSubmissionTest.kt"
+        },
+        {
+          "kind": "source-code",
+          "ref": "app/src/main/java/im/kaiye/vocalab/data/ai/GeminiAiService.kt"
+        },
+        {
+          "kind": "existing-test",
+          "ref": "app/src/test/java/im/kaiye/vocalab/data/ai/DirectGeminiRestClientRelayTest.kt"
+        }
+      ]
+    }
+  ],
+  "uncertainties": []
+}

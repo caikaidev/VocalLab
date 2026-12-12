@@ -19,3 +19,9 @@ debug.keystore
 *.jks
 *-debug.log
 
+# Local device evidence may contain audio, transcripts and account information.
+.taphound/build/
+.taphound/feedback/
+scripts/**/__pycache__/
+scripts/__pycache__/
+

@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "changeIntent": "为已合入 PR #101 并包含 #102 / #103 的最新 main 003b4b39 增加真机验收工具及证据规则；复用 Live、T45、UsageLogRecorder、App Check 和已签名 preview 工作流，不改产品逻辑。",
+  "target": {
+    "id": "live-gemini-device",
+    "expected": "固定同一签名 preview 与真机，Firebase + Gemini 完成超过 5 分钟连续双向对话、真实打断、可核对转写及至少一处真实表达问题的复盘；记录延迟与估算费用；正常结束释放麦克风；有可关联的 Play Integrity / App Check 服务端有效请求证据。"
+  },
+  "changedSymbols": [
+    {
+      "symbol": "LiveDialogueController",
+      "file": "app/src/main/java/im/kaiye/vocalab/ui/LiveDialogueController.kt",
+      "reason": "PR #101 的已合入功能是本次验收对象；共享会话、计时、回退、费用、退出与复盘。"
+    },
+    {
+      "symbol": "estimateLiveSessionUsage",
+      "file": "app/src/main/java/im/kaiye/vocalab/data/ai/LiveDialogueLogic.kt",
+      "reason": "时长估算与转写处理；#102 新增 GPT 零成本边界。"
+    },
+    {
+      "symbol": "configureAppCheck",
+      "file": "app/src/main/java/im/kaiye/vocalab/core/AppCheckConfig.kt",
+      "reason": "release 使用 Play Integrity，debug provider 不能替代 release 验收。"
+    },
+    {
+      "symbol": "LiveDialogueScreen",
+      "file": "app/src/main/java/im/kaiye/vocalab/ui/screens/LiveDialogueScreen.kt",
+      "reason": "状态展示、页面销毁、按钮与转写/复盘可见性。"
+    },
+    {
+      "symbol": "MonthlyCostCapGuard",
+      "file": "app/src/main/java/im/kaiye/vocalab/core/MonthlyCostCapGuard.kt",
+      "reason": "T45 是 Live 与既有 AI 调用共享的费用守卫。"
+    },
+    {
+      "symbol": "UsageLogRecorder",
+      "file": "app/src/main/java/im/kaiye/vocalab/data/firestore/UsageLogRecorder.kt",
+      "reason": "复用既有记账提交与去重；检查实际日志而非重实现记账。"
+    },
+    {
+      "symbol": "synthesizeSpeechAudio",
+      "file": "app/src/main/java/im/kaiye/vocalab/data/ai/GeminiAiService.kt",
+      "reason": "新 main #103 移除朗读指令前缀；只复用现有 relay 合约测试，并在原回合制回归人工听音核对。"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "route-guard",
+      "description": "Gemini 引擎在非 Firebase 路线被拒绝，连接调用为零；切回 Firebase 后可正常开始。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "restart-after-end",
+      "description": "结束后重新开始只创建新会话，旧转写、计时与复盘不串入；重复点击开始不创建重复连接。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "cancel-connecting",
+      "description": "连接中取消后不进入 ACTIVE；晚到连接关闭，无遗留麦克风录制。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "leave-releases-mic",
+      "description": "页面返回结束当前会话，麦克风最终释放，其他录音功能仍可使用。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "duration-cap",
+      "description": "Gemini 会话在 600 秒上限自动结束，记账一次，并尝试复盘。单元测试的 5 秒注入只证明控制器分支，真机 10 分钟另验。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "fallback-double-failure",
+      "description": "主模型失败后仅尝试一次配置的回退模型；两个模型都失败时展示两条原始错误，允许重试。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "cost-cap-block",
+      "description": "Gemini 已达到 T45 月上限时拒绝新的会话且不发起连接；复盘费用单独记账，原会话不重复计费。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "review-failure-isolated",
+      "description": "复盘失败保留本次转写与原会话记账；重试成功时只增加复盘费用记录。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    },
+    {
+      "id": "gpt-boundary",
+      "description": "最新 main 的 GPT 引擎保持自身路线和费用规则；它的成功不能满足本次 Gemini / Firebase / Play Integrity 验收。",
+      "intent": "preserve",
+      "risk": "medium",
+      "required": true
+    },
+    {
+      "id": "legacy-turn-based",
+      "description": "退出 Live 后原回合制情景对话仍可录音、提交并收到评分与回复；本次签名 preview 的其他入口可继续使用。播放一次原回合制示范/回复语音，实际听音确认未读出 Read aloud 等指令前缀；已有 relay 测试不单独证明这一声学结果。",
+      "intent": "preserve",
+      "risk": "high",
+      "required": true
+    }
+  ],
+  "existingTests": [
+    {
+      "id": "live-controller",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.ui.LiveDialogueControllerTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "live-logic",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.data.ai.LiveDialogueLogicTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "monthly-cost-cap",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.core.MonthlyCostCapTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "usage-recorder",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.data.firestore.UsageLogRecorderTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "dialogue-service",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.ui.DialogueServiceContractTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "dialogue-submission",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.ui.DialogueSubmissionTest --rerun-tasks --no-build-cache",
+      "required": true
+    },
+    {
+      "id": "tts-relay",
+      "command": "./gradlew :app:testDebugUnitTest --tests im.kaiye.vocalab.data.ai.DirectGeminiRestClientRelayTest --rerun-tasks --no-build-cache",
+      "required": true
+    }
+  ],
+  "risks": [
+    {
+      "id": "audio-observability",
+      "severity": "high",
+      "reason": "ACTIVE、转写变化和 Android 状态是代理证据。双向音频、回声、打断与声学延迟需要独立的人工或可回放音频证据；缺失时 target 不能 PASS。",
+      "blocking": false
+    },
+    {
+      "id": "integrity-observability",
+      "severity": "high",
+      "reason": "签名/非 debug/provider 初始化日志不证明服务端判定。必须关联 App Check 有效请求及实际 enforcement 状态；否则 Integrity 项 INCONCLUSIVE，完整 target 不可 PASS。",
+      "blocking": false
+    },
+    {
+      "id": "fallback-field-precondition",
+      "severity": "medium",
+      "reason": "已签名产品没有只令主模型失败的开关。重用现有单元测试验证顺序；未发生真实主失败时真机回退标 UNVERIFIED，不用断网冒充回退成功。",
+      "blocking": false
+    },
+    {
+      "id": "estimated-cost",
+      "severity": "medium",
+      "reason": "客户端 Live 费用按时长估算。客户端记录、T45 行为与提供商实际账单分别验收，实际每分钟费用不可由客户端估算证明。",
+      "blocking": false
+    }
+  ]
+}

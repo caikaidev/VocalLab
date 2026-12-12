@@ -1,0 +1,191 @@
+{
+  "version": 2,
+  "scenarios": [
+    {
+      "id": "route-guard",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "routeRejectedVisible",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "restart-after-end",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "freshSessionState",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "cancel-connecting",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "cancelRemainsInactive",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "cancelMicReleased",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "leave-releases-mic",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "explicitExitStopsSession",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "exitMicReleased",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "duration-cap",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "tenMinuteAutomaticEnd",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "durationUsageRecordedOnce",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "capMicReleased",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "fallback-double-failure",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "fallbackOrderUnit",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "bothErrorsRetainedUnit",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "cost-cap-block",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "positiveCapRejectsStart",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "capRestoredWorks",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "review-failure-isolated",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "reviewFailureIsolatedUnit",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "gpt-boundary",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "gptExistingRulesUnit",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    },
+    {
+      "id": "legacy-turn-based",
+      "status": "blocked",
+      "assertions": [
+        {
+          "id": "legacyRecordingWorks",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "legacySubmissionReturns",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        },
+        {
+          "id": "legacyTtsNoInstructionPrefix",
+          "operator": "equals",
+          "expected": true,
+          "actual": null,
+          "evidence": "attempts/REPLACE_ATTEMPT/evidence/observed.json"
+        }
+      ]
+    }
+  ]
+}

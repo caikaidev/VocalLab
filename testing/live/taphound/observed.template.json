@@ -1,0 +1,195 @@
+{
+  "measurements": {
+    "routeRejectedVisible": null,
+    "freshSessionState": null,
+    "cancelRemainsInactive": null,
+    "cancelMicReleased": null,
+    "explicitExitStopsSession": null,
+    "exitMicReleased": null,
+    "tenMinuteAutomaticEnd": null,
+    "durationUsageRecordedOnce": null,
+    "capMicReleased": null,
+    "fallbackOrderUnit": null,
+    "bothErrorsRetainedUnit": null,
+    "positiveCapRejectsStart": null,
+    "capRestoredWorks": null,
+    "reviewFailureIsolatedUnit": null,
+    "gptExistingRulesUnit": null,
+    "legacyRecordingWorks": null,
+    "legacySubmissionReturns": null,
+    "legacyTtsNoInstructionPrefix": null
+  },
+  "provenance": {
+    "routeRejectedVisible": {
+      "scope": "device",
+      "description": "Gemini 非 Firebase 路线明确拒绝",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "freshSessionState": {
+      "scope": "device",
+      "description": "结束重开后计时、转写不混入上一会话",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "cancelRemainsInactive": {
+      "scope": "device",
+      "description": "连接中取消，观察晚到连接仍未进入 ACTIVE",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "cancelMicReleased": {
+      "scope": "device",
+      "description": "取消后音频占用解除且其他录音入口可用",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "explicitExitStopsSession": {
+      "scope": "device",
+      "description": "显式页面返回结束当前会话",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "exitMicReleased": {
+      "scope": "device",
+      "description": "返回后音频占用解除且其他录音入口可用",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "tenMinuteAutomaticEnd": {
+      "scope": "device",
+      "description": "真实会话到 600 秒附近自动结束",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "durationUsageRecordedOnce": {
+      "scope": "device",
+      "description": "这次 cap 会话只记一条音频使用记录",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "capMicReleased": {
+      "scope": "device",
+      "description": "自动结束后麦克风实际释放",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "fallbackOrderUnit": {
+      "scope": "unit",
+      "description": "主失败后备用成功并报告实际备用模型",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": [],
+      "testClass": "im.kaiye.vocalab.ui.LiveDialogueControllerTest",
+      "testCase": "falls back to secondary model on primary failure and reports both errors when both fail"
+    },
+    "bothErrorsRetainedUnit": {
+      "scope": "unit",
+      "description": "两个模型都失败时保留两条原始错误",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": [],
+      "testClass": "im.kaiye.vocalab.ui.LiveDialogueControllerTest",
+      "testCase": "falls back to secondary model on primary failure and reports both errors when both fail"
+    },
+    "positiveCapRejectsStart": {
+      "scope": "device",
+      "description": "测试账号小于已花费的正数 cap 拒绝新 Gemini 会话",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "capRestoredWorks": {
+      "scope": "device",
+      "description": "恢复原上限后新的 Gemini 会话可用",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "reviewFailureIsolatedUnit": {
+      "scope": "unit",
+      "description": "复盘失败保留会话记账，重试不重复音频记录",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": [],
+      "testClass": "im.kaiye.vocalab.ui.LiveDialogueControllerTest",
+      "testCase": "auto ends at duration cap, records usage, and isolates review failures from session billing"
+    },
+    "gptExistingRulesUnit": {
+      "scope": "unit",
+      "description": "既有测试证明 GPT 在非 Firebase 路线可用及 usage cost=0；其 cap=0 会规范化到默认值，不能据此声称实际超预算仍可用",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": [],
+      "testClass": "im.kaiye.vocalab.ui.LiveDialogueControllerTest",
+      "testCase": "gpt engine bypasses firebase route and cost cap and records zero cost usage"
+    },
+    "legacyRecordingWorks": {
+      "scope": "device",
+      "description": "离开 Live 后原回合制实际录音可用",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "legacySubmissionReturns": {
+      "scope": "device",
+      "description": "原回合制提交获得真实评分/回复",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    },
+    "legacyTtsNoInstructionPrefix": {
+      "scope": "device",
+      "description": "原回合制实际播放示范/回复语音，没有朗读指令前缀（#103 回归）",
+      "kind": "unverified",
+      "observer": "",
+      "observedAt": "",
+      "method": "",
+      "sourceFiles": []
+    }
+  },
+  "note": "未测量：null 表示未知，绝不是 false。按真实同 Attempt 原始证据填写，保留人工/设备/单测来源区别。"
+}
