@@ -11,6 +11,33 @@ internal const val KEY_CUSTOM_API_KEY = "custom_ai_studio_api_key"
 internal const val KEY_ROUTE_MODE = "ai_route_mode"
 internal const val KEY_ROUTE_DEFAULT_MIGRATED_V1 = "route_default_migrated_v1"
 internal const val KEY_PUBLIC_KEY_ONBOARDING_DISMISSED = "public_key_onboarding_dismissed"
+internal const val KEY_LIVE_ENGINE = "live_engine"
+internal const val KEY_GPT_LIVE_BASE_URL = "gpt_live_base_url"
+internal const val KEY_GPT_LIVE_API_KEY = "gpt_live_api_key"
+
+/** 实时对话引擎：Gemini Live（Firebase）或 GPT Live（经 CPA 中继的 Realtime）。 */
+enum class LiveEngine(val code: String, val labelZh: String) {
+    GEMINI("GEMINI", "Gemini Live"),
+    GPT("GPT", "GPT Live");
+
+    companion object {
+        fun fromCode(raw: String?): LiveEngine = entries.firstOrNull { it.code == raw } ?: GEMINI
+    }
+}
+
+/**
+ * GPT Live 的 CPA 连接配置（BYOK 自填）。只存本机 SharedPreferences，
+ * 绝不进 UserSettings（Firestore 同步会上云）。
+ */
+data class GptLiveConfig(
+    val engine: LiveEngine = LiveEngine.GEMINI,
+    val baseUrl: String = "",
+    val hasApiKey: Boolean = false,
+    val maskedKeyPreview: String = ""
+) {
+    val isReady: Boolean
+        get() = baseUrl.isNotBlank() && hasApiKey
+}
 
 enum class AiRouteMode(val code: String, val labelZh: String, val badgeLabel: String) {
     FIREBASE_AI_LOGIC("FIREBASE_AI_LOGIC", "Firebase AI（自用推荐 · 授权登录）", "自用推荐"),
@@ -56,6 +83,9 @@ class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
     private val _publicKeyOnboardingDismissed: MutableStateFlow<Boolean>
     val publicKeyOnboardingDismissed: StateFlow<Boolean>
 
+    private val _gptLiveConfig: MutableStateFlow<GptLiveConfig>
+    val gptLiveConfig: StateFlow<GptLiveConfig>
+
     init {
         migrateDefaultRouteIfNeeded()
         _state = MutableStateFlow(readCurrentState())
@@ -64,6 +94,49 @@ class ApiKeyStore internal constructor(private val prefs: SharedPreferences) {
             prefs.getBoolean(KEY_PUBLIC_KEY_ONBOARDING_DISMISSED, false)
         )
         publicKeyOnboardingDismissed = _publicKeyOnboardingDismissed.asStateFlow()
+        _gptLiveConfig = MutableStateFlow(readGptLiveConfig())
+        gptLiveConfig = _gptLiveConfig.asStateFlow()
+    }
+
+    fun setLiveEngine(engine: LiveEngine) {
+        prefs.edit()
+            .putString(KEY_LIVE_ENGINE, engine.code)
+            .apply()
+        _gptLiveConfig.value = readGptLiveConfig()
+    }
+
+    fun saveGptLiveConnection(baseUrl: String, apiKey: String) {
+        val editor = prefs.edit()
+            .putString(KEY_GPT_LIVE_BASE_URL, baseUrl.trim().trimEnd('/'))
+        val cleanedKey = apiKey.trim()
+        if (cleanedKey.isNotEmpty()) {
+            editor.putString(KEY_GPT_LIVE_API_KEY, cleanedKey)
+        }
+        editor.apply()
+        _gptLiveConfig.value = readGptLiveConfig()
+    }
+
+    fun clearGptLiveApiKey() {
+        prefs.edit()
+            .remove(KEY_GPT_LIVE_API_KEY)
+            .apply()
+        _gptLiveConfig.value = readGptLiveConfig()
+    }
+
+    /** Raw CPA key for the GPT Live connector only; never log or sync this value. */
+    fun getGptLiveApiKey(): String? {
+        val raw = prefs.getString(KEY_GPT_LIVE_API_KEY, null)?.trim().orEmpty()
+        return raw.ifEmpty { null }
+    }
+
+    private fun readGptLiveConfig(): GptLiveConfig {
+        val key = getGptLiveApiKey()
+        return GptLiveConfig(
+            engine = LiveEngine.fromCode(prefs.getString(KEY_LIVE_ENGINE, null)),
+            baseUrl = prefs.getString(KEY_GPT_LIVE_BASE_URL, null)?.trim().orEmpty(),
+            hasApiKey = key != null,
+            maskedKeyPreview = maskKey(key)
+        )
     }
 
     private fun migrateDefaultRouteIfNeeded() {

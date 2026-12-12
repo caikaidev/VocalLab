@@ -3,8 +3,10 @@ package im.kaiye.vocalab.ui
 import android.annotation.SuppressLint
 import android.util.Log
 import im.kaiye.vocalab.core.AiRouteMode
+import im.kaiye.vocalab.core.LiveEngine
 import im.kaiye.vocalab.core.MonthlyCostCapExceededException
 import im.kaiye.vocalab.core.MonthlyCostCapGuard
+import im.kaiye.vocalab.data.ai.GPT_LIVE_MODEL
 import im.kaiye.vocalab.data.ai.LIVE_FALLBACK_MODEL
 import im.kaiye.vocalab.data.ai.LIVE_FIREBASE_ONLY_MESSAGE
 import im.kaiye.vocalab.data.ai.LIVE_MAX_DURATION_SECONDS
@@ -18,6 +20,7 @@ import im.kaiye.vocalab.data.ai.buildLiveSystemInstruction
 import im.kaiye.vocalab.data.ai.clampLiveDurationSeconds
 import im.kaiye.vocalab.data.ai.estimateLiveSessionUsage
 import im.kaiye.vocalab.data.ai.formatLiveConnectionFailureMessage
+import im.kaiye.vocalab.data.ai.gptLiveVoiceNameForAccent
 import im.kaiye.vocalab.data.ai.hasReviewableUserTranscript
 import im.kaiye.vocalab.data.ai.isLiveDurationCapReached
 import im.kaiye.vocalab.data.ai.isLiveRouteSupported
@@ -169,6 +172,8 @@ class LiveDialogueController(
     private val recordUsage: (TokenUsageResult) -> Unit,
     private val onAiFailureSideEffects: (Throwable) -> Unit,
     private val connector: LiveSessionConnector = FirebaseLiveSessionConnector(),
+    private val liveEngineProvider: () -> LiveEngine = { LiveEngine.GEMINI },
+    private val gptConnector: LiveSessionConnector? = null,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val maxDurationSeconds: Int = LIVE_MAX_DURATION_SECONDS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -179,6 +184,7 @@ class LiveDialogueController(
 
     private var sessionGeneration: Long = 0L
     private var activeHandle: LiveSessionHandle? = null
+    private var activeEngine: LiveEngine = LiveEngine.GEMINI
     private var activeSettings: UserSettings? = null
     private var sessionStartedAtMillis: Long = 0L
     private var connectJob: Job? = null
@@ -210,27 +216,31 @@ class LiveDialogueController(
     fun start(settings: UserSettings) {
         val generation: Long
         val scenario: DialogueScenario
+        val engine = liveEngineProvider()
         synchronized(lock) {
             if (_state.value.isBusy || connectJob?.isActive == true) {
                 return
             }
-            if (!isLiveRouteSupported(routeModeProvider())) {
-                _state.value = _state.value.copy(
-                    status = LiveSessionStatus.ERROR,
-                    statusDetailZh = "路线不可用",
-                    errorMessage = LIVE_FIREBASE_ONLY_MESSAGE
-                )
-                return
-            }
-            try {
-                costCapGuard.requireWithinCap()
-            } catch (e: MonthlyCostCapExceededException) {
-                _state.value = _state.value.copy(
-                    status = LiveSessionStatus.ERROR,
-                    statusDetailZh = "月度费用已达上限",
-                    errorMessage = e.message ?: "本月已达费用上限，无法开启实时对话"
-                )
-                return
+            // GPT Live 走订阅额度：不查 Firebase 路线，也不走月度费用守卫。
+            if (engine == LiveEngine.GEMINI) {
+                if (!isLiveRouteSupported(routeModeProvider())) {
+                    _state.value = _state.value.copy(
+                        status = LiveSessionStatus.ERROR,
+                        statusDetailZh = "路线不可用",
+                        errorMessage = LIVE_FIREBASE_ONLY_MESSAGE
+                    )
+                    return
+                }
+                try {
+                    costCapGuard.requireWithinCap()
+                } catch (e: MonthlyCostCapExceededException) {
+                    _state.value = _state.value.copy(
+                        status = LiveSessionStatus.ERROR,
+                        statusDetailZh = "月度费用已达上限",
+                        errorMessage = e.message ?: "本月已达费用上限，无法开启实时对话"
+                    )
+                    return
+                }
             }
 
             reviewJob?.cancel()
@@ -241,12 +251,13 @@ class LiveDialogueController(
 
             generation = ++sessionGeneration
             scenario = _state.value.selectedScenario
+            activeEngine = engine
             activeSettings = settings
             sessionStartedAtMillis = 0L
 
             _state.value = _state.value.copy(
                 status = LiveSessionStatus.CONNECTING,
-                statusDetailZh = "正在连接 $LIVE_MODEL…",
+                statusDetailZh = "正在连接 ${if (engine == LiveEngine.GPT) GPT_LIVE_MODEL else LIVE_MODEL}…",
                 connectedModelName = null,
                 elapsedSeconds = 0,
                 endedByDurationCap = false,
@@ -257,15 +268,27 @@ class LiveDialogueController(
             )
         }
 
-        val voiceName = liveVoiceNameForAccent(settings.accentEnum)
+        val voiceName = if (engine == LiveEngine.GPT) {
+            gptLiveVoiceNameForAccent(settings.accentEnum)
+        } else {
+            liveVoiceNameForAccent(settings.accentEnum)
+        }
         val systemInstruction = buildLiveSystemInstruction(scenario, settings.accentEnum)
 
         val job = scope.launch {
-            val result = connectWithFailover(
-                generation = generation,
-                systemInstruction = systemInstruction,
-                voiceName = voiceName
-            )
+            val result = if (engine == LiveEngine.GPT) {
+                connectGptLive(
+                    generation = generation,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName
+                )
+            } else {
+                connectWithFailover(
+                    generation = generation,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName
+                )
+            }
             if (result == null) return@launch
 
             val (handle, connectedModel) = result
@@ -303,6 +326,60 @@ class LiveDialogueController(
             } else {
                 job.cancel()
             }
+        }
+    }
+
+    private suspend fun connectGptLive(
+        generation: Long,
+        systemInstruction: String,
+        voiceName: String
+    ): Pair<LiveSessionHandle, String>? {
+        val onTranscript: (String?, String?) -> Unit = { inputText, outputText ->
+            handleTranscriptChunk(generation, inputText, outputText)
+        }
+        val activeConnector = gptConnector
+        if (activeConnector == null) {
+            synchronized(lock) {
+                if (sessionGeneration == generation) {
+                    connectJob = null
+                    _state.value = _state.value.copy(
+                        status = LiveSessionStatus.ERROR,
+                        statusDetailZh = "连接失败",
+                        connectedModelName = null,
+                        errorMessage = "GPT Live 连接器未初始化。"
+                    )
+                }
+            }
+            return null
+        }
+        return try {
+            val handle = withContext(ioDispatcher) {
+                activeConnector.connectAndStart(
+                    modelName = GPT_LIVE_MODEL,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName,
+                    onTranscript = onTranscript
+                )
+            }
+            handle to GPT_LIVE_MODEL
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "GPT Live connect failed", e)
+            synchronized(lock) {
+                if (sessionGeneration == generation) {
+                    connectJob = null
+                    val reason = e.localizedMessage?.trim().orEmpty()
+                        .ifBlank { e.javaClass.simpleName }
+                    _state.value = _state.value.copy(
+                        status = LiveSessionStatus.ERROR,
+                        statusDetailZh = "连接失败",
+                        connectedModelName = null,
+                        errorMessage = "GPT Live 连接失败：$reason"
+                    )
+                }
+            }
+            null
         }
     }
 
@@ -488,7 +565,9 @@ class LiveDialogueController(
                     durationSeconds = finalElapsedSeconds,
                     modelName = modelUsed,
                     scenarioTitleZh = scenario.titleZh,
-                    settings = settingsSnapshot
+                    settings = settingsSnapshot,
+                    labelPrefixZh = if (activeEngine == LiveEngine.GPT) "GPT Live 实时对话" else "实时对话",
+                    zeroCost = activeEngine == LiveEngine.GPT
                 )
                 usageToRecord = usage
                 val usageSummaryZh =
@@ -641,9 +720,12 @@ class LiveDialogueController(
                 )
                 estimateLiveSessionUsage(
                     durationSeconds = elapsed,
-                    modelName = current.connectedModelName ?: LIVE_MODEL,
+                    modelName = current.connectedModelName
+                        ?: if (activeEngine == LiveEngine.GPT) GPT_LIVE_MODEL else LIVE_MODEL,
                     scenarioTitleZh = current.selectedScenario.titleZh,
-                    settings = activeSettings ?: UserSettings()
+                    settings = activeSettings ?: UserSettings(),
+                    labelPrefixZh = if (activeEngine == LiveEngine.GPT) "GPT Live 实时对话" else "实时对话",
+                    zeroCost = activeEngine == LiveEngine.GPT
                 )
             } else {
                 null

@@ -55,12 +55,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.BuildConfig
 import im.kaiye.vocalab.core.AiRouteMode
 import im.kaiye.vocalab.core.ApiConnectionState
+import im.kaiye.vocalab.core.GptLiveConfig
+import im.kaiye.vocalab.core.LiveEngine
 import im.kaiye.vocalab.core.AppThemeMode
 import im.kaiye.vocalab.core.DEFAULT_MONTHLY_COST_CAP_USD
 import im.kaiye.vocalab.core.RelayBaseUrlValidation
@@ -108,6 +111,7 @@ fun SettingsScreen(
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val apiConnection by viewModel.apiConnectionState.collectAsStateWithLifecycle()
+    val gptLiveConfig by viewModel.gptLiveConfigState.collectAsStateWithLifecycle()
     val serviceProfiles by viewModel.serviceProfiles.collectAsStateWithLifecycle()
     val keyTestState by viewModel.apiKeyTestState.collectAsStateWithLifecycle()
     val textProfileTestState by viewModel.textProfileTestState.collectAsStateWithLifecycle()
@@ -140,6 +144,12 @@ fun SettingsScreen(
         onRetryCloudSync = { viewModel.retryCloudSync() },
         onResetApiKeyTestState = { viewModel.resetApiKeyTestState() },
         onSelectRouteMode = { viewModel.selectAiRouteMode(it) },
+        gptLiveConfig = gptLiveConfig,
+        onSelectLiveEngine = { viewModel.selectLiveEngine(it) },
+        onSaveGptLiveConnection = { baseUrl, apiKey ->
+            viewModel.saveGptLiveConnection(baseUrl, apiKey)
+        },
+        onClearGptLiveApiKey = { viewModel.clearGptLiveApiKey() },
         onSaveInAppKey = { viewModel.saveInAppApiKey(it) },
         onClearInAppKey = { viewModel.clearInAppApiKey() },
         onVerifyKey = { viewModel.verifyApiKey(it) },
@@ -195,6 +205,10 @@ internal fun SettingsScreenContent(
     onRetryCloudSync: () -> Unit,
     onResetApiKeyTestState: () -> Unit,
     onSelectRouteMode: (AiRouteMode) -> Unit,
+    gptLiveConfig: GptLiveConfig = GptLiveConfig(),
+    onSelectLiveEngine: (LiveEngine) -> Unit = {},
+    onSaveGptLiveConnection: (String, String) -> Unit = { _, _ -> },
+    onClearGptLiveApiKey: () -> Unit = {},
     onSaveInAppKey: (String) -> Unit,
     onClearInAppKey: () -> Unit,
     onVerifyKey: (String?) -> Unit,
@@ -711,6 +725,106 @@ internal fun SettingsScreenContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "实时对话引擎",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            SingleChoiceSegmentedButtonRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("live_engine_toggle_row")
+                            ) {
+                                LiveEngine.entries.forEachIndexed { idx, engine ->
+                                    SegmentedButton(
+                                        selected = gptLiveConfig.engine == engine,
+                                        onClick = { onSelectLiveEngine(engine) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = idx,
+                                            count = LiveEngine.entries.size
+                                        ),
+                                        modifier = Modifier.testTag("live_engine_option_${engine.code}")
+                                    ) {
+                                        Text(
+                                            text = engine.labelZh,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Gemini Live 走 Firebase 路线并计入月度费用；GPT Live 经自有 CPA 中继走 ChatGPT 订阅额度，不计费用。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (gptLiveConfig.engine == LiveEngine.GPT) {
+                                var gptBaseUrlInput by remember(gptLiveConfig.baseUrl) {
+                                    mutableStateOf(gptLiveConfig.baseUrl)
+                                }
+                                var gptApiKeyInput by remember { mutableStateOf("") }
+                                OutlinedTextField(
+                                    value = gptBaseUrlInput,
+                                    onValueChange = { gptBaseUrlInput = it },
+                                    label = { Text("CPA 地址") },
+                                    placeholder = { Text("https://ai.example.com") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("gpt_live_base_url_input")
+                                )
+                                OutlinedTextField(
+                                    value = gptApiKeyInput,
+                                    onValueChange = { gptApiKeyInput = it },
+                                    label = {
+                                        Text(
+                                            if (gptLiveConfig.hasApiKey) {
+                                                "CPA Key（已保存 ${gptLiveConfig.maskedKeyPreview}，留空不改）"
+                                            } else {
+                                                "CPA Key"
+                                            }
+                                        )
+                                    },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("gpt_live_api_key_input")
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onSaveGptLiveConnection(gptBaseUrlInput, gptApiKeyInput)
+                                            gptApiKeyInput = ""
+                                        },
+                                        modifier = Modifier.testTag("gpt_live_save_button")
+                                    ) {
+                                        Text("保存 GPT Live 连接")
+                                    }
+                                    if (gptLiveConfig.hasApiKey) {
+                                        OutlinedButton(
+                                            onClick = onClearGptLiveApiKey,
+                                            modifier = Modifier.testTag("gpt_live_clear_key_button")
+                                        ) {
+                                            Text("清除 Key")
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "地址与 Key 只保存在本机，不同步云端。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
