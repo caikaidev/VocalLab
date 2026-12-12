@@ -13,6 +13,12 @@ import kotlin.math.roundToLong
 const val LIVE_MODEL = "gemini-3.8-live"
 const val LIVE_FALLBACK_MODEL = "gemini-3.1-flash-live-preview"
 
+/** GPT Live 经 CPA Codex 中继的 Realtime 模型（WebSocket 路径；gpt-live-1-codex 为 WebRTC 专用不可用）。 */
+const val GPT_LIVE_MODEL = "gpt-realtime-2.1"
+
+const val GPT_LIVE_NOT_CONFIGURED_MESSAGE =
+    "GPT Live 尚未配置，请到「设置 → 实时对话引擎」填写 CPA 地址与 Key 后使用。"
+
 /** Single live session hard duration cap: 10 minutes (also matches Firestore audioSeconds <= 600.0). */
 const val LIVE_MAX_DURATION_SECONDS = 600
 
@@ -64,6 +70,10 @@ fun isLiveRouteSupported(routeMode: AiRouteMode): Boolean =
 fun liveVoiceNameForAccent(accent: AccentType): String =
     if (accent == AccentType.UK) "Aoede" else "Kore"
 
+/** GPT Realtime voice mapping: US -> marin, UK -> cedar. */
+fun gptLiveVoiceNameForAccent(accent: AccentType): String =
+    if (accent == AccentType.UK) "cedar" else "marin"
+
 fun clampLiveDurationSeconds(
     elapsedSeconds: Int,
     maxSeconds: Int = LIVE_MAX_DURATION_SECONDS
@@ -89,11 +99,13 @@ fun estimateLiveSessionUsage(
     durationSeconds: Int,
     modelName: String,
     scenarioTitleZh: String,
-    settings: UserSettings
+    settings: UserSettings,
+    labelPrefixZh: String = "实时对话",
+    zeroCost: Boolean = false
 ): TokenUsageResult {
     val clampedSeconds = clampLiveDurationSeconds(durationSeconds, LIVE_MAX_DURATION_SECONDS)
     val cleanModel = modelName.trim().ifBlank { LIVE_MODEL }.take(80)
-    val cleanLabel = "实时对话 · ${scenarioTitleZh.trim().ifBlank { "自由对话" }}".take(120)
+    val cleanLabel = "$labelPrefixZh · ${scenarioTitleZh.trim().ifBlank { "自由对话" }}".take(120)
     if (clampedSeconds <= 0) {
         return TokenUsageResult(
             operation = UsageOperation.DIALOGUE_TURN,
@@ -112,12 +124,17 @@ fun estimateLiveSessionUsage(
     val promptTokens = (minutes * LIVE_ESTIMATED_INPUT_TOKENS_PER_MINUTE).roundToLong().coerceAtLeast(1L)
     val candidatesTokens = (minutes * LIVE_ESTIMATED_OUTPUT_TOKENS_PER_MINUTE).roundToLong().coerceAtLeast(1L)
     val totalTokens = promptTokens + candidatesTokens
-    val costUsd = settings.calculateCostUsd(
-        operation = UsageOperation.DIALOGUE_TURN,
-        promptTokens = promptTokens,
-        candidatesTokens = candidatesTokens,
-        thoughtsTokens = 0L
-    )
+    // GPT Live 走订阅额度、边际成本为 0：仍按时长估算 token 记账，但 cost 记 0。
+    val costUsd = if (zeroCost) {
+        0.0
+    } else {
+        settings.calculateCostUsd(
+            operation = UsageOperation.DIALOGUE_TURN,
+            promptTokens = promptTokens,
+            candidatesTokens = candidatesTokens,
+            thoughtsTokens = 0L
+        )
+    }
 
     return TokenUsageResult(
         operation = UsageOperation.DIALOGUE_TURN,

@@ -184,4 +184,27 @@ class LiveDialogueLogicTest {
         assertEquals("S1", items.first().originalSentence)
         assertEquals("S5", items.last().originalSentence)
     }
+
+    @Test
+    fun `gpt live usage estimate keeps tokens but zero cost with gpt label`() {
+        val usage = estimateLiveSessionUsage(
+            durationSeconds = 120,
+            modelName = GPT_LIVE_MODEL,
+            scenarioTitleZh = "咖啡店点单",
+            settings = UserSettings(),
+            labelPrefixZh = "GPT Live 实时对话",
+            zeroCost = true
+        )
+        assertEquals(GPT_LIVE_MODEL, usage.modelName)
+        assertEquals(0.0, usage.costUsd, 0.0)
+        assertTrue(usage.totalTokens > 0)
+        assertTrue(usage.label.startsWith("GPT Live 实时对话"))
+        assertEquals(120.0, usage.audioSeconds, 0.0)
+    }
+
+    @Test
+    fun `gpt live voice mapping follows accent`() {
+        assertEquals("marin", gptLiveVoiceNameForAccent(AccentType.US))
+        assertEquals("cedar", gptLiveVoiceNameForAccent(AccentType.UK))
+    }
 }

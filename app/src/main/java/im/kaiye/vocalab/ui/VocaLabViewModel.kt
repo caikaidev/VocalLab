@@ -11,7 +11,9 @@ import im.kaiye.vocalab.core.AiRouteMode
 import im.kaiye.vocalab.core.ApiConnectionState
 import im.kaiye.vocalab.core.ApiKeyStore
 import im.kaiye.vocalab.core.FluencyDrillStore
+import im.kaiye.vocalab.core.GptLiveConfig
 import im.kaiye.vocalab.core.ImportedPhraseStore
+import im.kaiye.vocalab.core.LiveEngine
 import im.kaiye.vocalab.core.MonthlyCostCapCheckResult
 import im.kaiye.vocalab.core.MonthlyCostCapExceededException
 import im.kaiye.vocalab.core.MonthlyCostCapGuard
@@ -48,6 +50,7 @@ import im.kaiye.vocalab.data.ai.CfRelayTtsClient
 import im.kaiye.vocalab.data.ai.DEFAULT_CF_AUDIO_CONTENT_TYPE
 import im.kaiye.vocalab.data.ai.DialogueEvaluationResult
 import im.kaiye.vocalab.data.ai.GeminiAiService
+import im.kaiye.vocalab.data.ai.GPT_LIVE_NOT_CONFIGURED_MESSAGE
 import im.kaiye.vocalab.data.ai.LIVE_FIREBASE_ONLY_MESSAGE
 import im.kaiye.vocalab.data.ai.SynthesizedSpeech
 import im.kaiye.vocalab.data.ai.WordLookupResult
@@ -327,6 +330,7 @@ class VocaLabViewModel(
     val syncRetrying: StateFlow<Boolean> = _syncRetrying.asStateFlow()
 
     val apiConnectionState: StateFlow<ApiConnectionState> = apiKeyStore.state
+    val gptLiveConfigState: StateFlow<GptLiveConfig> = apiKeyStore.gptLiveConfig
     val serviceProfiles: StateFlow<ServiceProfilesConfig> = serviceProfileStore.config
     val publicKeyOnboardingDismissed: StateFlow<Boolean> = apiKeyStore.publicKeyOnboardingDismissed
     val monthlyCostCapUsd: StateFlow<Double> = monthlyCostCapStore.capUsd
@@ -817,7 +821,19 @@ class VocaLabViewModel(
             )
         },
         recordUsage = { usage -> recordUsageAsync(usage) },
-        onAiFailureSideEffects = { error -> handleAiFailureSideEffects(error) }
+        onAiFailureSideEffects = { error -> handleAiFailureSideEffects(error) },
+        liveEngineProvider = { apiKeyStore.gptLiveConfig.value.engine },
+        gptConnector = GptLiveSessionConnector(
+            connectionProvider = {
+                val config = apiKeyStore.gptLiveConfig.value
+                val key = apiKeyStore.getGptLiveApiKey()
+                if (config.baseUrl.isBlank() || key.isNullOrBlank()) {
+                    null
+                } else {
+                    GptLiveConnection(baseUrl = config.baseUrl, apiKey = key)
+                }
+            }
+        )
     )
     val liveDialogueState: StateFlow<LiveDialogueUiState> = liveDialogueController.state
 
@@ -2714,9 +2730,23 @@ class VocaLabViewModel(
 
     // --- Live Real-time Dialogue ---
 
+    /** 返回不可用原因；null 表示当前引擎可开启实时对话。 */
+    private fun liveDialogueBlockReason(): String? {
+        val config = apiKeyStore.gptLiveConfig.value
+        return when (config.engine) {
+            LiveEngine.GPT -> if (config.isReady) null else GPT_LIVE_NOT_CONFIGURED_MESSAGE
+            LiveEngine.GEMINI -> if (isLiveRouteSupported(apiKeyStore.state.value.routeMode)) {
+                null
+            } else {
+                LIVE_FIREBASE_ONLY_MESSAGE
+            }
+        }
+    }
+
     fun openLiveDialogue() {
-        if (!isLiveRouteSupported(apiKeyStore.state.value.routeMode)) {
-            _toastMessage.value = LIVE_FIREBASE_ONLY_MESSAGE
+        val blockReason = liveDialogueBlockReason()
+        if (blockReason != null) {
+            _toastMessage.value = blockReason
             return
         }
         player.stop()
@@ -2733,8 +2763,9 @@ class VocaLabViewModel(
     }
 
     fun startLiveDialogue() {
-        if (!isLiveRouteSupported(apiKeyStore.state.value.routeMode)) {
-            _toastMessage.value = LIVE_FIREBASE_ONLY_MESSAGE
+        val blockReason = liveDialogueBlockReason()
+        if (blockReason != null) {
+            _toastMessage.value = blockReason
             return
         }
         if (_accentRecordingActive.value || _drillRecordingActive.value || _dialogueRecordingActive.value) {
@@ -3423,6 +3454,21 @@ class VocaLabViewModel(
         }
         apiKeyStore.setRouteMode(mode)
         _toastMessage.value = "已切换至：${mode.badgeLabel}"
+    }
+
+    fun selectLiveEngine(engine: LiveEngine) {
+        apiKeyStore.setLiveEngine(engine)
+        _toastMessage.value = "实时对话引擎已切换至：${engine.labelZh}"
+    }
+
+    fun saveGptLiveConnection(baseUrl: String, apiKey: String) {
+        apiKeyStore.saveGptLiveConnection(baseUrl, apiKey)
+        _toastMessage.value = "GPT Live 连接已在本机保存"
+    }
+
+    fun clearGptLiveApiKey() {
+        apiKeyStore.clearGptLiveApiKey()
+        _toastMessage.value = "已清除本机保存的 CPA Key"
     }
 
     fun saveInAppApiKey(rawKey: String) {

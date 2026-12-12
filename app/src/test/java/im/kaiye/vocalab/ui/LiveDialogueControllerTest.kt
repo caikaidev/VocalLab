@@ -1,7 +1,9 @@
 package im.kaiye.vocalab.ui
 
 import im.kaiye.vocalab.core.AiRouteMode
+import im.kaiye.vocalab.core.LiveEngine
 import im.kaiye.vocalab.core.MonthlyCostCapGuard
+import im.kaiye.vocalab.data.ai.GPT_LIVE_MODEL
 import im.kaiye.vocalab.data.ai.LIVE_FALLBACK_MODEL
 import im.kaiye.vocalab.data.ai.LIVE_MODEL
 import im.kaiye.vocalab.data.ai.LiveDialogueReviewResult
@@ -306,5 +308,72 @@ class LiveDialogueControllerTest {
         assertEquals(1, ready.items.size)
         assertEquals(2, recordedUsages.size)
         assertFalse(controller.state.value.isBusy)
+    }
+
+    @Test
+    fun `gpt engine bypasses firebase route and cost cap and records zero cost usage`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val recordedUsages = mutableListOf<TokenUsageResult>()
+        var gptConnectCalls = 0
+        var gptModelName: String? = null
+        var gptVoiceName: String? = null
+        val handle = FakeSessionHandle()
+
+        val controller = LiveDialogueController(
+            scope = backgroundScope,
+            // 费用上限为 0：Gemini 引擎会被守卫拦下，GPT 引擎应直接放行。
+            costCapGuard = MonthlyCostCapGuard(capProvider = { 0.0 }),
+            routeModeProvider = { AiRouteMode.AI_STUDIO_KEY },
+            reviewTranscript = { _, _, _, _ -> error("Should not be called without user transcript") },
+            recordUsage = { recordedUsages.add(it) },
+            onAiFailureSideEffects = {},
+            connector = object : LiveSessionConnector {
+                override suspend fun connectAndStart(
+                    modelName: String,
+                    systemInstruction: String,
+                    voiceName: String,
+                    onTranscript: (String?, String?) -> Unit
+                ): LiveSessionHandle = error("Gemini connector must not be used for GPT engine")
+            },
+            liveEngineProvider = { LiveEngine.GPT },
+            gptConnector = object : LiveSessionConnector {
+                override suspend fun connectAndStart(
+                    modelName: String,
+                    systemInstruction: String,
+                    voiceName: String,
+                    onTranscript: (String?, String?) -> Unit
+                ): LiveSessionHandle {
+                    gptConnectCalls += 1
+                    gptModelName = modelName
+                    gptVoiceName = voiceName
+                    return handle
+                }
+            },
+            clockMillis = { testScheduler.currentTime },
+            ioDispatcher = dispatcher,
+            initialScenario = scenario
+        )
+
+        controller.start(UserSettings())
+        advanceUntilIdle()
+
+        assertEquals(LiveSessionStatus.ACTIVE, controller.state.value.status)
+        assertEquals(1, gptConnectCalls)
+        assertEquals(GPT_LIVE_MODEL, gptModelName)
+        assertEquals("marin", gptVoiceName)
+        assertEquals(GPT_LIVE_MODEL, controller.state.value.connectedModelName)
+
+        advanceTimeBy(3_000L)
+        runCurrent()
+        controller.endSession(reachedDurationCap = false, triggerReview = false)
+        advanceUntilIdle()
+
+        assertEquals(LiveSessionStatus.ENDED, controller.state.value.status)
+        assertEquals(1, handle.closeCalls)
+        assertEquals(1, recordedUsages.size)
+        val usage = recordedUsages.first()
+        assertEquals(GPT_LIVE_MODEL, usage.modelName)
+        assertEquals(0.0, usage.costUsd, 0.0)
+        assertTrue(usage.label.startsWith("GPT Live 实时对话"))
     }
 }
