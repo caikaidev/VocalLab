@@ -83,6 +83,7 @@ fun LiveDialogueScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.liveDialogueState.collectAsStateWithLifecycle()
+    LiveScreenAwake(uiState.isBusy)
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val scenarios = remember(CurriculumCatalog.scenarios) { CurriculumCatalog.scenarios }
     val accent = userSettings.accentEnum
@@ -111,10 +112,10 @@ fun LiveDialogueScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(uiState.transcript.size, uiState.transcript.lastOrNull()?.text?.length) {
+    LaunchedEffect(uiState.transcript.lastOrNull()?.id) {
         if (uiState.transcript.isNotEmpty() && uiState.status == LiveSessionStatus.ACTIVE) {
             val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIndex)
+            listState.scrollToItem(targetIndex)
         }
     }
 
@@ -935,5 +936,16 @@ private fun LiveReviewItemCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun LiveScreenAwake(busy: Boolean) {
+    if (!busy) return
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.lifecycle.compose.LifecycleResumeEffect(view) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onPauseOrDispose { view.keepScreenOn = previous }
     }
 }

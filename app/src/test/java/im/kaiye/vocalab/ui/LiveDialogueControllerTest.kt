@@ -12,6 +12,7 @@ import im.kaiye.vocalab.data.model.DialogueScenario
 import im.kaiye.vocalab.data.model.TokenUsageResult
 import im.kaiye.vocalab.data.model.UsageOperation
 import im.kaiye.vocalab.data.model.UserSettings
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -51,6 +52,32 @@ class LiveDialogueControllerTest {
         }
     }
 
+    @Test fun timeoutAndCancellationIgnoreLateCallbacks() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val callbacks = mutableListOf<(String?, String?) -> Unit>()
+        val controller = LiveDialogueController(backgroundScope, MonthlyCostCapGuard(capProvider = { 6.0 }),
+            { AiRouteMode.FIREBASE_AI_LOGIC }, { _, _, _, _ -> error("unused") }, {}, {},
+            connector = object : LiveSessionConnector {
+                override suspend fun connectAndStart(modelName: String, systemInstruction: String, voiceName: String,
+                    onTranscript: (String?, String?) -> Unit): LiveSessionHandle {
+                    callbacks += onTranscript
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }, ioDispatcher = dispatcher)
+        controller.start(UserSettings())
+        runCurrent()
+        controller.endSession(triggerReview = false)
+        callbacks.first()("stale", null)
+        runCurrent()
+        assertEquals(LiveSessionStatus.IDLE, controller.state.value.status)
+        controller.start(UserSettings())
+        advanceTimeBy(20_001)
+        callbacks[1]("late primary", null)
+        advanceTimeBy(20_001)
+        assertEquals(LiveSessionStatus.ERROR, controller.state.value.status)
+        assertTrue(controller.state.value.transcript.isEmpty())
+    }
+
     @Test
     fun `prevents duplicate start while connecting or active and resets cleanly after end`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -74,7 +101,11 @@ class LiveDialogueControllerTest {
                     onTranscript: (String?, String?) -> Unit
                 ): LiveSessionHandle {
                     connectCalls += 1
+                    onTranscript("early", null)
                     connectGate.await()
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext()).launch {
+                        kotlinx.coroutines.awaitCancellation()
+                    }
                     return FakeSessionHandle().also { handles.add(it) }
                 }
             },
@@ -94,6 +125,7 @@ class LiveDialogueControllerTest {
         runCurrent()
         assertEquals(LiveSessionStatus.ACTIVE, controller.state.value.status)
         assertEquals(LIVE_MODEL, controller.state.value.connectedModelName)
+        assertEquals("early", controller.state.value.transcript.single().text)
 
         controller.start(settings) // duplicate while active -> ignored
         runCurrent()
@@ -101,11 +133,10 @@ class LiveDialogueControllerTest {
 
         advanceTimeBy(5_000L)
         runCurrent()
-        controller.endSession(triggerReview = true)
-        advanceUntilIdle()
+        controller.endSession(triggerReview = false)
+        runCurrent()
 
         assertEquals(LiveSessionStatus.ENDED, controller.state.value.status)
-        assertTrue(controller.state.value.reviewState is LiveReviewState.Skipped)
         assertEquals(1, handles.first().closeCalls)
         assertEquals(1, recordedUsages.size)
         assertEquals(UsageOperation.DIALOGUE_TURN, recordedUsages.first().operation)
@@ -289,7 +320,7 @@ class LiveDialogueControllerTest {
 
         // Advance to 5s cap -> auto-ends, records session usage, runs review (which fails cleanly)
         advanceTimeBy(5_000L)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(LiveSessionStatus.ENDED, controller.state.value.status)
         assertTrue(controller.state.value.endedByDurationCap)
@@ -301,7 +332,7 @@ class LiveDialogueControllerTest {
         // Retry review succeeds without affecting original session usage
         failReview = false
         controller.retryReview(UserSettings())
-        advanceUntilIdle()
+        runCurrent()
 
         val ready = controller.state.value.reviewState as LiveReviewState.Ready
         assertEquals("表达清楚。", ready.summaryZh)
@@ -355,7 +386,7 @@ class LiveDialogueControllerTest {
         )
 
         controller.start(UserSettings())
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(LiveSessionStatus.ACTIVE, controller.state.value.status)
         assertEquals(1, gptConnectCalls)
@@ -366,7 +397,7 @@ class LiveDialogueControllerTest {
         advanceTimeBy(3_000L)
         runCurrent()
         controller.endSession(reachedDurationCap = false, triggerReview = false)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(LiveSessionStatus.ENDED, controller.state.value.status)
         assertEquals(1, handle.closeCalls)

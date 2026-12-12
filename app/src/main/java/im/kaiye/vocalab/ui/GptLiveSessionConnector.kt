@@ -79,43 +79,38 @@ class GptLiveSessionConnector(
             .header("Authorization", "Bearer $ephemeralKey")
             .build()
 
-        withTimeout(CONNECT_TIMEOUT_MS) {
-            suspendCancellableCoroutine<Unit> { continuation ->
-                val listener = object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        handle.attach(webSocket)
-                        // 会话配置在签发密钥时已带入，再发一次 session.update 确保生效。
-                        webSocket.send(
-                            JSONObject()
-                                .put("type", "session.update")
-                                .put("session", sessionConfig)
-                                .toString()
-                        )
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-
-                    override fun onMessage(webSocket: WebSocket, text: String) {
-                        handle.onServerEvent(text)
-                    }
-
-                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        Log.w(TAG, "GPT Live websocket failure", t)
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                IllegalStateException("GPT Live 连接失败：${t.message ?: t.javaClass.simpleName}", t)
-                            )
-                        } else {
-                            handle.onTransportClosed()
-                        }
-                    }
-
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        handle.onTransportClosed()
-                    }
+        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                handle.attach(webSocket)
+                if (!webSocket.send(JSONObject().put("type", "session.update").put("session", sessionConfig).toString())) {
+                    ready.completeExceptionally(java.io.IOException("GPT Live 无法发送会话配置"))
                 }
-                val webSocket = httpClient.newWebSocket(request, listener)
-                continuation.invokeOnCancellation { webSocket.cancel() }
             }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                when (runCatching { JSONObject(text).optString("type") }.getOrNull()) {
+                    "session.updated" -> ready.complete(Unit)
+                    "error" -> if (!ready.isCompleted) ready.completeExceptionally(java.io.IOException("GPT Live 会话配置被拒绝"))
+                    else -> handle.onServerEvent(text)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                ready.completeExceptionally(java.io.IOException("GPT Live 连接中断", t))
+                handle.onTransportClosed()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                ready.completeExceptionally(java.io.IOException("GPT Live 会话已关闭"))
+                handle.onTransportClosed()
+            }
+        })
+        try {
+            withTimeout(CONNECT_TIMEOUT_MS) { ready.await() }
+        } catch (e: Throwable) {
+            socket.cancel()
+            throw e
         }
 
         try {
@@ -258,7 +253,7 @@ private class GptLiveSessionHandle(
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(minTrackBuffer, SAMPLE_RATE)) // ≥500ms
+            .setBufferSizeInBytes(maxOf(minTrackBuffer, SAMPLE_RATE * 2 / 10)) // device minimum or 100 ms of PCM16
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         audioTrack = track
@@ -277,7 +272,7 @@ private class GptLiveSessionHandle(
     }
 
     private fun recordLoop(record: AudioRecord) {
-        val chunk = ByteArray(SAMPLE_RATE / 5) // 100ms
+        val chunk = ByteArray(SAMPLE_RATE * 2 / 50) // mono PCM16, 20 ms per uplink frame
         while (!closed) {
             val read = try {
                 record.read(chunk, 0, chunk.size)

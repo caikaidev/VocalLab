@@ -53,6 +53,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -142,9 +144,7 @@ class FirebaseLiveSessionConnector : LiveSessionConnector {
                 text(systemInstruction)
             }
         )
-        val session = withTimeout(LIVE_CONNECT_TIMEOUT_MS) {
-            liveModel.connect()
-        }
+        val session = liveModel.connect()
         try {
             session.startAudioConversation(
                 functionCallHandler = null,
@@ -186,7 +186,7 @@ class LiveDialogueController(
     private var activeHandle: LiveSessionHandle? = null
     private var activeEngine: LiveEngine = LiveEngine.GEMINI
     private var activeSettings: UserSettings? = null
-    private var sessionStartedAtMillis: Long = 0L
+    private var sessionStartedAtMillis: Long = -1L
     private var connectJob: Job? = null
     private var timerJob: Job? = null
     private var reviewJob: Job? = null
@@ -253,7 +253,7 @@ class LiveDialogueController(
             scenario = _state.value.selectedScenario
             activeEngine = engine
             activeSettings = settings
-            sessionStartedAtMillis = 0L
+            sessionStartedAtMillis = -1L
 
             _state.value = _state.value.copy(
                 status = LiveSessionStatus.CONNECTING,
@@ -302,6 +302,7 @@ class LiveDialogueController(
                         status = LiveSessionStatus.ACTIVE,
                         statusDetailZh = "已连接 · 直接开口对话即可",
                         connectedModelName = connectedModel,
+                        transcript = transcriptAccumulator.snapshot(),
                         elapsedSeconds = 0,
                         errorMessage = null
                     )
@@ -329,14 +330,62 @@ class LiveDialogueController(
         }
     }
 
+    // Callbacks may arrive on the transport thread before connectAndStart returns.
+    // Give each model attempt its own identity so a failed primary cannot update its fallback.
+    private var connectionAttempt = 0L
+
+    private suspend fun openAttempt(
+        generation: Long,
+        transport: LiveSessionConnector,
+        model: String,
+        instruction: String,
+        voice: String
+    ): LiveSessionHandle {
+        val attempt = synchronized(lock) {
+            if (sessionGeneration != generation) throw CancellationException("Session ended")
+            transcriptAccumulator.clear()
+            ++connectionAttempt
+        }
+        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val owner = scope.launch(ioDispatcher) {
+            var handle: LiveSessionHandle? = null
+            try {
+                handle = transport.connectAndStart(model, instruction, voice) { input, output ->
+                    handleTranscriptChunk(generation, attempt, input, output)
+                }
+                // SDK audio jobs can be children of this coroutine for the entire call.
+                ready.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            } catch (e: Throwable) {
+                ready.completeExceptionally(e)
+                if (e is CancellationException) throw e
+            } finally {
+                withContext(NonCancellable) { handle?.close() }
+            }
+        }
+        owner.invokeOnCompletion { cause ->
+            if (cause != null) ready.completeExceptionally(cause)
+        }
+        try {
+            withTimeout(LIVE_CONNECT_TIMEOUT_MS) { ready.await() }
+        } catch (e: Throwable) {
+            owner.cancel()
+            if (e is kotlinx.coroutines.TimeoutCancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                throw java.io.IOException("Live 握手或音频启动超时", e)
+            }
+            throw e
+        }
+        return object : LiveSessionHandle {
+            override suspend fun close() { owner.cancelAndJoin() }
+        }
+    }
+
     private suspend fun connectGptLive(
         generation: Long,
         systemInstruction: String,
         voiceName: String
     ): Pair<LiveSessionHandle, String>? {
-        val onTranscript: (String?, String?) -> Unit = { inputText, outputText ->
-            handleTranscriptChunk(generation, inputText, outputText)
-        }
         val activeConnector = gptConnector
         if (activeConnector == null) {
             synchronized(lock) {
@@ -353,14 +402,7 @@ class LiveDialogueController(
             return null
         }
         return try {
-            val handle = withContext(ioDispatcher) {
-                activeConnector.connectAndStart(
-                    modelName = GPT_LIVE_MODEL,
-                    systemInstruction = systemInstruction,
-                    voiceName = voiceName,
-                    onTranscript = onTranscript
-                )
-            }
+            val handle = openAttempt(generation, activeConnector, GPT_LIVE_MODEL, systemInstruction, voiceName)
             handle to GPT_LIVE_MODEL
         } catch (e: CancellationException) {
             throw e
@@ -388,19 +430,9 @@ class LiveDialogueController(
         systemInstruction: String,
         voiceName: String
     ): Pair<LiveSessionHandle, String>? {
-        val onTranscript: (String?, String?) -> Unit = { inputText, outputText ->
-            handleTranscriptChunk(generation, inputText, outputText)
-        }
 
         val primaryError: Throwable = try {
-            val handle = withContext(ioDispatcher) {
-                connector.connectAndStart(
-                    modelName = LIVE_MODEL,
-                    systemInstruction = systemInstruction,
-                    voiceName = voiceName,
-                    onTranscript = onTranscript
-                )
-            }
+            val handle = openAttempt(generation, connector, LIVE_MODEL, systemInstruction, voiceName)
             return handle to LIVE_MODEL
         } catch (e: CancellationException) {
             throw e
@@ -422,14 +454,7 @@ class LiveDialogueController(
         if (!stillCurrent) return null
 
         return try {
-            val fallbackHandle = withContext(ioDispatcher) {
-                connector.connectAndStart(
-                    modelName = LIVE_FALLBACK_MODEL,
-                    systemInstruction = systemInstruction,
-                    voiceName = voiceName,
-                    onTranscript = onTranscript
-                )
-            }
+            val fallbackHandle = openAttempt(generation, connector, LIVE_FALLBACK_MODEL, systemInstruction, voiceName)
             fallbackHandle to LIVE_FALLBACK_MODEL
         } catch (e: CancellationException) {
             throw e
@@ -457,11 +482,12 @@ class LiveDialogueController(
 
     private fun handleTranscriptChunk(
         generation: Long,
+        attempt: Long,
         inputText: String?,
         outputText: String?
     ) {
         synchronized(lock) {
-            if (sessionGeneration != generation || _state.value.status != LiveSessionStatus.ACTIVE) {
+            if (sessionGeneration != generation || connectionAttempt != attempt || !_state.value.isBusy) {
                 return
             }
             var updated = _state.value.transcript
@@ -471,7 +497,7 @@ class LiveDialogueController(
             if (!outputText.isNullOrBlank()) {
                 updated = transcriptAccumulator.append(LiveSpeaker.MODEL, outputText)
             }
-            if (updated !== _state.value.transcript) {
+            if (_state.value.status == LiveSessionStatus.ACTIVE && updated !== _state.value.transcript) {
                 _state.value = _state.value.copy(transcript = updated)
             }
         }
@@ -507,7 +533,7 @@ class LiveDialogueController(
     }
 
     private fun computeElapsedSecondsLocked(): Int {
-        if (sessionStartedAtMillis <= 0L) return _state.value.elapsedSeconds
+        if (sessionStartedAtMillis < 0L) return _state.value.elapsedSeconds
         val deltaSec = ((clockMillis() - sessionStartedAtMillis) / 1_000L).toInt().coerceAtLeast(0)
         return maxOf(_state.value.elapsedSeconds, deltaSec)
     }
@@ -548,7 +574,7 @@ class LiveDialogueController(
             connectJob = null
             timerJob?.cancel()
             timerJob = null
-            sessionStartedAtMillis = 0L
+            sessionStartedAtMillis = -1L
 
             if (!wasActive) {
                 usageToRecord = null
@@ -737,7 +763,7 @@ class LiveDialogueController(
             timerJob = null
             reviewJob?.cancel()
             reviewJob = null
-            sessionStartedAtMillis = 0L
+            sessionStartedAtMillis = -1L
         }
 
         usageToRecord?.let(recordUsage)
