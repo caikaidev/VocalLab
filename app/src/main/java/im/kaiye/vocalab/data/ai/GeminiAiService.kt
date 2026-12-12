@@ -967,11 +967,9 @@ class GeminiAiService(
     ): SynthesizedSpeech {
         ensureWithinMonthlyCostCap()
         val voiceName = if (accent == AccentType.UK) "Aoede" else "Kore"
-        val promptText = if (accent == AccentType.UK) {
-            "Read aloud clearly in British English: $text"
-        } else {
-            "Read aloud clearly in American English: $text"
-        }
+        // Stable TTS models read instruction prefixes aloud; send raw text only.
+        // Accent is selected by voice (Aoede/Kore) above.
+        val promptText = text
 
         if (shouldUseDirectRoute(ServiceProfileType.TTS)) {
             val restAudio = directClient.synthesizeSpeechAudio(
