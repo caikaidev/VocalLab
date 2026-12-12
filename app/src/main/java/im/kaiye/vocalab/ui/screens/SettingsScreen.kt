@@ -758,7 +758,7 @@ internal fun SettingsScreenContent(
                                 }
                             }
                             Text(
-                                text = "Gemini Live 走 Firebase 路线并计入月度费用；GPT Live 经自有 CPA 中继走 ChatGPT 订阅额度，不计费用。",
+                                text = "Gemini Live 走 Firebase 路线并计入月度费用；GPT Live 走自有 CPA 中继，费用以上游为准，应用内不计费，不自动调用 Gemini 复盘。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -87,7 +87,9 @@ fun LiveDialogueScreen(
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val scenarios = remember(CurriculumCatalog.scenarios) { CurriculumCatalog.scenarios }
     val accent = userSettings.accentEnum
-    val voiceName = liveVoiceNameForAccent(accent)
+    val config by viewModel.gptLiveConfigState.collectAsStateWithLifecycle()
+    val isGpt = config.engine == im.kaiye.vocalab.core.LiveEngine.GPT
+    val voiceName = if (isGpt) im.kaiye.vocalab.data.ai.gptLiveVoiceNameForAccent(accent) else liveVoiceNameForAccent(accent)
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -304,7 +306,8 @@ fun LiveDialogueScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "• 单次最长 10 分钟，到时自动结束并按时长估算用量；结束后自动生成逐句复盘。",
+                                text = if (isGpt) "• GPT Live 最长 10 分钟。结束后可查看本次转写，不自动调用 Gemini 复盘。"
+                                else "• Gemini Live 最长 10 分钟。结束后自动用 Gemini 复盘转写，复盘另计用量。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -384,7 +387,7 @@ fun LiveDialogueScreen(
                                         LiveSessionStatus.ACTIVE -> if (nearDurationCap) {
                                             "剩余约 ${remainingSeconds}s · 将在 10:00 自动结束"
                                         } else {
-                                            "实时对话中 · 点击结束并生成复盘"
+                                            if (isGpt) "实时对话中 · 点击结束" else "实时对话中 · 点击结束并生成复盘"
                                         }
                                         LiveSessionStatus.ENDED -> "会话已结束 · 可随时再次开始"
                                         LiveSessionStatus.ERROR -> "连接未成功 · 可重试开始"
