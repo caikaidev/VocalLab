@@ -89,7 +89,7 @@ class GptLiveSessionConnector(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                when (runCatching { JSONObject(text).optString("type") }.getOrNull()) {
+                when (if (ready.isCompleted) null else runCatching { JSONObject(text).optString("type") }.getOrNull()) {
                     "session.updated" -> ready.complete(Unit)
                     "error" -> if (!ready.isCompleted) ready.completeExceptionally(java.io.IOException("GPT Live 会话配置被拒绝"))
                     else -> handle.onServerEvent(text)
