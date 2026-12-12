@@ -79,7 +79,29 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val REPORT_SHEET_INITIAL_HEIGHT_FRACTION = 0.80f
-private const val REPORT_SHEET_FLING_VELOCITY_THRESHOLD = 300f
+private const val REPORT_SHEET_FLING_VELOCITY_THRESHOLD = 150f
+private const val REPORT_SHEET_SNAP_TRAVEL_FRACTION = 0.20f
+
+internal fun resolveReportSheetTargetHeightPx(
+    currentHeightPx: Float,
+    initialHeightPx: Float,
+    fullHeightPx: Float,
+    velocityY: Float,
+    wasExpanded: Boolean
+): Float {
+    val travelPx = (fullHeightPx - initialHeightPx).coerceAtLeast(0f)
+    val snapThresholdPx = travelPx * REPORT_SHEET_SNAP_TRAVEL_FRACTION
+    return when {
+        velocityY < -REPORT_SHEET_FLING_VELOCITY_THRESHOLD -> fullHeightPx
+        velocityY > REPORT_SHEET_FLING_VELOCITY_THRESHOLD -> initialHeightPx
+        wasExpanded -> {
+            if (currentHeightPx <= fullHeightPx - snapThresholdPx) initialHeightPx else fullHeightPx
+        }
+        else -> {
+            if (currentHeightPx >= initialHeightPx + snapThresholdPx) fullHeightPx else initialHeightPx
+        }
+    }
+}
 
 enum class ReportPrimaryActionKind {
     NEXT_PHRASE,
@@ -987,10 +1009,14 @@ fun PronunciationReportBottomSheet(
             var currentHeightPx by remember(initialHeightPx, fullHeightPx) {
                 mutableFloatStateOf(initialHeightPx)
             }
+            var settledExpanded by remember(initialHeightPx, fullHeightPx) {
+                mutableStateOf(false)
+            }
             var snapJob by remember { mutableStateOf<Job?>(null) }
 
             fun animateHeightTo(targetPx: Float) {
                 snapJob?.cancel()
+                settledExpanded = targetPx >= fullHeightPx - 1f
                 val startPx = currentHeightPx
                 if (abs(targetPx - startPx) < 0.5f) {
                     currentHeightPx = targetPx
@@ -1007,28 +1033,38 @@ fun PronunciationReportBottomSheet(
             }
 
             fun settleHeight(velocityY: Float): Boolean {
-                if (currentHeightPx <= initialHeightPx + 1f || currentHeightPx >= fullHeightPx - 1f) {
+                if (currentHeightPx <= initialHeightPx + 1f) {
+                    settledExpanded = false
                     return false
                 }
-                val midpoint = (initialHeightPx + fullHeightPx) * 0.5f
-                val target = when {
-                    velocityY < -REPORT_SHEET_FLING_VELOCITY_THRESHOLD -> fullHeightPx
-                    velocityY > REPORT_SHEET_FLING_VELOCITY_THRESHOLD -> initialHeightPx
-                    currentHeightPx >= midpoint -> fullHeightPx
-                    else -> initialHeightPx
+                if (currentHeightPx >= fullHeightPx - 1f) {
+                    settledExpanded = true
+                    return false
                 }
+                val target = resolveReportSheetTargetHeightPx(
+                    currentHeightPx = currentHeightPx,
+                    initialHeightPx = initialHeightPx,
+                    fullHeightPx = fullHeightPx,
+                    velocityY = velocityY,
+                    wasExpanded = settledExpanded
+                )
                 animateHeightTo(target)
                 return true
             }
 
             val resizeNestedScrollConnection = remember(initialHeightPx, fullHeightPx) {
                 object : NestedScrollConnection {
+                    private var settledInPreFling = false
+
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                         if (available.y < 0f && currentHeightPx < fullHeightPx) {
                             snapJob?.cancel()
                             val desired = (currentHeightPx - available.y).coerceAtMost(fullHeightPx)
                             val consumed = desired - currentHeightPx
                             currentHeightPx = desired
+                            if (desired >= fullHeightPx - 1f) {
+                                settledExpanded = true
+                            }
                             return Offset(0f, -consumed)
                         }
                         return Offset.Zero
@@ -1044,17 +1080,24 @@ fun PronunciationReportBottomSheet(
                             val desired = (currentHeightPx - available.y).coerceAtLeast(initialHeightPx)
                             val shrunk = currentHeightPx - desired
                             currentHeightPx = desired
+                            if (desired <= initialHeightPx + 1f) {
+                                settledExpanded = false
+                            }
                             return Offset(0f, shrunk)
                         }
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        return if (settleHeight(available.y)) available else Velocity.Zero
+                        settledInPreFling = settleHeight(available.y)
+                        return if (settledInPreFling) available else Velocity.Zero
                     }
 
                     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                        settleHeight(available.y)
+                        if (!settledInPreFling) {
+                            settleHeight(available.y)
+                        }
+                        settledInPreFling = false
                         return Velocity.Zero
                     }
                 }

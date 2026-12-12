@@ -240,7 +240,7 @@ class DirectGeminiRestClientRelayTest {
         // 3. Gemini TTS -> TTS profile
         val ttsResult = restClient.synthesizeSpeechAudio(
             timeoutMs = 5_000L,
-            promptText = "Read aloud: hello"
+            promptText = "hello"
         )
         assertEquals("custom-tts-model-v2", ttsResult.modelName)
         assertEquals(
