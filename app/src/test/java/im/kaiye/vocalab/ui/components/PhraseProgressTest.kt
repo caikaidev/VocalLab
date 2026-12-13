@@ -323,6 +323,22 @@ class PhraseProgressTest {
         assertEquals(dailyPracticed, pickContinueLearningPhrase(extendedCatalog, progress))
     }
 
+    @Test fun localShadowingCountsWithoutGrade() {
+        val key = phrase1.englishText
+        val local = session(targetText = key, overall = 0, seconds = 20)
+            .copy(summaryFeedback = "【本地跟读 · 未评分】", transcript = "")
+        assertFalse(local.isGeminiAccentSession())
+        val first = computePhraseProgressMap(catalog, listOf(local)).getValue(key)
+        assertEquals(1, first.attemptCount)
+        assertNull(first.bestScore)
+        assertEquals(PhraseLearningState.UNLEARNED, first.state)
+        val graded = session(targetText = key, overall = 85, seconds = 10)
+        val combined = computePhraseProgressMap(catalog, listOf(graded, local)).getValue(key)
+        assertEquals(2, combined.attemptCount)
+        assertEquals(85, combined.bestScore)
+        assertEquals(computePhraseProgressMap(catalog, listOf(graded)).getValue(key).state, combined.state)
+    }
+
     private fun samplePhrase(id: String, level: PhraseLevel, englishText: String) = PracticePhrase(
         id = id,
         level = level,

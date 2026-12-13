@@ -1,0 +1,10 @@
+*.xcodeproj/
+DerivedData/
+GoogleService-Info.plist
+Generated/
+Local.xcconfig
+
+node_modules/
+fixture.json
+firebase.json
+firestore.rules

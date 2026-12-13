@@ -75,6 +75,7 @@ import im.kaiye.vocalab.ui.components.colorFor
 import im.kaiye.vocalab.ui.components.computeIntelligibility
 import im.kaiye.vocalab.ui.components.containerColorFor
 import im.kaiye.vocalab.ui.components.isCfTranscribeSession
+import im.kaiye.vocalab.ui.components.isLocalShadowing
 import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
@@ -344,9 +345,10 @@ private fun PracticeHistoryCard(
 ) {
     val semantic = LocalSemanticScoreColors.current
     val isCfSession = session.isCfTranscribeSession()
+    val localOnly = session.isLocalShadowing()
     val band = scoreBand(session.overallScore)
-    val bg = semantic.containerColorFor(band.tier)
-    val fg = semantic.colorFor(band.tier)
+    val bg = if (localOnly) MaterialTheme.colorScheme.surfaceVariant else semantic.containerColorFor(band.tier)
+    val fg = if (localOnly) MaterialTheme.colorScheme.onSurfaceVariant else semantic.colorFor(band.tier)
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
 
     Card(
@@ -374,7 +376,7 @@ private fun PracticeHistoryCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (isCfSession) "${session.overallScore}%" else "${session.overallScore}",
+                        text = if (localOnly) "—" else if (isCfSession) "${session.overallScore}%" else "${session.overallScore}",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
@@ -408,6 +410,7 @@ private fun PracticeHistoryCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         val badgeText = when {
+                            localOnly -> "未评分"
                             isCfSession -> "CF 识别"
                             session.mode == TYPING_MODE -> "打字"
                             session.mode == "DIALOGUE" -> "对话 · ${session.accent}"
@@ -470,9 +473,11 @@ private fun PracticeSessionDetailBottomSheet(
     val semantic = LocalSemanticScoreColors.current
     val isTypingSession = session.mode == TYPING_MODE
     val isCfSession = session.isCfTranscribeSession()
+    val localOnly = session.isLocalShadowing()
     val overallBand = scoreBand(session.overallScore)
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
     val modeLabel = when {
+        localOnly -> "本地跟读 · 未评分"
         isCfSession -> "临时模式 · CF 识别"
         session.mode == TYPING_MODE -> "打字练习"
         session.mode == "DIALOGUE" -> "情景对话"
@@ -600,6 +605,8 @@ private fun PracticeSessionDetailBottomSheet(
                         }
                     }
                 }
+            } else if (localOnly) {
+                Text("已完成本地跟读，不计入评分。录音保留在原设备。")
             } else if (isCfSession) {
                 val intel = remember(session.targetText, session.transcript) {
                     computeIntelligibility(session.targetText, session.transcript)
