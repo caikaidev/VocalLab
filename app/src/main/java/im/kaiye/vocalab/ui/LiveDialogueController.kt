@@ -636,7 +636,15 @@ class LiveDialogueController(
 
         usageToRecord?.let(recordUsage)
 
-        if (triggerReview) {
+        if (triggerReview && activeEngine == LiveEngine.GPT) {
+            synchronized(lock) {
+                if (_state.value.status == LiveSessionStatus.ENDED) {
+                    _state.value = _state.value.copy(
+                        reviewState = LiveReviewState.Skipped("GPT Live 仅保留本次页面转写，未发送给 Gemini 复盘。")
+                    )
+                }
+            }
+        } else if (triggerReview) {
             launchPostSessionReview(
                 scenario = scenario,
                 transcript = finalTranscript,
@@ -648,7 +656,7 @@ class LiveDialogueController(
     fun retryReview(settings: UserSettings) {
         val current = _state.value
         if (current.status != LiveSessionStatus.ENDED) return
-        if (current.reviewState is LiveReviewState.Loading) return
+        if (activeEngine != LiveEngine.GEMINI || current.reviewState !is LiveReviewState.Error) return
         launchPostSessionReview(
             scenario = current.selectedScenario,
             transcript = current.transcript,
@@ -680,6 +688,7 @@ class LiveDialogueController(
 
         val job = scope.launch {
             try {
+                costCapGuard.requireWithinCap()
                 val result = reviewTranscript(
                     scenario,
                     transcript,
@@ -694,6 +703,15 @@ class LiveDialogueController(
                                 summaryZh = result.summaryZh,
                                 items = result.items
                             )
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                synchronized(lock) {
+                    if (sessionGeneration == reviewGeneration && _state.value.status == LiveSessionStatus.ENDED) {
+                        _state.value = _state.value.copy(
+                            reviewState = LiveReviewState.Error("复盘超时，转写已保留，可重试复盘。")
                         )
                     }
                 }
