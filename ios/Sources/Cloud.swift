@@ -13,6 +13,7 @@ struct PracticeEvent: Identifiable, Codable, Equatable {
 @MainActor
 protocol PracticeCloud {
     var uid: String? { get }
+    var namespace: String { get }
     func signIn() async throws
     func signOut() throws
     func put(_ record: Attempt, owner: String) async throws
@@ -21,6 +22,7 @@ protocol PracticeCloud {
 
 @MainActor
 final class FirebasePractice: PracticeCloud {
+    let namespace: String
     private let database: Firestore
     var uid: String? { Auth.auth().currentUser?.uid }
 
@@ -34,6 +36,7 @@ final class FirebasePractice: PracticeCloud {
               !name.isEmpty, name != "(default)" else { return nil }
         if FirebaseApp.app() == nil { FirebaseApp.configure(options: options) }
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: client)
+        namespace = (options.projectID ?? client) + "/" + name
         database = Firestore.firestore(database: name)
         let settings = database.settings
         settings.cacheSettings = MemoryCacheSettings()
@@ -94,7 +97,7 @@ final class FirebasePractice: PracticeCloud {
     }
 
     func fetch(owner: String) async throws -> [PracticeEvent] {
-        let snapshot = try await sessions(owner).order(by: "createdAt", descending: true).getDocuments(source: .server)
+        let snapshot = try await sessions(owner).order(by: "createdAt", descending: true).limit(to: 100).getDocuments(source: .server)
         return snapshot.documents.compactMap { document in
             let data = document.data()
             guard data["userId"] as? String == owner, data["mode"] as? String == "ACCENT",

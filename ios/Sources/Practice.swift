@@ -12,7 +12,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
     private let cloud: PracticeCloud?
     private var epoch = UUID()
     private var syncing: Task<Void, Never>?
-    private var positionKey: String { "currentSentence." + history.root.lastPathComponent }
+    private var positionKey: String { "currentSentence." + history.root.path.replacingOccurrences(of: guest.root.path, with: "guest") }
     @Published private var snapshot = SyncSnapshot()
     @Published private(set) var owner: String?
     @Published private(set) var busy = false
@@ -62,7 +62,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
         owner = cloud?.uid
         history = guest
         if let owner {
-            let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+            let hash = SHA256.hash(data: Data(((cloud?.namespace ?? "") + "/" + owner).utf8)).map { String(format: "%02x", $0) }.joined()
             history = LocalHistory(root: guest.root.appending(path: hash))
         }
         current = book.resume(savedId: UserDefaults.standard.string(forKey: positionKey) ?? "")
@@ -118,7 +118,9 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
         }
     }
 
+    #if DEBUG
     func waitForSync() async { await syncing?.value }
+    #endif
 
     var hasDraft: Bool { drafts[current.id] != nil }
     var lastAttempt: Attempt? { records.last { $0.sentenceID == current.id } }

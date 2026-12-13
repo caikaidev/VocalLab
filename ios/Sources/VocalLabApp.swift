@@ -23,65 +23,77 @@ struct PracticeView: View {
                     library.frame(width: 288)
                     Divider()
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        HStack {
-                            if width == .compact {
-                                Button { model.stop(); choosing = true } label: {
-                                    Label("句子库", systemImage: "books.vertical")
-                                }
-                            }
-                            Spacer()
-                            Text("已练 \(model.progress) / \(model.book.sentences.count) 句")
-                                .foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: Double(model.progress), total: Double(model.book.sentences.count))
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(model.current.topic).font(.headline).foregroundStyle(.teal)
-                            Text(model.current.english)
-                                .font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                                .accessibilityIdentifier("sentence")
-                            Text(model.current.chinese).foregroundStyle(.secondary)
-                            Button(action: model.listen) {
-                                Label(model.mode == .speaking ? "停止示范" : "听示范",
-                                      systemImage: model.mode == .speaking ? "stop.fill" : "speaker.wave.2.fill")
-                            }.buttonStyle(.bordered).disabled(model.mode == .recording)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(24).background(.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
-                        VStack(spacing: 14) {
-                            Button(action: model.record) {
-                                Label(recordTitle, systemImage: model.mode == .recording ? "stop.fill" : "mic.fill")
-                                    .font(.headline).frame(maxWidth: .infinity, minHeight: 42)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(model.mode == .recording ? Color.red : Color.teal)
-                            .accessibilityIdentifier("record")
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
                             HStack {
-                                Button(model.mode == .playing ? "停止回听" : "回听", action: model.replay)
-                                    .disabled(!model.hasDraft && model.lastAttempt == nil)
+                                if width == .compact {
+                                    Button { model.stop(); choosing = true } label: {
+                                        Label("句子库", systemImage: "books.vertical")
+                                    }
+                                }
                                 Spacer()
-                                Button("保存到本机", action: model.save).disabled(!model.hasDraft)
-                            }.buttonStyle(.bordered).disabled(model.mode == .recording)
-                            Text(status).font(.callout).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text("已练 \(model.progress) / \(model.book.sentences.count) 句")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .id("practiceTop")
+                            if model.owner != nil {
+                                Button {
+                                    proxy.scrollTo("syncPanel", anchor: .center)
+                                } label: {
+                                    Label(model.busy ? "同步中…" : "待同步 \(model.pending.count) 条 · \(model.syncMessage)",
+                                          systemImage: "icloud")
+                                }.font(.footnote)
+                            }
+                            ProgressView(value: Double(model.progress), total: Double(model.book.sentences.count))
+                            VStack(alignment: .leading, spacing: 16) {
+                                Text(model.current.topic).font(.headline).foregroundStyle(.teal)
+                                Text(model.current.english)
+                                    .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                                    .accessibilityIdentifier("sentence")
+                                Text(model.current.chinese).foregroundStyle(.secondary)
+                                Button(action: model.listen) {
+                                    Label(model.mode == .speaking ? "停止示范" : "听示范",
+                                          systemImage: model.mode == .speaking ? "stop.fill" : "speaker.wave.2.fill")
+                                }.buttonStyle(.bordered).disabled(model.mode == .recording)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(24).background(.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+                            VStack(spacing: 14) {
+                                Button(action: model.record) {
+                                    Label(recordTitle, systemImage: model.mode == .recording ? "stop.fill" : "mic.fill")
+                                        .font(.headline).frame(maxWidth: .infinity, minHeight: 42)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(model.mode == .recording ? Color.red : Color.teal)
+                                .accessibilityIdentifier("record")
+                                HStack {
+                                    Button(model.mode == .playing ? "停止回听" : "回听", action: model.replay)
+                                        .disabled(!model.hasDraft && model.lastAttempt == nil)
+                                    Spacer()
+                                    Button("保存到本机", action: model.save).disabled(!model.hasDraft)
+                                }.buttonStyle(.bordered).disabled(model.mode == .recording)
+                                Text(status).font(.callout).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Divider()
+                            syncPanel.id("syncPanel").disabled(model.mode != .idle || model.authenticating)
+                            if let last = model.lastAttempt {
+                                Text("上次保存  \(last.date.formatted()) · \(last.duration, specifier: "%.1f") 秒")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Button("下一句 →") { model.select(model.book.next(currentId: model.current.id)) }
+                                .disabled(model.mode == .recording)
+                            Button {
+                                model.prepareExport()
+                                sharing = model.exportURL != nil
+                            } label: {
+                                Label("导出 \(model.records.count) 条记录（不含录音）", systemImage: "square.and.arrow.up")
+                            }.disabled(model.records.isEmpty || model.mode == .recording)
                         }
-                        Divider()
-                        syncPanel.disabled(model.mode != .idle || model.authenticating)
-                        if let last = model.lastAttempt {
-                            Text("上次保存  \(last.date.formatted()) · \(last.duration, specifier: "%.1f") 秒")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        Button("下一句 →") { model.select(model.book.next(currentId: model.current.id)) }
-                            .disabled(model.mode == .recording)
-                        Button {
-                            model.prepareExport()
-                            sharing = model.exportURL != nil
-                        } label: {
-                            Label("导出 \(model.records.count) 条记录（不含录音）", systemImage: "square.and.arrow.up")
-                        }.disabled(model.records.isEmpty || model.mode == .recording)
+                        .frame(maxWidth: 600).padding(22).frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: 600).padding(22).frame(maxWidth: .infinity)
+                    .onChange(of: model.current.id) { _, _ in proxy.scrollTo("practiceTop", anchor: .top) }
                 }
             }
             .navigationTitle("跟读").navigationBarTitleDisplayMode(.inline)
@@ -105,6 +117,11 @@ struct PracticeView: View {
             if newValue == .active && !model.authenticating { model.refresh() }
             if newValue == .background || (newValue == .inactive && model.mode != .requesting) { model.stop() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            if note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                model.stop()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
                 model.stop()
@@ -122,7 +139,7 @@ struct PracticeView: View {
                     Button(model.busy ? "同步中…" : "刷新 / 重试", action: model.refresh)
                         .disabled(model.busy)
                     if !model.recent.isEmpty {
-                        DisclosureGroup("云端跟读 · 最近 20 条") {
+                        DisclosureGroup("近期云端跟读") {
                             ForEach(model.recent.prefix(20)) { event in
                                 VStack(alignment: .leading) {
                                     Text(event.date.formatted()).font(.caption)

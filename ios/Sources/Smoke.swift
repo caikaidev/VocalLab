@@ -4,6 +4,9 @@ import Foundation
 
 @MainActor
 private final class TestCloud: PracticeCloud {
+    let namespace = "demo-test"
+    var pause = false
+    var delayed: CheckedContinuation<Void, Never>?
     var uid: String? = "sim-A"
     var offline = true
     var lostReply = true
@@ -24,6 +27,7 @@ private final class TestCloud: PracticeCloud {
 
     func fetch(owner: String) async throws -> [PracticeEvent] {
         guard owner == uid, !offline else { throw SyncError.account }
+        if pause { await withCheckedContinuation { delayed = $0 } }
         return Array(saved[owner, default: [:]].values)
     }
 }
@@ -71,7 +75,13 @@ enum Smoke {
         await second.waitForSync()
         precondition(second.progress == 1 && second.recent.first?.text == line.english)
         precondition(second.records.isEmpty && second.lastAttempt == nil)
+        server.pause = true
+        model.refresh()
+        while server.delayed == nil { await Task.yield() }
         await model.changeLogin()
+        server.pause = false
+        server.delayed?.resume()
+        await Task.yield()
         precondition(model.records.isEmpty && model.recent.isEmpty)
         await model.changeLogin()
         await model.waitForSync()
