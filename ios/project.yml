@@ -9,11 +9,41 @@ settings:
     CODE_SIGN_STYLE: Automatic
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: 12.0.0
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 9.0.0
 targets:
   VocalLab:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - path: GoogleService-Info.plist
+        optional: true
+    dependencies:
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseCore
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    configFiles:
+      Debug: Sync.xcconfig
+      Release: Sync.xcconfig
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: ["$(GOOGLE_REVERSED_CLIENT_ID)"]
+        PracticeDatabase: "$(PRACTICE_DATABASE)"
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: 录下你的跟读，供你在本机回听和比较。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: im.kaiye.vocalab.local

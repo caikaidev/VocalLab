@@ -10,8 +10,11 @@ const val CF_TRANSCRIBE_SESSION_MARKER = "【临时模式 · CF 识别】"
 fun PracticeSession.isCfTranscribeSession(): Boolean =
     mode == "ACCENT" && summaryFeedback.startsWith(CF_TRANSCRIBE_SESSION_MARKER)
 
+fun PracticeSession.isLocalShadowing(): Boolean =
+    mode == "ACCENT" && summaryFeedback == "【本地跟读 · 未评分】" && overallScore == 0 && transcript.isEmpty()
+
 fun PracticeSession.isGeminiAccentSession(): Boolean =
-    mode == "ACCENT" && !isCfTranscribeSession()
+    mode == "ACCENT" && !isCfTranscribeSession() && !isLocalShadowing()
 
 data class IntelligibilityResult(
     val matchedWords: Int,

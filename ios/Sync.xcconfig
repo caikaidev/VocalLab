@@ -1,0 +1,3 @@
+GOOGLE_REVERSED_CLIENT_ID = vocalab-local
+PRACTICE_DATABASE =
+#include? "Local.xcconfig"
