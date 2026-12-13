@@ -1,0 +1,39 @@
+name: Local iOS practice
+on:
+  pull_request:
+    paths: ['ios/**', 'shared/**', '.github/workflows/ios-pr.yml']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Shared rules
+        run: bash gradlew -p shared jvmTest
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build for simulator
+        run: |
+          xcodebuild -project ios/VocalLab.xcodeproj -scheme VocalLab -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+      - name: Launch on iPhone and iPad
+        run: |
+          set -eu
+          for family in iPhone iPad; do
+            device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if d["name"].startswith(sys.argv[1])))' "$family")
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" ios/DerivedData/Build/Products/Debug-iphonesimulator/VocalLab.app
+            xcrun simctl launch "$device" im.kaiye.vocalab.local
+            sleep 5
+            xcrun simctl spawn "$device" launchctl list | grep 'im.kaiye.vocalab.local' | awk '$1 ~ /^[0-9]+$/ { ok=1 } END { exit !ok }'
+            xcrun simctl shutdown "$device"
+          done
