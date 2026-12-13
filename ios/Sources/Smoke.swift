@@ -53,6 +53,10 @@ enum Smoke {
         await model.waitForSync()
         precondition(model.pending.count == 1 && model.progress == 1)
         let id = model.records[0].id.uuidString
+        var fields = FirebasePractice.payload(model.records[0], owner: "sim-A")
+        fields["createdAt"] = model.records[0].date.timeIntervalSince1970
+        try JSONSerialization.data(withJSONObject: ["id": id, "fields": fields])
+            .write(to: URL.documentsDirectory.appending(path: "fixture.json"))
         model = Practice(history: history, cloud: server)
         precondition(model.current.id == line.id && model.pending.count == 1)
         server.offline = false

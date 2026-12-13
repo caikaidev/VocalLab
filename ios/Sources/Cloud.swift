@@ -60,22 +60,27 @@ final class FirebasePractice: PracticeCloud {
         return database.collection("users").document(owner).collection("practice_sessions")
     }
 
-    func put(_ record: Attempt, owner: String) async throws {
-        let ref = try sessions(owner).document(record.id.uuidString)
-        let fields: [String: Any] = [
+    static func payload(_ record: Attempt, owner: String) -> [String: Any] {
+        [
             "userId": owner, "mode": "ACCENT", "accent": "US", "title": "本地跟读",
             "targetText": record.english, "transcript": "", "overallScore": 0,
             "accuracyScore": 0, "fluencyScore": 0, "intonationScore": 0, "rhythmScore": 0,
             "summaryFeedback": "【本地跟读 · 未评分】", "weakWords": [String](),
             "createdAt": Timestamp(date: record.date)
         ]
+    }
+
+    func put(_ record: Attempt, owner: String) async throws {
+        let ref = try sessions(owner).document(record.id.uuidString)
+        let fields = Self.payload(record, owner: owner)
         _ = try await database.runTransaction { transaction, errorPointer -> Any? in
             do {
                 let existing = try transaction.getDocument(ref)
                 if existing.exists {
                     guard let data = existing.data(), data["userId"] as? String == owner,
                           data["mode"] as? String == "ACCENT",
-                          data["summaryFeedback"] as? String == fields["summaryFeedback"] as? String,
+                          data["summaryFeedback"] as? String == "【本地跟读 · 未评分】",
+                          data["overallScore"] as? Int == 0, data["transcript"] as? String == "",
                           data["targetText"] as? String == record.english else { throw SyncError.conflict }
                 } else {
                     transaction.setData(fields, forDocument: ref)

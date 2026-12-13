@@ -41,5 +41,17 @@ jobs:
             done
             test -f "$container/Documents/practice-ok"
             xcrun simctl spawn "$device" launchctl list | grep 'im.kaiye.vocalab.local' | awk '$1 ~ /^[0-9]+$/ { ok=1 } END { exit !ok }'
+            cp "$container/Documents/fixture.json" ios/fixture.json
             xcrun simctl shutdown "$device"
           done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify simulator payload against repository rules (emulator only)
+        run: |
+          cd ios
+          npm install --no-save --no-audit --no-fund firebase-tools@14 @firebase/rules-unit-testing@5 firebase@12
+          cp ../firestore.rules .
+          echo '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"host":"127.0.0.1","port":8085},"ui":{"enabled":false}}}' > firebase.json
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-vocalab 'node contract.cjs'
