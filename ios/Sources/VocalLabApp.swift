@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 import AVFoundation
 import PracticeKit
@@ -8,7 +9,7 @@ struct VocalLabApp: App {
 }
 
 struct PracticeView: View {
-    @StateObject private var model = Practice()
+    @StateObject private var model = Practice(cloud: FirebasePractice())
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,6 +67,7 @@ struct PracticeView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Divider()
+                        syncPanel.disabled(model.mode != .idle || model.authenticating)
                         if let last = model.lastAttempt {
                             Text("上次保存  \(last.date.formatted()) · \(last.duration, specifier: "%.1f") 秒")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -91,14 +93,55 @@ struct PracticeView: View {
                 if let url = model.exportURL { ShareSheet(url: url) }
             }
         }
+        .onOpenURL { _ = GIDSignIn.sharedInstance.handle($0) }
+        .onAppear { model.refresh() }
+        #if DEBUG
+        .task {
+            if CommandLine.arguments.contains("-practiceSmoke") { try! await Smoke.run() }
+        }
+        #endif
         .onDisappear { model.stop() }
         .onChange(of: phase) { _, newValue in
+            if newValue == .active && !model.authenticating { model.refresh() }
             if newValue == .background || (newValue == .inactive && model.mode != .requesting) { model.stop() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
                 model.stop()
             }
+        }
+    }
+
+    @ViewBuilder private var syncPanel: some View {
+        if !model.configured {
+            Label("本机模式 · 未配置同步", systemImage: "iphone")
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if model.owner != nil {
+                    Label("待同步 \(model.pending.count) 条", systemImage: "icloud")
+                    Button(model.busy ? "同步中…" : "刷新 / 重试", action: model.refresh)
+                        .disabled(model.busy)
+                    if !model.recent.isEmpty {
+                        DisclosureGroup("云端跟读 · 最近 20 条") {
+                            ForEach(model.recent.prefix(20)) { event in
+                                VStack(alignment: .leading) {
+                                    Text(event.date.formatted()).font(.caption)
+                                    Text(event.text)
+                                    if let match = model.book.sentences.first(where: { $0.english == event.text }) {
+                                        Button("继续练这句") { model.select(match) }
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                            }
+                        }
+                    }
+                } else {
+                    Text("登录后同步新保存的跟读句子和时间。访客记录与录音留在本机。")
+                }
+                if !model.syncMessage.isEmpty { Text(model.syncMessage) }
+                Button(model.owner == nil ? "使用 Google 登录同步" : "退出账号 · 保留本机记录") {
+                    Task { await model.changeLogin() }
+                }
+            }.font(.callout)
         }
     }
 
@@ -111,7 +154,7 @@ struct PracticeView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(sentence.topic).font(.caption).foregroundStyle(.secondary)
                     Text(sentence.english).foregroundStyle(.primary)
-                    if model.records.contains(where: { $0.sentenceID == sentence.id }) {
+                    if model.completed.contains(sentence.id) {
                         Label("已练", systemImage: "checkmark.circle").font(.caption)
                     }
                 }.padding(.vertical, 6)

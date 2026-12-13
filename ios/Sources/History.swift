@@ -53,3 +53,26 @@ struct LocalHistory {
         return url
     }
 }
+
+struct SyncSnapshot: Codable {
+    var sent = Set<UUID>()
+    var remote = [PracticeEvent]()
+}
+
+extension LocalHistory {
+    private var checkpoint: URL { root.appending(path: "sync.json") }
+
+    func snapshot() throws -> SyncSnapshot {
+        guard FileManager.default.fileExists(atPath: checkpoint.path) else { return SyncSnapshot() }
+        return try JSONDecoder().decode(SyncSnapshot.self, from: Data(contentsOf: checkpoint))
+    }
+
+    func persist(_ snapshot: SyncSnapshot) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var directory = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        try JSONEncoder().encode(snapshot).write(to: checkpoint, options: .atomic)
+    }
+}

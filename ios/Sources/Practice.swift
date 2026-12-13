@@ -1,3 +1,4 @@
+import CryptoKit
 import AVFoundation
 import SwiftUI
 import PracticeKit
@@ -6,7 +7,24 @@ import PracticeKit
 final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate, AVAudioRecorderDelegate {
     enum Mode { case idle, requesting, speaking, recording, playing }
     let book = PracticeBook()
-    private let history: LocalHistory
+    private var history: LocalHistory
+    private let guest: LocalHistory
+    private let cloud: PracticeCloud?
+    private var epoch = UUID()
+    private var syncing: Task<Void, Never>?
+    private var positionKey: String { "currentSentence." + history.root.lastPathComponent }
+    @Published private var snapshot = SyncSnapshot()
+    @Published private(set) var owner: String?
+    @Published private(set) var busy = false
+    @Published private(set) var authenticating = false
+    @Published private(set) var syncMessage = ""
+    var configured: Bool { cloud != nil }
+    var pending: [Attempt] { owner == nil ? [] : records.filter { !snapshot.sent.contains($0.id) } }
+    var recent: [PracticeEvent] { snapshot.remote }
+    var completed: [String] {
+        let texts = Set(snapshot.remote.map(\.text))
+        return records.map(\.sentenceID) + book.sentences.filter { texts.contains($0.english) }.map(\.id)
+    }
     private let session = AVAudioSession.sharedInstance()
     private var speech: AVSpeechSynthesizer?
     private var player: AVAudioPlayer?
@@ -19,23 +37,98 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
     @Published var message = ""
     @Published var exportURL: URL?
 
-    init(history: LocalHistory = LocalHistory()) {
+    init(history: LocalHistory = LocalHistory(), cloud: PracticeCloud? = nil) {
+        self.guest = history
+        self.cloud = cloud
         self.history = history
-        current = book.resume(savedId: UserDefaults.standard.string(forKey: "currentSentence") ?? "")
+        current = book.resume(savedId: "")
         super.init()
-        do { records = try history.load() }
-        catch { message = "练习历史读取失败，请检查本机存储。" }
+        switchAccount()
     }
+
+    func switchAccount() {
+        stop()
+        syncing?.cancel()
+        syncing = nil
+        epoch = UUID()
+        busy = false
+        for file in drafts.values { try? FileManager.default.removeItem(at: file) }
+        drafts = [:]
+        exportURL = nil
+        message = ""
+        syncMessage = ""
+        records = []
+        snapshot = SyncSnapshot()
+        owner = cloud?.uid
+        history = guest
+        if let owner {
+            let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+            history = LocalHistory(root: guest.root.appending(path: hash))
+        }
+        current = book.resume(savedId: UserDefaults.standard.string(forKey: positionKey) ?? "")
+        do {
+            records = try history.load()
+            if owner != nil { snapshot = try history.snapshot() }
+        } catch { message = "历史读取异常，请检查本机存储。" }
+    }
+
+    func changeLogin() async {
+        guard let cloud, !authenticating else { return }
+        guard drafts.isEmpty else { message = "请先保存待处理录音再切换账号。"; return }
+        stop()
+        authenticating = true
+        defer { authenticating = false }
+        do {
+            if owner == nil { try await cloud.signIn() } else { try cloud.signOut() }
+            switchAccount()
+            refresh()
+        } catch { syncMessage = "账号切换未完成，请检查网络及登录配置。" }
+    }
+
+    func refresh() {
+        if owner != cloud?.uid { switchAccount() }
+        guard let cloud, let owner, !busy else { return }
+        let token = epoch
+        busy = true
+        syncMessage = ""
+        syncing = Task {
+            defer { if token == epoch { busy = false } }
+            var attempted = Set<UUID>()
+            var failed = false
+            repeat {
+                for attempt in pending where attempted.insert(attempt.id).inserted {
+                    guard token == epoch, cloud.uid == owner else { return }
+                    do {
+                        try await cloud.put(attempt, owner: owner)
+                        guard token == epoch, cloud.uid == owner else { return }
+                        snapshot.sent.insert(attempt.id)
+                        try history.persist(snapshot)
+                    } catch { failed = true }
+                }
+                guard token == epoch, cloud.uid == owner else { return }
+                do {
+                    let events = try await cloud.fetch(owner: owner)
+                    guard token == epoch, cloud.uid == owner else { return }
+                    snapshot.remote = events
+                    try history.persist(snapshot)
+                } catch { failed = true }
+                guard token == epoch, cloud.uid == owner else { return }
+            } while pending.contains { !attempted.contains($0.id) }
+            syncMessage = failed ? "同步未完成，检查网络或权限后重试" : "已同步"
+        }
+    }
+
+    func waitForSync() async { await syncing?.value }
 
     var hasDraft: Bool { drafts[current.id] != nil }
     var lastAttempt: Attempt? { records.last { $0.sentenceID == current.id } }
-    var progress: Int { Int(book.completedCount(savedIds: records.map(\.sentenceID))) }
+    var progress: Int { Int(book.completedCount(savedIds: completed)) }
 
     func select(_ sentence: Sentence) {
         guard current.id != sentence.id else { return }
         stop()
         current = sentence
-        UserDefaults.standard.set(sentence.id, forKey: "currentSentence")
+        UserDefaults.standard.set(sentence.id, forKey: positionKey)
         message = hasDraft ? "有待保存的录音" : ""
     }
 
@@ -57,7 +150,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func accept(_ url: URL) {
+    func accept(_ url: URL) {
         guard let clip = try? AVAudioPlayer(contentsOf: url),
               book.acceptsRecording(duration: clip.duration) else {
             try? FileManager.default.removeItem(at: url)
@@ -155,6 +248,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
             drafts[current.id] = nil
             try? FileManager.default.removeItem(at: url)
             message = "已保存在本机"
+            refresh()
         } catch { message = "保存失败，录音仍在，可重试。" }
     }
 
