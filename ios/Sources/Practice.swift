@@ -30,6 +30,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
     private var player: AVAudioPlayer?
     private var recorder: AVAudioRecorder?
     private var ticket = UUID()
+    private var audioSessionActive = false
     private var drafts: [String: URL] = [:]
     @Published private(set) var mode = Mode.idle
     @Published private(set) var current: Sentence
@@ -149,7 +150,10 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
             accept(recording.url)
         }
         mode = .idle
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if audioSessionActive {
+            audioSessionActive = false
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     func accept(_ url: URL) {
@@ -169,9 +173,20 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
         try session.setCategory(category, mode: .default,
             options: category == .playAndRecord ? [.defaultToSpeaker] : [])
         try session.setActive(true)
+        audioSessionActive = true
     }
 
-    func listen() {
+    func listen() { listen(text: current.english) }
+
+    func discardDraft() {
+        stop()
+        if let url = drafts.removeValue(forKey: current.id) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        message = ""
+    }
+
+    func listen(text: String) {
         let stopping = mode == .speaking
         stop()
         guard !stopping else { return }
@@ -180,7 +195,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
             let engine = AVSpeechSynthesizer()
             engine.delegate = self
             speech = engine
-            let line = AVSpeechUtterance(string: current.english)
+            let line = AVSpeechUtterance(string: text)
             guard let voice = AVSpeechSynthesisVoice(language: "en-US") else {
                 stop()
                 message = "请在系统设置中下载英语朗读声音。"

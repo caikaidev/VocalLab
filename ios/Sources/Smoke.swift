@@ -35,6 +35,14 @@ private final class TestCloud: PracticeCloud {
 @MainActor
 enum Smoke {
     static func run() async throws {
+        let catalog = ReadAlongLesson.catalog
+        precondition(catalog.count == 12 && Set(catalog.map(\.id)).count == 12)
+        for group in ReadAlongGroup.allCases {
+            precondition(ReadAlongLesson.lessons(in: group).count == 4)
+        }
+        precondition(catalog.allSatisfy {
+            $0.lines.count == 4 && $0.phrases.count == 2 && !$0.prompt.isEmpty
+        })
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let history = LocalHistory(root: root)
@@ -51,6 +59,13 @@ enum Smoke {
             let file = try AVAudioFile(forWriting: url, settings: format.settings)
             try file.write(from: sample)
         }
+        let reading = Practice(history: LocalHistory(root: root.appending(path: "reading")))
+        let draft = root.appendingPathExtension("read-along.caf")
+        try FileManager.default.copyItem(at: url, to: draft)
+        reading.accept(draft)
+        precondition(reading.hasDraft && reading.records.isEmpty)
+        reading.discardDraft()
+        precondition(!reading.hasDraft && !FileManager.default.fileExists(atPath: draft.path))
         model.accept(url)
         precondition(model.hasDraft)
         model.save()

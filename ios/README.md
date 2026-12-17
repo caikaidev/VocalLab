@@ -5,10 +5,10 @@
 ## 从源码运行
 
 1. 在有仓库权限的 Mac 上安装 Xcode、平台支持、JDK 21 和 XcodeGen（`brew install xcodegen`）。确认 `/usr/libexec/java_home -v 21` 返回有效路径。首次编译要联网下载 Swift 包、Gradle 与 Kotlin/Native。
-2. 在新目录运行以下命令。合入后可直接使用 main。
+2. 在新目录运行以下命令。测试尚未合入的版本时，在生成工程前切到对应 PR 分支。
 
 ```sh
-git clone --branch feat/ios-kmp-practice https://github.com/caikaidev/VocalLab.git
+git clone https://github.com/caikaidev/VocalLab.git
 cd VocalLab
 bash gradlew -p shared jvmTest
 cd ios
@@ -18,6 +18,12 @@ open VocalLab.xcodeproj
 
 3. 选择 VocalLab 和 iPhone 或 iPad 模拟器，按 ⌘R。无需 plist、模型 Key 或登录。真机在 Xcode Settings → Accounts 自行添加 Apple ID，Signing & Capabilities 选择 Personal Team、自动签名，改用个人唯一 Bundle ID。连接并信任设备，按系统提示启用开发者模式，再选择设备运行。免费配置到期后需重新签装。不要删除应用，删除可能清除本机录音。重新生成工程后需重新确认签名设置。
 4. 句子库选句 → 听示范 → 开始录音 → 停止 → 回听或重录 → 保存到本机。至少半秒，最长 90 秒。示范使用系统美式英语声音，离线前请先下载。切句前会停止音频，草稿仅在本次会话保留。记录导出为当前身份在本机保存的 JSON，不含音频或其他设备的记录。
+
+## 读完说（离线预览）
+
+跟读首页 →「读完说」→ 日常、职场或技术 → 选一段 → 听全文或点任一句听 → 展开两条短语释义 → 收起原文 → 录音和回听。12 条均为项目自编示例，朗读由系统合成，不含第三方录音。此入口不需要登录或模型 Key；录音只用于当次回听，不加到跟读历史，不上传，不生成分数。返回素材列表或关闭页面会清理本段草稿。
+
+首次运行先检查：iPhone / iPad 入口、三类各四条、点句试听不会叠音、拒绝麦克风后仍能听、录音回听和退出清理。可用飞行模式验证；英语朗读音色应先安装。网页导入、任意查词、真人原声音轨、复述反馈和新内容同步不在本原型。
 
 ## 可选跨端同步
 
