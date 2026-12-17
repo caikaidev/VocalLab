@@ -15,6 +15,7 @@ struct PracticeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var choosing = false
     @State private var sharing = false
+    @State private var reading = false
 
     var body: some View {
         NavigationStack {
@@ -45,6 +46,13 @@ struct PracticeView: View {
                                           systemImage: "icloud")
                                 }.font(.footnote)
                             }
+                            Button {
+                                model.stop()
+                                reading = true
+                            } label: {
+                                Label("读完说 · 选一段练习", systemImage: "text.book.closed")
+                            }.buttonStyle(.bordered)
+                            .accessibilityIdentifier("openReadAlong")
                             ProgressView(value: Double(model.progress), total: Double(model.book.sentences.count))
                             VStack(alignment: .leading, spacing: 16) {
                                 Text(model.current.topic).font(.headline).foregroundStyle(.teal)
@@ -100,6 +108,9 @@ struct PracticeView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.current.id)
             .sheet(isPresented: $choosing) {
                 NavigationStack { library.navigationTitle("句子库") }
+            }
+            .sheet(isPresented: $reading) {
+                ReadAlongView()
             }
             .sheet(isPresented: $sharing) {
                 if let url = model.exportURL { ShareSheet(url: url) }
