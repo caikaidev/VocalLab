@@ -124,6 +124,7 @@ final class Practice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
     #endif
 
     var hasDraft: Bool { drafts[current.id] != nil }
+    var draftURL: URL? { drafts[current.id] }
     var lastAttempt: Attempt? { records.last { $0.sentenceID == current.id } }
     var progress: Int { Int(book.completedCount(savedIds: completed)) }
 

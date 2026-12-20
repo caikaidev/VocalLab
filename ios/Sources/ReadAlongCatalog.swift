@@ -58,6 +58,8 @@ struct ReadAlongLesson: Identifiable {
               prompt: "向团队解释为什么指标变好也不能直接全量，你还会看什么。")
     ]
 
+    var retellContext: RetellContext { RetellContext(title: title, lines: lines, prompt: prompt) }
+
     static func lessons(in group: ReadAlongGroup) -> [Self] {
         catalog.filter { $0.group == group }
     }
