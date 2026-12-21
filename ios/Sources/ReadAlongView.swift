@@ -11,6 +11,8 @@ struct ReadAlongView: View {
     @State private var selected: ReadAlongLesson?
     @State private var playingLine: Int?
     @State private var showingOriginal = true
+    @State private var configuring = false
+    @StateObject private var coach = RetellCoach(store: KeychainProfileStore(), transcriber: SpeechTranscriber())
 
     var body: some View {
         NavigationStack {
@@ -30,7 +32,11 @@ struct ReadAlongView: View {
                 }
             }
         }
-        .onDisappear { audio.discardDraft() }
+        .onDisappear { coach.reset(); audio.discardDraft() }
+        .onChange(of: audio.draftURL) { _, _ in coach.reset() }
+        .sheet(isPresented: $configuring) {
+            AISettingsView(store: coach.store) { coach.settingsChanged() }
+        }
         .onChange(of: audio.mode) { _, mode in
             if mode != .speaking { playingLine = nil }
         }
@@ -58,6 +64,13 @@ struct ReadAlongView: View {
                     }
                 }.pickerStyle(.segmented)
             } footer: { Text("先听一小段，再用自己的话说。无需登录。") }
+            Section {
+                Button {
+                    configuring = true
+                } label: {
+                    Label("AI 服务设置（复述反馈用）", systemImage: "gearshape")
+                }
+            } footer: { Text("不配置也能听、录和回听；配置后可以对复述录音获取 AI 反馈。") }
             Section(group.rawValue) {
                 ForEach(ReadAlongLesson.lessons(in: group)) { lesson in
                     Button {
@@ -132,6 +145,9 @@ struct ReadAlongView: View {
                         Text("回听时检查：有没有讲清发生了什么，以及你会怎么做？")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if audio.hasDraft || coach.phase != .idle {
+                        feedback(lesson)
+                    }
                     if !audio.message.isEmpty {
                         Text(audio.message == "可以回听，满意后保存到本机。"
                              ? "录音可回听，退出这段练习后会清除。" : audio.message)
@@ -147,7 +163,121 @@ struct ReadAlongView: View {
 
     private var inputBusy: Bool { audio.mode == .recording || audio.mode == .requesting }
 
+    @ViewBuilder private func feedback(_ lesson: ReadAlongLesson) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            Text("AI 反馈").font(.headline)
+            switch coach.phase {
+            case .idle:
+                Button {
+                    askForFeedback(lesson)
+                } label: {
+                    Label("获取 AI 反馈", systemImage: "sparkles")
+                }
+                .buttonStyle(.bordered)
+                .disabled(inputBusy || !audio.hasDraft)
+                .accessibilityIdentifier("readAlongFeedback")
+                Text("先在本机把录音转写成文字，再只把文字发给你在「AI 服务设置」里配置的模型。录音不上传。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            case .needsSetup:
+                Text("还没有配置 AI 服务。打开「AI 服务设置」，填写 API Key（或中转地址和中转令牌）并保存，再点获取反馈。录音仍在，可以继续回听。")
+                    .font(.callout)
+                    .accessibilityIdentifier("readAlongFeedbackSetup")
+                Button("打开 AI 服务设置") { configuring = true }
+                    .buttonStyle(.borderedProminent)
+            case .transcribing:
+                ProgressView("正在转写录音…")
+            case .requesting(let transcript):
+                heard(transcript)
+                ProgressView("正在生成反馈…")
+            case .ready(let transcript, let result):
+                heard(transcript)
+                report(result)
+                Button("重新获取反馈") { coach.reset(); askForFeedback(lesson) }
+                    .disabled(inputBusy || !audio.hasDraft)
+            case .failed(let transcript, let problem):
+                if let transcript { heard(transcript) }
+                Label(problem.message, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .accessibilityIdentifier("readAlongFeedbackError")
+                Text("录音仍在，可以回听、重录，或稍后重试。").font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Button("重试") { askForFeedback(lesson) }
+                        .buttonStyle(.bordered)
+                        .disabled(inputBusy || !audio.hasDraft)
+                    if case .service = problem {
+                        Button("AI 服务设置") { configuring = true }
+                    }
+                }
+            }
+        }
+    }
+
+    private func heard(_ transcript: String) -> some View {
+        DisclosureGroup("我说的（转写）") {
+            Text(transcript).font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func report(_ result: RetellFeedback) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("内容覆盖度 · \(result.coverage.score) / 100").font(.subheadline.weight(.semibold))
+                ProgressView(value: Double(result.coverage.score), total: 100)
+                ForEach(result.coverage.covered.indices, id: \.self) { index in
+                    Label(result.coverage.covered[index], systemImage: "checkmark.circle").font(.callout)
+                }
+                ForEach(result.coverage.missed.indices, id: \.self) { index in
+                    Label(result.coverage.missed[index], systemImage: "circle.dashed").font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("语法与用词").font(.subheadline.weight(.semibold))
+                if result.corrections.isEmpty {
+                    Text("没有发现明显的语法或用词问题。").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(result.corrections.indices, id: \.self) { index in
+                    let item = result.corrections[index]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.original).strikethrough().foregroundStyle(.secondary)
+                        Text(item.corrected).fontWeight(.medium)
+                        Text(item.explanation).font(.footnote).foregroundStyle(.secondary)
+                    }.font(.callout)
+                }
+            }
+            if !result.rewrites.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("更自然的说法").font(.subheadline.weight(.semibold))
+                    ForEach(result.rewrites.indices, id: \.self) { index in
+                        let item = result.rewrites[index]
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.original).foregroundStyle(.secondary)
+                            Label(item.natural, systemImage: "arrow.turn.down.right")
+                        }.font(.callout)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("总评").font(.subheadline.weight(.semibold))
+                Text(result.summary).font(.callout)
+            }
+        }
+        .padding(14)
+        .background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("readAlongFeedbackReport")
+    }
+
+    private func askForFeedback(_ lesson: ReadAlongLesson) {
+        guard let recording = audio.draftURL else { return }
+        audio.stop()
+        coach.request(recording: recording, context: lesson.retellContext)
+    }
+
     private func closeLesson() {
+        coach.reset()
         audio.discardDraft()
         playingLine = nil
         showingOriginal = true

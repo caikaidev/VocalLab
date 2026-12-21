@@ -101,6 +101,7 @@ enum Smoke {
         await model.changeLogin()
         await model.waitForSync()
         precondition(model.owner == "sim-B" && model.progress == 0 && model.pending.isEmpty)
+        try await FeedbackSmoke.run()
         try Data("ok".utf8).write(to: URL.documentsDirectory.appending(path: "practice-ok"))
     }
 }
