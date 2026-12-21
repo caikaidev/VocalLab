@@ -42,13 +42,13 @@ targets:
         PracticeDatabase: "$(PRACTICE_DATABASE)"
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: 录下你的跟读，供你在本机回听和比较。
-        NSSpeechRecognitionUsageDescription: 把你的复述录音转写成文字，用于生成 AI 反馈。
+        NSSpeechRecognitionUsageDescription: 仅在本机转写复述录音。获取反馈时会将素材标题、原文、任务和转写文本发送给已配置的 AI 服务或中转，不发送录音。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: im.kaiye.vocalab.local
         INFOPLIST_KEY_CFBundleDisplayName: VocalLab
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 录下你的跟读，供你在本机回听和比较。
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 把你的复述录音转写成文字，用于生成 AI 反馈。
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 仅在本机转写复述录音。获取反馈时会将素材标题、原文、任务和转写文本发送给已配置的 AI 服务或中转，不发送录音。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown

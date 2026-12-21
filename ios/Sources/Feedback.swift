@@ -136,7 +136,7 @@ enum FeedbackProblem: Error, Equatable {
     var message: String {
         switch self {
         case .speechDenied: return "未允许语音识别，无法转写。可在系统设置 → 隐私与安全性 → 语音识别中开启。"
-        case .speechUnavailable: return "本机暂时无法识别英语语音。可在系统设置中添加英语（美国）听写，或联网后重试。"
+        case .speechUnavailable: return "此设备暂时无法在本机转写英语。录音已保留，可以回听或重录。"
         case .noSpeech: return "没有识别到英语内容。靠近麦克风再录一次，或直接重试。"
         case .offline: return "网络不可用，未能获取反馈。联网后点「重试」即可，已有转写不会重新识别。"
         case .timeout: return "模型响应超时，请稍后点「重试」。"
