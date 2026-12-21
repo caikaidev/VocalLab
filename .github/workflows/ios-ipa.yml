@@ -2,6 +2,9 @@ name: Build unsigned iOS IPA (AltStore)
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['feat/ios-read-along-ai-feedback']
+    paths: ['.github/workflows/ios-ipa.yml', 'ios/**']
 
 permissions:
   contents: read
