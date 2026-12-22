@@ -8,7 +8,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
+import kotlin.math.abs
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +62,18 @@ class FloatingRecordingDockTest {
         val speedBounds = rule.onNodeWithTag("slow_speed_chip").getBoundsInRoot()
         assertTrue(demoBounds.right < recordBounds.left)
         assertTrue(speedBounds.left > recordBounds.right)
+
+        // All three dock controls must meet >=48dp touch targets and align on the same centerline.
+        assertTrue(demoBounds.right - demoBounds.left >= 47.5.dp)
+        assertTrue(demoBounds.bottom - demoBounds.top >= 47.5.dp)
+        assertTrue(recordBounds.bottom - recordBounds.top >= 47.5.dp)
+        assertTrue(speedBounds.right - speedBounds.left >= 47.5.dp)
+        assertTrue(speedBounds.bottom - speedBounds.top >= 47.5.dp)
+        val demoCenterY = (demoBounds.top + demoBounds.bottom) / 2
+        val recordCenterY = (recordBounds.top + recordBounds.bottom) / 2
+        val speedCenterY = (speedBounds.top + speedBounds.bottom) / 2
+        assertTrue(abs((demoCenterY - recordCenterY).value) <= 1f)
+        assertTrue(abs((speedCenterY - recordCenterY).value) <= 1f)
 
         rule.onNodeWithTag("play_demo_tts_button").performClick()
         assertTrue(demoClicked)

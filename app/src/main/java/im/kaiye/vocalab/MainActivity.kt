@@ -150,6 +150,7 @@ import im.kaiye.vocalab.ui.screens.VocabularyBookScreen
 import im.kaiye.vocalab.ui.screens.VocabularyStudyOverlay
 import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.OpticalGlassSurface
+import im.kaiye.vocalab.ui.theme.PlusJakartaSansFontFamily
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
 import im.kaiye.vocalab.ui.theme.glassBackdropSource
 import im.kaiye.vocalab.ui.theme.rememberGlassBackdropState
@@ -290,7 +291,7 @@ private fun VocaLabRoot(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VocaLabAuthenticatedShell(
+internal fun VocaLabAuthenticatedShell(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
@@ -706,8 +707,13 @@ private fun VocaLabCompactHeader(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
-            .height(44.dp),
+            .padding(
+                start = if (backAction != null) 12.dp else 16.dp,
+                end = 12.dp,
+                top = 4.dp,
+                bottom = 2.dp
+            )
+            .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -718,9 +724,9 @@ private fun VocaLabCompactHeader(
             if (backAction != null && backContentDescription != null && backTestTag != null) {
                 val backInteraction = remember { MutableInteractionSource() }
                 Box(
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(width = 40.dp, height = 44.dp)
+                        .size(48.dp)
                         .tactilePressScale(backInteraction, pressedScale = 0.92f)
                         .clickable(
                             interactionSource = backInteraction,
@@ -732,9 +738,9 @@ private fun VocaLabCompactHeader(
                     OpticalGlassSurface(
                         shape = CircleShape,
                         containerColor = optics.glassFill,
-                        elevation = 3.dp,
+                        elevation = 2.dp,
                         borderWidth = 0.75.dp,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -743,8 +749,8 @@ private fun VocaLabCompactHeader(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = backContentDescription,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -773,31 +779,36 @@ private fun VocaLabCompactHeader(
 
         if (showPrimaryActions) {
             val settingsInteraction = remember { MutableInteractionSource() }
-            OpticalGlassSurface(
-                shape = CircleShape,
-                containerColor = optics.glassFill,
-                elevation = 3.dp,
-                borderWidth = 0.75.dp,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .tactilePressScale(settingsInteraction, pressedScale = 0.90f)
-                        .clickable(
-                            interactionSource = settingsInteraction,
-                            indication = ripple(bounded = true),
-                            onClick = onOpenSettings
-                        )
-                        .testTag("top_bar_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "设置",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .tactilePressScale(settingsInteraction, pressedScale = 0.92f)
+                    .clickable(
+                        interactionSource = settingsInteraction,
+                        indication = ripple(bounded = false, radius = 22.dp),
+                        onClick = onOpenSettings
                     )
+                    .testTag("top_bar_settings_button")
+            ) {
+                OpticalGlassSurface(
+                    shape = CircleShape,
+                    containerColor = optics.glassFill,
+                    elevation = 2.dp,
+                    borderWidth = 0.75.dp,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -820,7 +831,7 @@ internal fun PrimaryNavigationBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .padding(horizontal = 5.dp, vertical = 5.dp)
     ) {
         val slotWidth = maxWidth / tabs.size.coerceAtLeast(1)
         val pillOffset by animateDpAsState(
@@ -829,34 +840,34 @@ internal fun PrimaryNavigationBar(
             label = "floating_dock_active_pill_offset"
         )
 
-        // Spring-sliding active optical capsule behind the selected tab
-        val pillShape = RoundedCornerShape(26.dp)
+        // Concentric active optical capsule (23dp inner + 5dp inset = 28dp bar radius)
+        val pillShape = RoundedCornerShape(23.dp)
         Box(
             modifier = Modifier
                 .offset(x = pillOffset)
                 .width(slotWidth)
                 .fillMaxHeight()
-                .padding(horizontal = 2.dp)
+                .padding(horizontal = 1.dp)
                 .clip(pillShape)
                 .background(
                     if (optics.isDark) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                     }
                 )
                 .border(
                     width = 0.75.dp,
                     brush = Brush.verticalGradient(
                         0f to if (optics.isDark) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                         } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                         },
                         1f to if (optics.isDark) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                        } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
                         }
                     ),
                     shape = pillShape
@@ -882,7 +893,7 @@ internal fun PrimaryNavigationBar(
                     label = "dock_icon_color_${tab.name}"
                 )
                 val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.08f else 0.96f,
+                    targetValue = if (selected) 1.05f else 0.96f,
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                     label = "dock_icon_scale_${tab.name}"
                 )
@@ -891,7 +902,7 @@ internal fun PrimaryNavigationBar(
                     modifier = Modifier
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(pillShape)
                         .selectable(
                             selected = selected,
                             onClick = { onSelect(tab) },
@@ -909,7 +920,7 @@ internal fun PrimaryNavigationBar(
                             contentDescription = tab.labelZh,
                             tint = iconColor,
                             modifier = Modifier
-                                .size(21.dp)
+                                .size(20.dp)
                                 .graphicsLayer {
                                     scaleX = iconScale
                                     scaleY = iconScale
@@ -924,10 +935,14 @@ internal fun PrimaryNavigationBar(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = tab.labelZh,
-                        style = MaterialTheme.typography.labelSmall.copy(
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.15.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
                         color = iconColor,
