@@ -56,27 +56,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
-import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
 
-@Composable
-fun StudioPracticeModeSwitcher(
-    selected: StudioPracticeMode,
-    onSelect: (StudioPracticeMode) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OpticalSlidingSegmentedControl(
-        items = StudioPracticeMode.entries,
-        selectedItem = selected,
-        onSelect = onSelect,
-        labelProvider = { it.labelZh },
-        itemTagProvider = { "studio_mode_${it.name.lowercase()}" },
-        modifier = modifier,
-        height = 36.dp,
-        itemWidth = 62.dp,
-        textStyle = MaterialTheme.typography.labelMedium,
-        containerTag = "studio_practice_mode_switcher"
-    )
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
