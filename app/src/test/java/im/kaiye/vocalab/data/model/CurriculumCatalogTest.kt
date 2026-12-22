@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 class CurriculumCatalogTest {
 
     @Test
-    fun `parsePhrases parses chunks array and falls back to single chunk when missing`() {
+    fun `parsePhrases parses chunks and keyPhrases arrays with safe fallbacks`() {
         val json = """
             [
               {
@@ -23,7 +23,8 @@ class CurriculumCatalogTest {
                 "level": "ANCHOR",
                 "titleZh": "有意群",
                 "englishText": "First part second part.",
-                "chunks": ["First part", "second part."]
+                "chunks": ["First part", "second part."],
+                "keyPhrases": ["first part · 第一部分", "  ", "second part · 第二部分"]
               },
               {
                 "id": "without_chunks",
@@ -44,6 +45,12 @@ class CurriculumCatalogTest {
         val parsed = CurriculumCatalog.parsePhrases(JSONArray(json))
         assertEquals(3, parsed.size)
         assertEquals(listOf("First part", "second part."), parsed[0].chunks)
+        assertEquals(
+            listOf("first part · 第一部分", "second part · 第二部分"),
+            parsed[0].effectiveKeyPhrases
+        )
+        assertEquals(emptyList<String>(), parsed[1].keyPhrases)
+        assertEquals(emptyList<String>(), parsed[2].keyPhrases)
         assertEquals(listOf("Single fallback sentence."), parsed[1].chunks)
         assertEquals(listOf("Empty list fallback."), parsed[2].chunks)
     }
@@ -54,7 +61,7 @@ class CurriculumCatalogTest {
         CurriculumCatalog.load(context)
 
         assertTrue(CurriculumCatalog.phrases.isNotEmpty())
-        assertEquals(25, CurriculumCatalog.phrases.size)
+        assertEquals(79, CurriculumCatalog.phrases.size)
         assertEquals(
             listOf(PhraseLevel.ANCHOR, PhraseLevel.WORK, PhraseLevel.IELTS, PhraseLevel.DAILY, PhraseLevel.IMPORTED),
             PhraseLevel.entries

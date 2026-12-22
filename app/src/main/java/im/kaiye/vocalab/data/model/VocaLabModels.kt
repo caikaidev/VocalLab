@@ -210,10 +210,14 @@ data class PracticePhrase(
     val ipaUs: String,
     val ipaUk: String,
     val focusHintZh: String,
-    val chunks: List<String> = listOf(englishText)
+    val chunks: List<String> = listOf(englishText),
+    val keyPhrases: List<String> = emptyList()
 ) {
     val effectiveChunks: List<String>
         get() = chunks.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(englishText) }
+
+    val effectiveKeyPhrases: List<String>
+        get() = keyPhrases.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }
 
 enum class PhraseLevel(val labelZh: String) {

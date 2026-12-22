@@ -266,4 +266,35 @@ class PhraseImportParserTest {
         }
         assertTrue(threwTooLarge)
     }
+    @Test
+    fun `parses optional keyPhrases skipping blank entries and defaulting to empty list`() {
+        val json = """
+            [
+              {
+                "id": "with_key_phrases",
+                "level": "WORK",
+                "titleZh": "带关键词组",
+                "englishText": "I'm running behind schedule.",
+                "chineseMeaning": "我的进度落后了。",
+                "keyPhrases": ["run behind schedule · 进度落后", "  ", "catch up · 赶上"]
+              },
+              {
+                "id": "without_key_phrases",
+                "level": "WORK",
+                "titleZh": "不带关键词组",
+                "englishText": "Let's keep it simple first.",
+                "chineseMeaning": "我们先把事情做简单。"
+              }
+            ]
+        """.trimIndent()
+
+        val result = parsePhraseImportJson(json, builtIn, existingImported) as PhraseImportParseResult.Success
+        assertEquals(2, result.candidates.size)
+        assertEquals(0, result.skipped.size)
+        assertEquals(
+            listOf("run behind schedule · 进度落后", "catch up · 赶上"),
+            result.candidates[0].phrase.effectiveKeyPhrases
+        )
+        assertEquals(emptyList<String>(), result.candidates[1].phrase.keyPhrases)
+    }
 }

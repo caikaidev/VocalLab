@@ -85,7 +85,7 @@ fun readUtf8WithinLimit(
  * Required fields: `englishText`, `chineseMeaning`, `titleZh` (all non-blank strings).
  * Optional fields: `id`, `level` (defaults to [PhraseLevel.IMPORTED]), `ipaUs`, `ipaUk`,
  * `focusHintZh`, `chunks` (when provided, must be a string array whose space-joined value
- * strictly equals trimmed `englishText`).
+ * strictly equals trimmed `englishText`), `keyPhrases` (string array; blank entries are skipped).
  */
 fun parsePhraseImportJson(
     rawJson: String,
@@ -241,6 +241,16 @@ fun parsePhraseImportJson(
                 ?: PhraseLevel.IMPORTED
         }
 
+        val keyPhrasesArray = item.optJSONArray("keyPhrases")
+        val parsedKeyPhrases = buildList {
+            if (keyPhrasesArray != null) {
+                for (j in 0 until keyPhrasesArray.length()) {
+                    val keyPhrase = keyPhrasesArray.optString(j).trim()
+                    if (keyPhrase.isNotEmpty()) add(keyPhrase)
+                }
+            }
+        }
+
         val rawId = item.optCleanStringField("id")
         val (resolvedId, renamedFromId) = resolveUniquePhraseId(rawId, englishText, usedIds)
 
@@ -259,7 +269,8 @@ fun parsePhraseImportJson(
                     ipaUs = item.optCleanStringField("ipaUs"),
                     ipaUk = item.optCleanStringField("ipaUk"),
                     focusHintZh = item.optCleanStringField("focusHintZh"),
-                    chunks = parsedChunks
+                    chunks = parsedChunks,
+                    keyPhrases = parsedKeyPhrases
                 ),
                 renamedFromId = renamedFromId
             )

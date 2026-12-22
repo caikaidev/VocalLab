@@ -29,7 +29,8 @@ class ImportedPhraseStoreTest {
         id: String,
         englishText: String,
         level: PhraseLevel = PhraseLevel.IMPORTED,
-        chunks: List<String> = listOf(englishText)
+        chunks: List<String> = listOf(englishText),
+        keyPhrases: List<String> = emptyList()
     ) = PracticePhrase(
         id = id,
         level = level,
@@ -39,7 +40,8 @@ class ImportedPhraseStoreTest {
         ipaUs = "/us_$id/",
         ipaUk = "/uk_$id/",
         focusHintZh = "提示_$id",
-        chunks = chunks
+        chunks = chunks,
+        keyPhrases = keyPhrases
     )
 
     @Test
@@ -49,7 +51,8 @@ class ImportedPhraseStoreTest {
                 id = "imp_1",
                 englishText = "Keep the API surface minimal.",
                 level = PhraseLevel.IMPORTED,
-                chunks = listOf("Keep the API surface", "minimal.")
+                chunks = listOf("Keep the API surface", "minimal."),
+                keyPhrases = listOf("API surface · 接口面", "keep ... minimal · 保持……最小")
             ),
             sampleImported(
                 id = "imp_2",
@@ -64,6 +67,12 @@ class ImportedPhraseStoreTest {
         assertEquals(2, restored.size)
         assertEquals(original[0], restored[0])
         assertEquals(original[1], restored[1])
+        // Key phrases round-trip through the SharedPreferences JSON format.
+        assertEquals(
+            listOf("API surface · 接口面", "keep ... minimal · 保持……最小"),
+            restored[0].effectiveKeyPhrases
+        )
+        assertEquals(emptyList<String>(), restored[1].keyPhrases)
     }
 
     @Test

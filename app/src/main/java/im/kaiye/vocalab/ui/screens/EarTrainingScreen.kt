@@ -497,6 +497,30 @@ internal fun EarTrainingScreenContent(
                                 .fillMaxWidth()
                                 .testTag("ear_training_chinese_text")
                         )
+
+                        if (phrase.effectiveKeyPhrases.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("ear_training_key_phrases"),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                phrase.effectiveKeyPhrases.forEach { keyPhrase ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = keyPhrase,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Text(
                             text = "当前分类暂无可播放句子",
