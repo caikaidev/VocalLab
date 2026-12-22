@@ -144,7 +144,7 @@ class EarTrainingPlaybackCoordinator(
      */
     fun restoreCheckpointIfIdle() {
         val current = _state.value
-        if (current.isActive || current.hasResumableCheckpoint) return
+        if (current.isActive || current.hasResumableCheckpoint || pendingCheckpoint != null) return
         val available = phraseProvider()
         if (available.isEmpty()) return
         val saved = checkpointStorage.loadCheckpoint() ?: return

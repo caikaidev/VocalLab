@@ -61,7 +61,9 @@ import im.kaiye.vocalab.data.audio.AudioRecorderManager
 import im.kaiye.vocalab.data.audio.CachedAudioEntry
 import im.kaiye.vocalab.data.audio.DIALOGUE_MAX_RECORD_SECONDS
 import im.kaiye.vocalab.data.audio.EarTrainingCategory
+import im.kaiye.vocalab.data.audio.EarTrainingCheckpoint
 import im.kaiye.vocalab.data.audio.EarTrainingPlaybackService
+import im.kaiye.vocalab.data.audio.EarTrainingPlaybackStatus
 import im.kaiye.vocalab.data.audio.EarTrainingPreloadState
 import im.kaiye.vocalab.data.audio.EarTrainingPreloader
 import im.kaiye.vocalab.data.audio.EarTrainingRuntime
@@ -384,6 +386,7 @@ class VocaLabViewModel(
     private val earTrainingStore = EarTrainingRuntime.store(appContext)
     private val ttsAudioCache = EarTrainingRuntime.ttsCache(appContext)
     val earTrainingState: StateFlow<EarTrainingState> = earTrainingCoordinator.state
+    val earTrainingCheckpoint: StateFlow<EarTrainingCheckpoint?> = earTrainingStore.checkpoint
     val earTrainingTotalMinutes: StateFlow<Int> = earTrainingStore.totalMinutes
     val ttsAudioCacheSizeBytes: StateFlow<Long> = ttsAudioCache.totalSizeBytes
 
@@ -1283,6 +1286,31 @@ class VocaLabViewModel(
             EarTrainingRuntime.updateSpeechConfig(appContext, userSettings.value)
         }
         EarTrainingPlaybackService.togglePlayPause(appContext)
+    }
+
+    fun resumeOrToggleEarTraining() {
+        if (earTrainingState.value.isPlaying) {
+            toggleEarTrainingPlayPause()
+            return
+        }
+        earTrainingCoordinator.ensurePlaylistLoaded()
+        val current = earTrainingState.value
+        if (current.status == EarTrainingPlaybackStatus.IDLE &&
+            !current.hasResumableCheckpoint &&
+            current.currentIndex == 0
+        ) {
+            earTrainingCoordinator.restoreCheckpointIfIdle()
+        }
+        if (earTrainingState.value.playlist.isNotEmpty()) {
+            toggleEarTrainingPlayPause()
+        }
+    }
+
+    fun openEarTrainingAndResume() {
+        selectTab(MainTab.EAR_TRAINING)
+        if (!earTrainingState.value.isPlaying) {
+            resumeOrToggleEarTraining()
+        }
     }
 
     fun nextEarTrainingPhrase() {

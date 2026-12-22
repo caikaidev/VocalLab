@@ -84,13 +84,17 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.data.audio.EarTrainingCategory
+import im.kaiye.vocalab.data.audio.EarTrainingCheckpoint
 import im.kaiye.vocalab.data.audio.EarTrainingPhase
 import im.kaiye.vocalab.data.audio.EarTrainingPlaybackStatus
 import im.kaiye.vocalab.data.audio.EarTrainingPreloadState
 import im.kaiye.vocalab.data.audio.EarTrainingPreloadStatus
 import im.kaiye.vocalab.data.audio.EarTrainingState
+import im.kaiye.vocalab.data.model.PracticePhrase
 import im.kaiye.vocalab.data.model.TtsEngineMode
 import im.kaiye.vocalab.ui.VocaLabViewModel
+import im.kaiye.vocalab.ui.components.EarTrainingPrimaryResumeButton
+import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
@@ -107,6 +111,8 @@ fun EarTrainingScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.earTrainingState.collectAsStateWithLifecycle()
+    val checkpoint by viewModel.earTrainingCheckpoint.collectAsStateWithLifecycle()
+    val allPhrases by viewModel.allPhrases.collectAsStateWithLifecycle()
     val totalMinutes by viewModel.earTrainingTotalMinutes.collectAsStateWithLifecycle()
     val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
@@ -116,7 +122,7 @@ fun EarTrainingScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         // Proceed regardless of grant result; playback works either way.
-        viewModel.toggleEarTrainingPlayPause()
+        viewModel.resumeOrToggleEarTraining()
     }
 
     val handlePlayPauseClick: () -> Unit = {
@@ -131,7 +137,7 @@ fun EarTrainingScreen(
             requestedNotifOnce = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            viewModel.toggleEarTrainingPlayPause()
+            viewModel.resumeOrToggleEarTraining()
         }
     }
 
@@ -139,6 +145,8 @@ fun EarTrainingScreen(
         state = state,
         totalMinutes = totalMinutes,
         accentShortLabel = settings.accentEnum.shortLabel,
+        checkpoint = checkpoint,
+        allPhrases = allPhrases,
         preloadState = preloadState,
         isDeviceTts = settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS,
         onSelectCategory = viewModel::selectEarTrainingCategory,
@@ -217,6 +225,8 @@ internal fun EarTrainingScreenContent(
     state: EarTrainingState,
     totalMinutes: Int,
     accentShortLabel: String,
+    checkpoint: EarTrainingCheckpoint? = null,
+    allPhrases: List<PracticePhrase> = state.playlist,
     preloadState: EarTrainingPreloadState = EarTrainingPreloadState(),
     isDeviceTts: Boolean = false,
     onSelectCategory: (EarTrainingCategory) -> Unit,
@@ -232,6 +242,13 @@ internal fun EarTrainingScreenContent(
 ) {
     val scrollState = rememberScrollState()
     val phrase = state.currentPhrase
+    val primaryControlState = remember(state, checkpoint, allPhrases) {
+        resolveEarTrainingPrimaryControlState(
+            state = state,
+            checkpoint = checkpoint,
+            allPhrases = allPhrases
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -258,6 +275,12 @@ internal fun EarTrainingScreenContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Top One-Tap Resume / Play-Pause Primary Control
+            EarTrainingPrimaryResumeButton(
+                controlState = primaryControlState,
+                onClick = onPlayPause
+            )
+
             // 1. Category Filter Row
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -373,55 +396,6 @@ internal fun EarTrainingScreenContent(
                     onRetryFailedPreload = onRetryFailedPreload,
                     onOpenCostCapSettings = onOpenCostCapSettings
                 )
-            }
-
-            val resumePromptText = earTrainingResumePromptText(state)
-            if (resumePromptText != null) {
-                Surface(
-                    onClick = onPlayPause,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ear_training_resume_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = resumePromptText,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("ear_training_resume_text")
-                            )
-                        }
-                        Text(
-                            text = "点此续播",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                }
             }
 
             // 2. Main Now-Playing Listening Folio Card (Bilingual Display + Acoustic Phase Pulse)
