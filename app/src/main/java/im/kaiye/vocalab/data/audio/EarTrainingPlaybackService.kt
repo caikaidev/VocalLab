@@ -59,13 +59,8 @@ class EarTrainingPlaybackService : Service() {
             }
         }
 
-        fun togglePlayPause(context: Context) {
-            val coordinator = EarTrainingRuntime.coordinator(context)
-            if (coordinator.state.value.isPlaying) {
-                coordinator.pause()
-            } else {
-                startPlayback(context)
-            }
+        fun pausePlayback(context: Context) {
+            EarTrainingRuntime.coordinator(context).pause()
         }
 
         fun stopPlayback(context: Context) {

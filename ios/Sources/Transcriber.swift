@@ -1,11 +1,17 @@
 import Foundation
 import Speech
 
+protocol SpeechRecognitionTaskHandle: AnyObject {
+    func cancel()
+}
+
+extension SFSpeechRecognitionTask: SpeechRecognitionTaskHandle {}
+
 /// English speech-to-text with the system Speech framework, strictly on device.
 struct SpeechTranscriber: Transcriber {
     struct Engine {
         let supportsOnDeviceRecognition: Bool
-        let start: (SFSpeechURLRecognitionRequest, @escaping (SFSpeechRecognitionResult?, Error?) -> Void) -> SFSpeechRecognitionTask?
+        let start: (SFSpeechURLRecognitionRequest, @escaping (SFSpeechRecognitionResult?, Error?) -> Void) -> (any SpeechRecognitionTaskHandle)?
     }
 
     var authorizedEngine: () async throws -> Engine = {
@@ -21,15 +27,89 @@ struct SpeechTranscriber: Transcriber {
         }
     }
 
-    private final class Once: @unchecked Sendable {
+    /// Synchronizes task registration, cancellation, and completion under a single lock so:
+    /// - cancellation before task registration cancels the task as soon as it is registered;
+    /// - cancellation always resumes a waiting continuation even if the Speech task never fires a callback;
+    /// - the continuation is resumed at most (and exactly) once, always outside the lock to prevent deadlocks.
+    private final class Session: @unchecked Sendable {
         private let lock = NSLock()
-        private var done = false
-        var task: SFSpeechRecognitionTask?
-        func claim() -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            if done { return false }
-            done = true
+        private var continuation: CheckedContinuation<String, Error>?
+        private var task: (any SpeechRecognitionTaskHandle)?
+        private var isCancelled = false
+        private var isFinished = false
+
+        func begin(_ continuation: CheckedContinuation<String, Error>) -> Bool {
+            let shouldResumeCancelled: Bool
+            lock.lock()
+            if isCancelled || isFinished {
+                isFinished = true
+                shouldResumeCancelled = true
+            } else {
+                self.continuation = continuation
+                shouldResumeCancelled = false
+            }
+            lock.unlock()
+
+            if shouldResumeCancelled {
+                continuation.resume(throwing: CancellationError())
+                return false
+            }
             return true
+        }
+
+        func register(_ task: (any SpeechRecognitionTaskHandle)?) {
+            guard let task else { return }
+            let shouldCancelImmediately: Bool
+            lock.lock()
+            if isCancelled {
+                shouldCancelImmediately = true
+            } else if isFinished {
+                shouldCancelImmediately = false
+            } else {
+                self.task = task
+                shouldCancelImmediately = false
+            }
+            lock.unlock()
+
+            if shouldCancelImmediately {
+                task.cancel()
+            }
+        }
+
+        func finish(_ result: Result<String, Error>) {
+            let cont: CheckedContinuation<String, Error>?
+            lock.lock()
+            if isFinished {
+                cont = nil
+            } else {
+                isFinished = true
+                cont = continuation
+                continuation = nil
+                task = nil
+            }
+            lock.unlock()
+
+            cont?.resume(with: result)
+        }
+
+        func cancel() {
+            let cont: CheckedContinuation<String, Error>?
+            let taskToCancel: (any SpeechRecognitionTaskHandle)?
+            lock.lock()
+            isCancelled = true
+            taskToCancel = task
+            task = nil
+            if isFinished {
+                cont = nil
+            } else {
+                isFinished = true
+                cont = continuation
+                continuation = nil
+            }
+            lock.unlock()
+
+            taskToCancel?.cancel()
+            cont?.resume(throwing: CancellationError())
         }
     }
 
@@ -41,22 +121,23 @@ struct SpeechTranscriber: Transcriber {
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
         request.requiresOnDeviceRecognition = true
-        let once = Once()
+        let session = Session()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-                once.task = engine.start(request) { result, error in
+                guard session.begin(continuation) else { return }
+                let startedTask = engine.start(request) { result, error in
                     if let result, result.isFinal {
-                        if once.claim() { continuation.resume(returning: result.bestTranscription.formattedString) }
+                        session.finish(.success(result.bestTranscription.formattedString))
                     } else if let error {
-                        guard once.claim() else { return }
                         let code = (error as NSError).code
                         // 1110: no speech detected; 1101/1107: on-device assets or service unavailable.
-                        if code == 1110 { continuation.resume(throwing: FeedbackProblem.noSpeech) }
-                        else if code == 1101 || code == 1107 { continuation.resume(throwing: FeedbackProblem.speechUnavailable) }
-                        else { continuation.resume(throwing: FeedbackProblem.transcription(error.localizedDescription)) }
+                        if code == 1110 { session.finish(.failure(FeedbackProblem.noSpeech)) }
+                        else if code == 1101 || code == 1107 { session.finish(.failure(FeedbackProblem.speechUnavailable)) }
+                        else { session.finish(.failure(FeedbackProblem.transcription(error.localizedDescription))) }
                     }
                 }
+                session.register(startedTask)
             }
-        } onCancel: { once.task?.cancel() }
+        } onCancel: { session.cancel() }
     }
 }

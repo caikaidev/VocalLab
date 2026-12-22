@@ -18,7 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -111,7 +113,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("settings_screen")
             .performScrollToNode(hasTestTag("settings_group_cost"))
         composeRule.onNodeWithTag("settings_group_cost").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_monthly_cost_cap_summary")
+        composeRule.onNodeWithTag("settings_monthly_cost_cap_summary", useUnmergedTree = true)
             .assertTextContains("$1.25", substring = true)
             .assertTextContains("$6", substring = true)
         composeRule.onNodeWithTag("settings_quota_ledger_entry").performClick()
@@ -359,8 +361,14 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("open_api_key_binding_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(AiRouteMode.AI_STUDIO_KEY.badgeLabel).assertIsDisplayed()
+        composeRule.onNode(
+            hasText(AiRouteMode.FIREBASE_AI_LOGIC.badgeLabel) and
+                hasAnyAncestor(hasTestTag("ai_route_mode_selector"))
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText(AiRouteMode.AI_STUDIO_KEY.badgeLabel) and
+                hasAnyAncestor(hasTestTag("ai_route_mode_selector"))
+        ).assertIsDisplayed()
         composeRule.onNodeWithTag("firebase_route_quota_hint")
             .assertIsDisplayed()
             .assertTextContains("调用走开发者项目额度", substring = true)
@@ -463,7 +471,8 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("save_relay_config_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("relay_base_url_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("relay_base_url_input").performScrollTo()
+        composeRule.onNodeWithTag("relay_base_url_error", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(null, savedBaseUrl)
     }
 
@@ -566,7 +575,8 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("save_text_profile_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("text_profile_base_url_error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("text_profile_base_url_input").performScrollTo()
+        composeRule.onNodeWithTag("text_profile_base_url_error", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(null, savedTextBaseUrl)
     }
 

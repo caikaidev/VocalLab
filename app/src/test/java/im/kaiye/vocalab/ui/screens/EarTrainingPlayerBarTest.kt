@@ -219,4 +219,14 @@ class EarTrainingPlayerBarTest {
         assertEquals("已下载", earTrainingPreloadActionLabel(completed))
         assertEquals("已完成 5/5", earTrainingPreloadProgressText(completed))
     }
+
+    @Test
+    fun edgeFadeAlpha_staysZeroAtRestAndProgressivelyReachesFullStrength() {
+        assertEquals(0f, earTrainingEdgeFadeAlpha(distancePx = 0, fadePx = 40f), 0.0001f)
+        assertEquals(0f, earTrainingEdgeFadeAlpha(distancePx = -5, fadePx = 40f), 0.0001f)
+        assertEquals(0f, earTrainingEdgeFadeAlpha(distancePx = 10, fadePx = 0f), 0.0001f)
+        assertEquals(0.5f, earTrainingEdgeFadeAlpha(distancePx = 20, fadePx = 40f), 0.0001f)
+        assertEquals(1f, earTrainingEdgeFadeAlpha(distancePx = 40, fadePx = 40f), 0.0001f)
+        assertEquals(1f, earTrainingEdgeFadeAlpha(distancePx = 120, fadePx = 40f), 0.0001f)
+    }
 }

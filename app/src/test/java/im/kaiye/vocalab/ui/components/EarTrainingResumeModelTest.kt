@@ -9,6 +9,11 @@ import im.kaiye.vocalab.data.audio.buildEarTrainingPlaylist
 import im.kaiye.vocalab.data.audio.earTrainingPlaylistFingerprint
 import im.kaiye.vocalab.data.model.PhraseLevel
 import im.kaiye.vocalab.data.model.PracticePhrase
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -353,4 +358,143 @@ class EarTrainingResumeModelTest {
         assertTrue(playingEntry.isPlaying)
         assertFalse(playingEntry.autoStartOnOpen)
     }
+
+    @Test
+    fun `explicit playback commands never accidentally pause when async play or resume arrives while playing`() {
+        var state = EarTrainingState(
+            category = EarTrainingCategory.DAILY,
+            playlist = dailyPhrases,
+            currentIndex = 1,
+            status = EarTrainingPlaybackStatus.PLAYING
+        )
+        var startCalls = 0
+        var pauseCalls = 0
+        var restoreCalls = 0
+
+        // Async permission callback dispatching RESUME or PLAY while already playing must NOT pause
+        executeEarTrainingPlaybackCommand(
+            command = EarTrainingPlaybackCommand.RESUME,
+            currentState = { state },
+            ensurePlaylistLoaded = {},
+            restoreCheckpointIfIdle = { restoreCalls += 1 },
+            startPlayback = { startCalls += 1 },
+            pausePlayback = { pauseCalls += 1 }
+        )
+        executeEarTrainingPlaybackCommand(
+            command = EarTrainingPlaybackCommand.PLAY,
+            currentState = { state },
+            ensurePlaylistLoaded = {},
+            restoreCheckpointIfIdle = { restoreCalls += 1 },
+            startPlayback = { startCalls += 1 },
+            pausePlayback = { pauseCalls += 1 }
+        )
+        assertEquals(0, startCalls)
+        assertEquals(0, pauseCalls)
+        assertEquals(0, restoreCalls)
+
+        // Explicit PAUSE pauses playback and never starts
+        executeEarTrainingPlaybackCommand(
+            command = EarTrainingPlaybackCommand.PAUSE,
+            currentState = { state },
+            ensurePlaylistLoaded = {},
+            restoreCheckpointIfIdle = { restoreCalls += 1 },
+            startPlayback = { startCalls += 1 },
+            pausePlayback = {
+                pauseCalls += 1
+                state = state.copy(status = EarTrainingPlaybackStatus.PAUSED)
+            }
+        )
+        assertEquals(1, pauseCalls)
+        assertEquals(0, startCalls)
+        assertEquals(EarTrainingPlaybackStatus.PAUSED, state.status)
+
+        // Explicit RESUME when idle at index 0 restores checkpoint before starting playback
+        state = EarTrainingState(
+            category = EarTrainingCategory.ALL,
+            playlist = allPhrases,
+            currentIndex = 0,
+            status = EarTrainingPlaybackStatus.IDLE,
+            hasResumableCheckpoint = false
+        )
+        executeEarTrainingPlaybackCommand(
+            command = EarTrainingPlaybackCommand.RESUME,
+            currentState = { state },
+            ensurePlaylistLoaded = {},
+            restoreCheckpointIfIdle = {
+                restoreCalls += 1
+                state = state.copy(currentIndex = 2, hasResumableCheckpoint = true)
+            },
+            startPlayback = {
+                startCalls += 1
+                state = state.copy(status = EarTrainingPlaybackStatus.PLAYING)
+            },
+            pausePlayback = { pauseCalls += 1 }
+        )
+        assertEquals(1, restoreCalls)
+        assertEquals(1, startCalls)
+        assertEquals(1, pauseCalls)
+        assertEquals(EarTrainingPlaybackStatus.PLAYING, state.status)
+        assertEquals(2, state.currentIndex)
+
+        // Primary action mapping stays explicit for all actions
+        assertEquals(EarTrainingPlaybackCommand.PAUSE, resolveEarTrainingCommandForPrimaryAction(EarTrainingPrimaryAction.PAUSE))
+        assertEquals(EarTrainingPlaybackCommand.RESUME, resolveEarTrainingCommandForPrimaryAction(EarTrainingPrimaryAction.RESUME_CHECKPOINT))
+        assertEquals(EarTrainingPlaybackCommand.RESUME, resolveEarTrainingCommandForPrimaryAction(EarTrainingPrimaryAction.RESUME_PAUSED))
+        assertEquals(EarTrainingPlaybackCommand.PLAY, resolveEarTrainingCommandForPrimaryAction(EarTrainingPrimaryAction.START_PLAYING))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `observeEarTrainingQuickResumeEntry ignores phase and banner updates and emits only on status category or progress changes`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val initial = EarTrainingState(
+                category = EarTrainingCategory.DAILY,
+                playlist = dailyPhrases,
+                currentIndex = 0,
+                status = EarTrainingPlaybackStatus.PLAYING,
+                phase = EarTrainingPhase.LOADING_TTS
+            )
+            val stateFlow = MutableStateFlow(initial)
+            val checkpointFlow = MutableStateFlow<EarTrainingCheckpoint?>(null)
+            val phrasesFlow = MutableStateFlow(allPhrases)
+            val emissions = mutableListOf<EarTrainingQuickResumeEntryState>()
+
+            val job = launch {
+                observeEarTrainingQuickResumeEntry(stateFlow, checkpointFlow, phrasesFlow)
+                    .collect { emissions.add(it) }
+            }
+
+            assertEquals(1, emissions.size)
+            assertEquals("磨耳朵 · 播放中 · 日常用话 · 第 1/3 句", emissions.last().label)
+
+            // High-frequency phase, skip message, banner, and shuffle updates must NOT re-emit
+            stateFlow.value = stateFlow.value.copy(phase = EarTrainingPhase.SLOW_PASS)
+            stateFlow.value = stateFlow.value.copy(phase = EarTrainingPhase.FOLLOW_PAUSE)
+            stateFlow.value = stateFlow.value.copy(phase = EarTrainingPhase.NORMAL_PASS_1)
+            stateFlow.value = stateFlow.value.copy(phase = EarTrainingPhase.NORMAL_PASS_2)
+            stateFlow.value = stateFlow.value.copy(skippedCount = 1, lastSkipMessage = "已跳过 1 句")
+            stateFlow.value = stateFlow.value.copy(shuffleEnabled = true, statusMessage = "提示")
+            assertEquals(1, emissions.size)
+
+            // Progress change (next sentence) DOES emit
+            stateFlow.value = stateFlow.value.copy(currentIndex = 1)
+            assertEquals(2, emissions.size)
+            assertEquals("磨耳朵 · 播放中 · 日常用话 · 第 2/3 句", emissions.last().label)
+
+            // Playback status change (PLAYING -> PAUSED) DOES emit
+            stateFlow.value = stateFlow.value.copy(status = EarTrainingPlaybackStatus.PAUSED)
+            assertEquals(3, emissions.size)
+            assertEquals("磨耳朵 · 继续上次 · 日常用话 · 第 2/3 句", emissions.last().label)
+
+            // Category (句集) change DOES emit
+            stateFlow.value = stateFlow.value.copy(
+                category = EarTrainingCategory.WORK,
+                playlist = workPhrases,
+                currentIndex = 0
+            )
+            assertEquals(4, emissions.size)
+            assertEquals("磨耳朵 · 继续上次 · 工作表达 · 第 1/2 句", emissions.last().label)
+
+            job.cancel()
+        }
 }

@@ -36,6 +36,10 @@ fun validateRelayBaseUrl(rawBaseUrl: String): RelayBaseUrlValidation {
     if (!trimmed.startsWith("https://", ignoreCase = true)) {
         return RelayBaseUrlValidation.Invalid("中转地址必须以 https:// 开头")
     }
+    val afterScheme = trimmed.substring("https://".length)
+    if (afterScheme.isEmpty() || afterScheme.startsWith("/")) {
+        return RelayBaseUrlValidation.Invalid("中转地址缺少主机名")
+    }
     val parsed = trimmed.toHttpUrlOrNull()
         ?: return RelayBaseUrlValidation.Invalid("中转地址不是合法的 HTTPS URL，请检查格式")
     if (parsed.scheme != "https" || parsed.host.isBlank()) {

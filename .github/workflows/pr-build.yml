@@ -88,11 +88,11 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
 
 
-      - name: Verify reading, playback and navigation
+      - name: Run full unit test suite
         env:
           # Robolectric's Android FileDescriptor interceptor on JDK 21.
           JAVA_TOOL_OPTIONS: --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED
-        run: ./gradlew :app:testDebugUnitTest --tests 'im.kaiye.vocalab.ui.components.PhraseProgressTest.localShadowingCountsWithoutGrade' --tests 'im.kaiye.vocalab.ui.screens.ReadingLibraryTest' --tests 'im.kaiye.vocalab.ui.screens.ReadingProviderTest' --tests 'im.kaiye.vocalab.data.audio.SpeechPlaybackFocusTest' --tests 'im.kaiye.vocalab.ui.TabTransitionTest' --tests 'im.kaiye.vocalab.ui.LiveDialogueControllerTest' --tests 'im.kaiye.vocalab.ui.PracticeOutboxTest' --tests 'im.kaiye.vocalab.ui.GptLiveSetupTest' --tests 'im.kaiye.vocalab.ui.screens.LiveScreenAwakeTest' --tests 'im.kaiye.vocalab.ui.DialogueSubmissionTest' --tests 'im.kaiye.vocalab.ui.DialogueServiceContractTest' --tests 'im.kaiye.vocalab.ui.screens.DialogueReviewBubbleTest' --tests 'im.kaiye.vocalab.ui.screens.SettingsScreenTest.settingsSheet_invalidPastedKeyCannotReplaceBoundKey' --tests 'im.kaiye.vocalab.ui.screens.SettingsScreenTest.settingsScreen_testSavedTextAndLinkedTtsWithoutEditingCredentials' --tests 'im.kaiye.vocalab.data.ai.DirectGeminiRestClientRelayTest' --tests 'im.kaiye.vocalab.ui.theme.GlassBackdropTest' --tests 'im.kaiye.vocalab.ui.theme.GlassChromeStyleTest' --tests 'im.kaiye.vocalab.ui.components.GlassBottomBarTest'
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Upload build log
         if: failure()

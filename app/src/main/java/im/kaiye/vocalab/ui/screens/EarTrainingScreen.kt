@@ -70,13 +70,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -98,8 +96,10 @@ import im.kaiye.vocalab.data.audio.EarTrainingState
 import im.kaiye.vocalab.data.model.PracticePhrase
 import im.kaiye.vocalab.data.model.TtsEngineMode
 import im.kaiye.vocalab.ui.VocaLabViewModel
+import im.kaiye.vocalab.ui.components.EarTrainingPlaybackCommand
 import im.kaiye.vocalab.ui.components.EarTrainingPrimaryResumeButton
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
+import im.kaiye.vocalab.ui.components.resolveEarTrainingCommandForPrimaryAction
 import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
@@ -120,7 +120,7 @@ fun EarTrainingScreen(
     val totalMinutes by viewModel.earTrainingTotalMinutes.collectAsStateWithLifecycle()
     val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
-    val handlePlayPauseClick = rememberEarTrainingPlayPause(viewModel, state.isPlaying)
+    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
 
     EarTrainingScreenContent(
         state = state,
@@ -132,7 +132,7 @@ fun EarTrainingScreen(
         isDeviceTts = settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS,
         onSelectCategory = viewModel::selectEarTrainingCategory,
         onSetShuffle = viewModel::setEarTrainingShuffle,
-        onPlayPause = handlePlayPauseClick,
+        onPlaybackCommand = dispatchPlaybackCommand,
         onPreloadPlaylist = viewModel::preloadCurrentEarTrainingPlaylist,
         onCancelPreload = viewModel::cancelEarTrainingPreload,
         onRetryFailedPreload = viewModel::retryFailedEarTrainingPreload,
@@ -142,21 +142,29 @@ fun EarTrainingScreen(
 }
 
 /**
- * Starts, pauses or resumes ear training, asking once per screen visit for notification
- * permission (API 33+) before playback starts so the lock-screen controls can appear.
+ * Dispatches explicit Play / Pause / Resume commands for ear training, asking once per screen
+ * visit for notification permission (API 33+) before a start command so lock-screen controls
+ * can appear. Because the async permission callback always executes the captured explicit start
+ * command (never a toggle), playback started concurrently from another entry is never paused.
  */
 @Composable
-internal fun rememberEarTrainingPlayPause(viewModel: VocaLabViewModel, isPlaying: Boolean): () -> Unit {
+internal fun rememberEarTrainingCommandDispatcher(
+    viewModel: VocaLabViewModel
+): (EarTrainingPlaybackCommand) -> Unit {
     val context = LocalContext.current
     var requestedNotifOnce by remember { mutableStateOf(false) }
+    var pendingStartCommand by remember { mutableStateOf(EarTrainingPlaybackCommand.RESUME) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        // Proceed regardless of grant result; playback works either way.
-        viewModel.resumeOrToggleEarTraining()
+        // Proceed regardless of grant result with an explicit Play/Resume command (never toggle).
+        viewModel.dispatchEarTrainingPlaybackCommand(pendingStartCommand)
     }
-    return {
-        if (!isPlaying &&
+    return { command ->
+        val isStartCommand = command == EarTrainingPlaybackCommand.PLAY ||
+            command == EarTrainingPlaybackCommand.RESUME
+        if (isStartCommand &&
+            !viewModel.earTrainingState.value.isPlaying &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !requestedNotifOnce &&
             ContextCompat.checkSelfPermission(
@@ -165,9 +173,10 @@ internal fun rememberEarTrainingPlayPause(viewModel: VocaLabViewModel, isPlaying
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             requestedNotifOnce = true
+            pendingStartCommand = command
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            viewModel.resumeOrToggleEarTraining()
+            viewModel.dispatchEarTrainingPlaybackCommand(command)
         }
     }
 }
@@ -181,9 +190,10 @@ internal fun earTrainingShowsMiniPlayer(state: EarTrainingState): Boolean =
 @Composable
 fun EarTrainingMiniPlayer(viewModel: VocaLabViewModel, modifier: Modifier = Modifier) {
     val state by viewModel.earTrainingState.collectAsStateWithLifecycle()
+    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
     EarTrainingPlayerBar(
         state = state,
-        onPlayPause = rememberEarTrainingPlayPause(viewModel, state.isPlaying),
+        onPlaybackCommand = dispatchPlaybackCommand,
         onPrevious = viewModel::previousEarTrainingPhrase,
         onNext = viewModel::nextEarTrainingPhrase,
         modifier = modifier
@@ -259,7 +269,7 @@ internal fun EarTrainingScreenContent(
     isDeviceTts: Boolean = false,
     onSelectCategory: (EarTrainingCategory) -> Unit,
     onSetShuffle: (Boolean) -> Unit,
-    onPlayPause: () -> Unit,
+    onPlaybackCommand: (EarTrainingPlaybackCommand) -> Unit,
     onPreloadPlaylist: () -> Unit = {},
     onCancelPreload: () -> Unit = {},
     onRetryFailedPreload: () -> Unit = {},
@@ -277,12 +287,11 @@ internal fun EarTrainingScreenContent(
     }
 
     val bottomInset = LocalGlassBottomInset.current
-    Column(modifier = modifier.fillMaxSize()) {
+    val edgeFadeColor = MaterialTheme.colorScheme.background
+    Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .earTrainingScrollEdgeFade(scrollState, fadeBottom = bottomInset == 0.dp)
+                .fillMaxSize()
                 .verticalScroll(scrollState)
                 .padding(
                     start = EarTrainingPageHorizontalPadding,
@@ -295,7 +304,11 @@ internal fun EarTrainingScreenContent(
             // 0. Top One-Tap Resume / Play-Pause Primary Control
             EarTrainingPrimaryResumeButton(
                 controlState = primaryControlState,
-                onClick = onPlayPause
+                onClick = {
+                    onPlaybackCommand(
+                        resolveEarTrainingCommandForPrimaryAction(primaryControlState.action)
+                    )
+                }
             )
 
             // 1. Category Filter Row
@@ -560,54 +573,86 @@ internal fun EarTrainingScreenContent(
                 }
             }
         }
+
+        EarTrainingScrollEdgeFadeOverlay(
+            scrollState = scrollState,
+            fadeColor = edgeFadeColor,
+            fadeBottom = bottomInset == 0.dp,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
 internal val EarTrainingPageHorizontalPadding = 16.dp
 private val EarTrainingScrollFadeHeight = 20.dp
 
+internal fun earTrainingEdgeFadeAlpha(distancePx: Int, fadePx: Float): Float {
+    if (fadePx <= 0f || distancePx <= 0) return 0f
+    return (distancePx.toFloat() / fadePx).coerceIn(0f, 1f)
+}
+
 /**
- * Softly dissolves scrolled content into the page edges instead of hard-clipping it.
- * The bottom fade is skipped while the glass bar floats over the page, because content
- * there is meant to stay visible (blurred) through the bar.
+ * Independent draw-phase edge-fade overlay that softly dissolves scrolled content into the
+ * viewport edges without allocating a full-viewport [CompositingStrategy.Offscreen] buffer.
+ * Scroll offsets are read only during draw so scrolling adds no extra recompositions, and
+ * edges flush with the viewport skip drawing entirely. The bottom fade is skipped while the
+ * glass bar floats over the page so content stays visible (blurred at 1/8 scale) through it.
  */
-private fun Modifier.earTrainingScrollEdgeFade(scrollState: ScrollState, fadeBottom: Boolean): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
+@Composable
+private fun EarTrainingScrollEdgeFadeOverlay(
+    scrollState: ScrollState,
+    fadeColor: Color,
+    fadeBottom: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Spacer(
+        modifier = modifier.drawBehind {
             val fadePx = EarTrainingScrollFadeHeight.toPx().coerceAtMost(size.height / 2f)
-            if (fadePx <= 0f) return@drawWithContent
-            if (scrollState.canScrollBackward) {
+            if (fadePx <= 0f) return@drawBehind
+
+            val topAlpha = if (scrollState.canScrollBackward) {
+                earTrainingEdgeFadeAlpha(scrollState.value, fadePx)
+            } else {
+                0f
+            }
+            if (topAlpha > 0f) {
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        1f to Color.Black,
+                        0f to fadeColor.copy(alpha = topAlpha),
+                        0.6f to fadeColor.copy(alpha = topAlpha * 0.45f),
+                        1f to Color.Transparent,
                         startY = 0f,
                         endY = fadePx
                     ),
-                    size = Size(size.width, fadePx),
-                    blendMode = BlendMode.DstIn
+                    size = Size(size.width, fadePx)
                 )
             }
+
             if (fadeBottom && scrollState.canScrollForward) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Black,
-                        1f to Color.Transparent,
-                        startY = size.height - fadePx,
-                        endY = size.height
-                    ),
-                    topLeft = Offset(0f, size.height - fadePx),
-                    size = Size(size.width, fadePx),
-                    blendMode = BlendMode.DstIn
-                )
+                val remaining = (scrollState.maxValue - scrollState.value).coerceAtLeast(0)
+                val bottomAlpha = earTrainingEdgeFadeAlpha(remaining, fadePx)
+                if (bottomAlpha > 0f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.4f to fadeColor.copy(alpha = bottomAlpha * 0.45f),
+                            1f to fadeColor.copy(alpha = bottomAlpha),
+                            startY = size.height - fadePx,
+                            endY = size.height
+                        ),
+                        topLeft = Offset(0f, size.height - fadePx),
+                        size = Size(size.width, fadePx)
+                    )
+                }
             }
         }
+    )
+}
 
 @Composable
 internal fun EarTrainingPlayerBar(
     state: EarTrainingState,
-    onPlayPause: () -> Unit,
+    onPlaybackCommand: (EarTrainingPlaybackCommand) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier
@@ -716,7 +761,15 @@ internal fun EarTrainingPlayerBar(
                 }
 
                 FilledIconButton(
-                    onClick = onPlayPause,
+                    onClick = {
+                        onPlaybackCommand(
+                            if (state.isPlaying) {
+                                EarTrainingPlaybackCommand.PAUSE
+                            } else {
+                                EarTrainingPlaybackCommand.RESUME
+                            }
+                        )
+                    },
                     enabled = state.playlist.isNotEmpty(),
                     interactionSource = playInteraction,
                     shape = CircleShape,

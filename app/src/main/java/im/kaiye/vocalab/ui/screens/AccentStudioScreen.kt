@@ -186,7 +186,6 @@ import im.kaiye.vocalab.ui.components.containerColorFor
 import im.kaiye.vocalab.ui.components.recordingCountdownLabel
 import im.kaiye.vocalab.ui.components.groupPhrasesByLearningState
 import im.kaiye.vocalab.ui.components.hitTestWordAtPosition
-import im.kaiye.vocalab.ui.components.resolveEarTrainingQuickResumeEntryState
 import im.kaiye.vocalab.ui.components.resolveReportPrimaryAction
 import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.components.weakestScoreDimension
@@ -243,15 +242,7 @@ fun AccentStudioScreen(
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
-    val earTrainingState by viewModel.earTrainingState.collectAsStateWithLifecycle()
-    val earTrainingCheckpoint by viewModel.earTrainingCheckpoint.collectAsStateWithLifecycle()
-    val earTrainingQuickEntry = remember(earTrainingState, earTrainingCheckpoint, allPhrases) {
-        resolveEarTrainingQuickResumeEntryState(
-            state = earTrainingState,
-            checkpoint = earTrainingCheckpoint,
-            allPhrases = allPhrases
-        )
-    }
+    val earTrainingQuickEntry by viewModel.earTrainingQuickResumeEntry.collectAsStateWithLifecycle()
     val apiConnectionState by viewModel.apiConnectionState.collectAsStateWithLifecycle()
     val publicKeyOnboardingDismissed by viewModel.publicKeyOnboardingDismissed.collectAsStateWithLifecycle()
     val showPublicKeyOnboarding = shouldShowPublicKeyOnboardingCard(
