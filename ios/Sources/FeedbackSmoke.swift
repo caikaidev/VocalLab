@@ -4,6 +4,59 @@ import Security
 import AVFoundation
 import Speech
 
+private final class SendableBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Value
+    init(_ value: Value) { _value = value }
+    var value: Value {
+        get { lock.lock(); defer { lock.unlock() }; return _value }
+        set { lock.lock(); defer { lock.unlock() }; _value = newValue }
+    }
+}
+
+private final class ObservingTranscriber: Transcriber, @unchecked Sendable {
+    private let base: SpeechTranscriber
+    let cancellations = SendableBox(0)
+    let completions = SendableBox(0)
+
+    init(_ base: SpeechTranscriber) { self.base = base }
+
+    func transcribe(_ recording: URL) async throws -> String {
+        do {
+            let text = try await base.transcribe(recording)
+            completions.value += 1
+            return text
+        } catch is CancellationError {
+            cancellations.value += 1
+            completions.value += 1
+            throw CancellationError()
+        } catch {
+            completions.value += 1
+            throw error
+        }
+    }
+}
+
+private final class FakeRecognitionTask: SpeechRecognitionTaskHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _cancelCount = 0
+    var onCancel: (() -> Void)?
+
+    var cancelCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return _cancelCount
+    }
+
+    func cancel() {
+        let handler: (() -> Void)?
+        lock.lock()
+        _cancelCount += 1
+        handler = onCancel
+        lock.unlock()
+        handler?()
+    }
+}
+
 @MainActor
 private final class MemoryStore: AIProfileStore {
     var profile: AIServiceProfile?
@@ -167,11 +220,196 @@ enum FeedbackSmoke {
         precondition(live.phase == .failed(transcript: said, problem: .offline), "\(live.phase)")
         precondition(FileManager.default.fileExists(atPath: take.path) && FileManager.default.fileExists(atPath: retake.path))
 
+        try await checkTranscriberCancellation(take: take, retake: retake, context: context, store: store)
         try checkProblems()
         try checkProfiles()
         try checkRequest(context: context, transcript: said)
         try checkParse()
         checkKeychain()
+    }
+
+    private static func checkTranscriberCancellation(
+        take: URL,
+        retake: URL,
+        context: RetellContext,
+        store: MemoryStore
+    ) async throws {
+        // 1. Cancel occurring BEFORE task registration (inside engine.start before returning task):
+        //    continuation must complete with CancellationError, late-registered task must be cancelled,
+        //    and any subsequent callback must be ignored without double-resuming.
+        do {
+            let fakeTask = FakeRecognitionTask()
+            let capturedCallback = SendableBox<((SFSpeechRecognitionResult?, Error?) -> Void)?>(nil)
+            let runner = SendableBox<Task<String, Error>?>(nil)
+            let speech = SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    capturedCallback.value = callback
+                    // Trigger cancellation before returning the task to Session.register(_:).
+                    runner.value?.cancel()
+                    return fakeTask
+                }
+            })
+            let work = Task { try await speech.transcribe(take) }
+            runner.value = work
+            do {
+                _ = try await work.value
+                preconditionFailure("expected CancellationError when cancelled before task registration")
+            } catch is CancellationError {
+                // expected
+            }
+            precondition(fakeTask.cancelCount == 1, "late-registered task must be cancelled once")
+            capturedCallback.value?(nil, NSError(domain: "TestSpeech", code: 1110))
+        }
+
+        // 2. Cancel occurring AFTER task registration when the task never invokes its callback:
+        //    task must be cancelled and continuation must resume with CancellationError (no hang).
+        do {
+            let fakeTask = FakeRecognitionTask()
+            let started = SendableBox(false)
+            let capturedCallback = SendableBox<((SFSpeechRecognitionResult?, Error?) -> Void)?>(nil)
+            let speech = SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    capturedCallback.value = callback
+                    started.value = true
+                    return fakeTask
+                }
+            })
+            let work = Task { try await speech.transcribe(take) }
+            while !started.value { await Task.yield() }
+            work.cancel()
+            do {
+                _ = try await work.value
+                preconditionFailure("expected CancellationError when cancelled after task registration")
+            } catch is CancellationError {
+                // expected
+            }
+            precondition(fakeTask.cancelCount == 1)
+            capturedCallback.value?(nil, NSError(domain: "TestSpeech", code: 1101))
+        }
+
+        // 3. Cancel whose task.cancel() synchronously fires the result callback on the same thread:
+        //    must neither deadlock nor resume the continuation twice.
+        do {
+            let fakeTask = FakeRecognitionTask()
+            let started = SendableBox(false)
+            let speech = SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    fakeTask.onCancel = {
+                        callback(nil, NSError(domain: "TestSpeech", code: 216))
+                    }
+                    started.value = true
+                    return fakeTask
+                }
+            })
+            let work = Task { try await speech.transcribe(take) }
+            while !started.value { await Task.yield() }
+            work.cancel()
+            do {
+                _ = try await work.value
+                preconditionFailure("expected CancellationError when sync callback fires during cancel")
+            } catch is CancellationError {
+                // expected
+            }
+            precondition(fakeTask.cancelCount == 1)
+        }
+
+        // 4. Duplicate callbacks must resume the continuation exactly once with the first result.
+        do {
+            let speech = SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    callback(nil, NSError(domain: "TestSpeech", code: 1110))
+                    callback(nil, NSError(domain: "TestSpeech", code: 1101))
+                    return nil
+                }
+            })
+            do {
+                _ = try await speech.transcribe(take)
+                preconditionFailure("expected FeedbackProblem.noSpeech")
+            } catch let problem as FeedbackProblem {
+                precondition(problem == .noSpeech)
+            }
+        }
+
+        // 5. Exit (coach.reset()) mid-transcription cancels the Speech task, finishes the
+        //    abandoned transcribe() call with CancellationError (no hang), leaves coach idle,
+        //    and ignores late callbacks from the abandoned task.
+        do {
+            store.profile = AIServiceProfile(apiKey: "test-key")
+            let fakeTask = FakeRecognitionTask()
+            let started = SendableBox(false)
+            let capturedCallback = SendableBox<((SFSpeechRecognitionResult?, Error?) -> Void)?>(nil)
+            let observed = ObservingTranscriber(SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    capturedCallback.value = callback
+                    started.value = true
+                    return fakeTask
+                }
+            }))
+            let model = ScriptedModel()
+            let coach = RetellCoach(store: store, transcriber: observed, makeModel: { _ in model })
+            coach.request(recording: take, context: context)
+            while !started.value { await Task.yield() }
+            precondition(coach.phase == .transcribing)
+            coach.reset()
+            while observed.completions.value < 1 { await Task.yield() }
+            precondition(observed.cancellations.value == 1)
+            precondition(fakeTask.cancelCount == 1 && coach.phase == .idle && model.calls == 0)
+            capturedCallback.value?(nil, NSError(domain: "TestSpeech", code: 1101))
+            await Task.yield()
+            precondition(coach.phase == .idle)
+        }
+
+        // 6. Rapid re-recording (reset + immediate new request) cancels the first transcription
+        //    (including cancel-before-registration timing), finishes the first transcribe() cleanly,
+        //    ignores its late callback, and publishes only the second take's result.
+        do {
+            store.profile = AIServiceProfile(apiKey: "test-key")
+            let firstTask = FakeRecognitionTask()
+            let secondTask = FakeRecognitionTask()
+            let firstCallback = SendableBox<((SFSpeechRecognitionResult?, Error?) -> Void)?>(nil)
+            let startCount = SendableBox(0)
+            let onFirstStart = SendableBox<(@Sendable () -> Void)?>(nil)
+            let observed = ObservingTranscriber(SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: true) { _, callback in
+                    let attempt = startCount.value + 1
+                    startCount.value = attempt
+                    if attempt == 1 {
+                        firstCallback.value = callback
+                        // Simulate rapid re-record firing before take 1 returns its task.
+                        onFirstStart.value?()
+                        return firstTask
+                    } else {
+                        callback(nil, NSError(domain: "TestSpeech", code: 1110))
+                        return secondTask
+                    }
+                }
+            }))
+            let model = ScriptedModel()
+            let coach = RetellCoach(store: store, transcriber: observed, makeModel: { _ in model })
+            onFirstStart.value = {
+                let triggerRerecord = {
+                    MainActor.assumeIsolated {
+                        coach.reset()
+                        coach.request(recording: retake, context: context)
+                    }
+                }
+                if Thread.isMainThread {
+                    triggerRerecord()
+                } else {
+                    DispatchQueue.main.sync(execute: triggerRerecord)
+                }
+            }
+            coach.request(recording: take, context: context)
+            while observed.completions.value < 2 { await Task.yield() }
+            await coach.waitForWork()
+            firstCallback.value?(nil, NSError(domain: "TestSpeech", code: 1101))
+            await Task.yield()
+            precondition(startCount.value == 2, "expected both takes to start, got \(startCount.value)")
+            precondition(observed.cancellations.value == 1, "first take must finish with CancellationError")
+            precondition(firstTask.cancelCount == 1, "abandoned first take must be cancelled")
+            precondition(secondTask.cancelCount == 0, "active second take must not be cancelled")
+            precondition(coach.phase == .failed(transcript: nil, problem: .noSpeech), "\(coach.phase)")
+        }
     }
 
     static func checkProblems() throws {

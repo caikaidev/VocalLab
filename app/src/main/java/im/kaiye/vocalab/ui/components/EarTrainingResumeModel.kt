@@ -8,6 +8,16 @@ import im.kaiye.vocalab.data.audio.EarTrainingState
 import im.kaiye.vocalab.data.audio.buildEarTrainingPlaylist
 import im.kaiye.vocalab.data.audio.earTrainingPlaylistFingerprint
 import im.kaiye.vocalab.data.model.PracticePhrase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+enum class EarTrainingPlaybackCommand {
+    PLAY,
+    PAUSE,
+    RESUME
+}
 
 enum class EarTrainingPrimaryAction {
     RESUME_CHECKPOINT,
@@ -15,6 +25,87 @@ enum class EarTrainingPrimaryAction {
     PAUSE,
     RESUME_PAUSED
 }
+
+fun resolveEarTrainingCommandForPrimaryAction(action: EarTrainingPrimaryAction): EarTrainingPlaybackCommand =
+    when (action) {
+        EarTrainingPrimaryAction.PAUSE -> EarTrainingPlaybackCommand.PAUSE
+        EarTrainingPrimaryAction.RESUME_CHECKPOINT,
+        EarTrainingPrimaryAction.RESUME_PAUSED -> EarTrainingPlaybackCommand.RESUME
+        EarTrainingPrimaryAction.START_PLAYING -> EarTrainingPlaybackCommand.PLAY
+    }
+
+/**
+ * Unified non-toggle command dispatcher used by ViewModel playback entry points
+ * (quick resume, top primary button, bottom mini player, and async permission callbacks).
+ * Guarantees PLAY/RESUME never accidentally pause an already-playing session and PAUSE
+ * never starts playback.
+ */
+internal fun executeEarTrainingPlaybackCommand(
+    command: EarTrainingPlaybackCommand,
+    currentState: () -> EarTrainingState,
+    ensurePlaylistLoaded: () -> Unit,
+    restoreCheckpointIfIdle: () -> Unit,
+    startPlayback: () -> Unit,
+    pausePlayback: () -> Unit
+) {
+    when (command) {
+        EarTrainingPlaybackCommand.PAUSE -> {
+            pausePlayback()
+        }
+        EarTrainingPlaybackCommand.PLAY -> {
+            if (currentState().isPlaying) return
+            ensurePlaylistLoaded()
+            if (currentState().playlist.isNotEmpty()) {
+                startPlayback()
+            }
+        }
+        EarTrainingPlaybackCommand.RESUME -> {
+            if (currentState().isPlaying) return
+            ensurePlaylistLoaded()
+            val state = currentState()
+            if (state.status == EarTrainingPlaybackStatus.IDLE &&
+                !state.hasResumableCheckpoint &&
+                state.currentIndex == 0
+            ) {
+                restoreCheckpointIfIdle()
+            }
+            if (currentState().playlist.isNotEmpty()) {
+                startPlayback()
+            }
+        }
+    }
+}
+
+/**
+ * Minimal projection of [EarTrainingState] containing only the fields needed to render
+ * AccentStudioScreen's quick-resume entry: playback status, playlist category, and progress.
+ * Excludes high-frequency fields like [EarTrainingState.phase], status banners, and skip counts.
+ */
+internal data class EarTrainingQuickResumeSnapshot(
+    val status: EarTrainingPlaybackStatus,
+    val category: EarTrainingCategory,
+    val currentIndex: Int,
+    val totalCount: Int,
+    val hasResumableCheckpoint: Boolean
+) {
+    val isPlaying: Boolean
+        get() = status == EarTrainingPlaybackStatus.PLAYING
+
+    val isPaused: Boolean
+        get() = status == EarTrainingPlaybackStatus.PAUSED
+
+    val displayIndex: Int
+        get() = if (totalCount == 0) 0 else (currentIndex + 1).coerceIn(1, totalCount)
+}
+
+internal fun EarTrainingState.toQuickResumeSnapshot(): EarTrainingQuickResumeSnapshot =
+    EarTrainingQuickResumeSnapshot(
+        status = status,
+        category = category,
+        currentIndex = currentIndex,
+        totalCount = totalCount,
+        hasResumableCheckpoint = hasResumableCheckpoint
+    )
 
 data class EarTrainingCheckpointSummary(
     val category: EarTrainingCategory,
@@ -275,37 +366,47 @@ fun resolveEarTrainingQuickResumeEntryState(
     state: EarTrainingState,
     checkpoint: EarTrainingCheckpoint?,
     allPhrases: List<PracticePhrase>
-): EarTrainingQuickResumeEntryState {
-    val stateCategoryLabel = earTrainingCategoryDisplayName(state.category)
+): EarTrainingQuickResumeEntryState = resolveEarTrainingQuickResumeEntryState(
+    snapshot = state.toQuickResumeSnapshot(),
+    checkpoint = checkpoint,
+    allPhrases = allPhrases
+)
 
-    if (state.isPlaying && state.totalCount > 0) {
+internal fun resolveEarTrainingQuickResumeEntryState(
+    snapshot: EarTrainingQuickResumeSnapshot,
+    checkpoint: EarTrainingCheckpoint?,
+    allPhrases: List<PracticePhrase>
+): EarTrainingQuickResumeEntryState {
+    val stateCategoryLabel = earTrainingCategoryDisplayName(snapshot.category)
+
+    if (snapshot.isPlaying && snapshot.totalCount > 0) {
         return EarTrainingQuickResumeEntryState(
             visible = true,
-            label = "磨耳朵 · 播放中 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+            label = "磨耳朵 · 播放中 · $stateCategoryLabel · 第 ${snapshot.displayIndex}/${snapshot.totalCount} 句",
             isPlaying = true,
             autoStartOnOpen = false
         )
     }
 
-    if (state.isPaused && state.totalCount > 0) {
+    if (snapshot.isPaused && snapshot.totalCount > 0) {
         return EarTrainingQuickResumeEntryState(
             visible = true,
-            label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+            label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${snapshot.displayIndex}/${snapshot.totalCount} 句",
             isPlaying = false,
             autoStartOnOpen = true
         )
     }
 
-    if (state.status == EarTrainingPlaybackStatus.IDLE) {
-        if (state.hasResumableCheckpoint && state.totalCount > 0) {
+    if (snapshot.status == EarTrainingPlaybackStatus.IDLE) {
+        if (snapshot.hasResumableCheckpoint && snapshot.totalCount > 0) {
             return EarTrainingQuickResumeEntryState(
                 visible = true,
-                label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+                label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${snapshot.displayIndex}/${snapshot.totalCount} 句",
                 isPlaying = false,
                 autoStartOnOpen = true
             )
         }
-        if (state.currentIndex == 0) {
+        if (snapshot.currentIndex == 0) {
             val summary = resolveValidEarTrainingCheckpoint(checkpoint, allPhrases)
             if (summary != null) {
                 return EarTrainingQuickResumeEntryState(
@@ -315,10 +416,10 @@ fun resolveEarTrainingQuickResumeEntryState(
                     autoStartOnOpen = true
                 )
             }
-        } else if (state.totalCount > 0) {
+        } else if (snapshot.totalCount > 0) {
             return EarTrainingQuickResumeEntryState(
                 visible = true,
-                label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+                label = "磨耳朵 · 继续上次 · $stateCategoryLabel · 第 ${snapshot.displayIndex}/${snapshot.totalCount} 句",
                 isPlaying = false,
                 autoStartOnOpen = true
             )
@@ -332,3 +433,24 @@ fun resolveEarTrainingQuickResumeEntryState(
         autoStartOnOpen = false
     )
 }
+
+/**
+ * Derives AccentStudioScreen's quick-resume entry state inside the ViewModel layer,
+ * filtering out high-frequency ear-training updates (such as phase transitions) via
+ * projection + [distinctUntilChanged] so unrelated playback ticks do not recompose the screen.
+ */
+fun observeEarTrainingQuickResumeEntry(
+    stateFlow: Flow<EarTrainingState>,
+    checkpointFlow: Flow<EarTrainingCheckpoint?>,
+    allPhrasesFlow: Flow<List<PracticePhrase>>
+): Flow<EarTrainingQuickResumeEntryState> = combine(
+    stateFlow.map { it.toQuickResumeSnapshot() }.distinctUntilChanged(),
+    checkpointFlow.distinctUntilChanged(),
+    allPhrasesFlow
+) { snapshot, checkpoint, phrases ->
+    resolveEarTrainingQuickResumeEntryState(
+        snapshot = snapshot,
+        checkpoint = checkpoint,
+        allPhrases = phrases
+    )
+}.distinctUntilChanged()

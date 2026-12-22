@@ -134,8 +134,8 @@ class CfRelayTtsClient(
             throw CfRelayTtsException("待合成文本为空")
         }
         val request = buildTtsRequest(cleanedText, accent = accent)
-        return withTimeout(CF_RELAY_TTS_TIMEOUT_MS) {
-            withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
+            withTimeout(CF_RELAY_TTS_TIMEOUT_MS) {
                 val call = httpClient.newCall(request)
                 try {
                     call.execute().use { response ->

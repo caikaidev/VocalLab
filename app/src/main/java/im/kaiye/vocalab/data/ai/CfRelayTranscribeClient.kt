@@ -138,8 +138,8 @@ class CfRelayTranscribeClient(
             audioBytes = audioBytes,
             contentType = contentType
         )
-        return withTimeout(CF_RELAY_TRANSCRIBE_TIMEOUT_MS) {
-            withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
+            withTimeout(CF_RELAY_TRANSCRIBE_TIMEOUT_MS) {
                 val call = httpClient.newCall(request)
                 try {
                     call.execute().use { response ->

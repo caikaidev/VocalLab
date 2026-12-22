@@ -65,12 +65,12 @@ class TodayReviewModelTest {
             // p2: PROGRESSED (65 -> 78, delta +13, not mastered, Dec 3)
             session(targetText = p2.englishText, overall = 65, timeMillis = utcMillis(2026, 12, 2, 10, 0)),
             session(targetText = p2.englishText, overall = 78, intonation = 66, timeMillis = utcMillis(2026, 12, 3, 10, 0)),
-            // p3: ACTIVE_WEAK_WORD (even though most recent, Dec 6)
+            // p3: ACTIVE_WEAK_WORD (even though most recent, Dec 6; "third" is unique to p3 so it stays ungraduated)
             session(
                 targetText = p3.englishText,
                 overall = 88,
                 accuracy = 74,
-                weakWords = listOf("review"),
+                weakWords = listOf("third"),
                 timeMillis = utcMillis(2026, 12, 6, 10, 0)
             ),
             // p4: PRACTICED (later than p1, Dec 5) -> should be cut off by maxItems = 3
@@ -82,7 +82,7 @@ class TodayReviewModelTest {
         assertEquals(3, result.size)
         assertEquals(p3.englishText, result[0].targetText)
         assertEquals(TodayReviewPriority.ACTIVE_WEAK_WORD, result[0].priority)
-        assertTrue(result[0].lastIssueSummary.contains("review"))
+        assertTrue(result[0].lastIssueSummary.contains("third"))
 
         assertEquals(p2.englishText, result[1].targetText)
         assertEquals(TodayReviewPriority.PROGRESSED, result[1].priority)
