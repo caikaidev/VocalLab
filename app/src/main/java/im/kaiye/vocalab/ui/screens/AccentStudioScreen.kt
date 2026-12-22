@@ -18,11 +18,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandIn
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -59,7 +61,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -78,6 +80,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ripple
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -102,7 +105,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -143,7 +145,6 @@ import im.kaiye.vocalab.data.model.UserSettings
 import im.kaiye.vocalab.data.model.WordFeedback
 import im.kaiye.vocalab.data.model.WordRating
 import im.kaiye.vocalab.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
-import im.kaiye.vocalab.ui.MainTab
 import im.kaiye.vocalab.ui.PhraseImportDialogState
 import im.kaiye.vocalab.ui.USER_ACCENT_AUDIO_KEY
 import im.kaiye.vocalab.ui.VocaLabViewModel
@@ -153,7 +154,6 @@ import im.kaiye.vocalab.ui.components.AnimatedScoreRing
 import im.kaiye.vocalab.ui.components.BandTier
 import im.kaiye.vocalab.ui.components.CfTranscribeReportSummarySection
 import im.kaiye.vocalab.ui.components.LiveWaveformBars
-import im.kaiye.vocalab.ui.components.EarTrainingQuickResumeEntryBar
 import im.kaiye.vocalab.ui.components.MicPermissionCard
 import im.kaiye.vocalab.ui.components.PROGRESS_SCORE_DELTA
 import im.kaiye.vocalab.ui.components.PhraseLearningState
@@ -175,8 +175,6 @@ import im.kaiye.vocalab.ui.components.ReportUsageFooter
 import im.kaiye.vocalab.ui.components.ReportWordFeedbackSection
 import im.kaiye.vocalab.ui.components.ScoreBand
 import im.kaiye.vocalab.ui.components.StudioPracticeMode
-import im.kaiye.vocalab.ui.components.StudioPracticeModeSwitcher
-import im.kaiye.vocalab.ui.components.TodayReviewEntryBar
 import im.kaiye.vocalab.ui.components.TypingPracticeCardContent
 import im.kaiye.vocalab.ui.components.WordHit
 import im.kaiye.vocalab.ui.components.buildReportFocusSentence
@@ -186,7 +184,6 @@ import im.kaiye.vocalab.ui.components.containerColorFor
 import im.kaiye.vocalab.ui.components.recordingCountdownLabel
 import im.kaiye.vocalab.ui.components.groupPhrasesByLearningState
 import im.kaiye.vocalab.ui.components.hitTestWordAtPosition
-import im.kaiye.vocalab.ui.components.resolveEarTrainingQuickResumeEntryState
 import im.kaiye.vocalab.ui.components.resolveReportPrimaryAction
 import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.components.weakestScoreDimension
@@ -195,7 +192,6 @@ import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
-import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
 import im.kaiye.vocalab.ui.theme.opticalElevationShadow
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
 import im.kaiye.vocalab.ui.theme.tactilePressScale
@@ -242,16 +238,6 @@ fun AccentStudioScreen(
     val masteredTexts by viewModel.masteredTargetTexts.collectAsStateWithLifecycle()
     val bestBands by viewModel.bestBandByText.collectAsStateWithLifecycle()
     val phraseProgressByText by viewModel.phraseProgressByText.collectAsStateWithLifecycle()
-    val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
-    val earTrainingState by viewModel.earTrainingState.collectAsStateWithLifecycle()
-    val earTrainingCheckpoint by viewModel.earTrainingCheckpoint.collectAsStateWithLifecycle()
-    val earTrainingQuickEntry = remember(earTrainingState, earTrainingCheckpoint, allPhrases) {
-        resolveEarTrainingQuickResumeEntryState(
-            state = earTrainingState,
-            checkpoint = earTrainingCheckpoint,
-            allPhrases = allPhrases
-        )
-    }
     val apiConnectionState by viewModel.apiConnectionState.collectAsStateWithLifecycle()
     val publicKeyOnboardingDismissed by viewModel.publicKeyOnboardingDismissed.collectAsStateWithLifecycle()
     val showPublicKeyOnboarding = shouldShowPublicKeyOnboardingCard(
@@ -740,132 +726,13 @@ fun AccentStudioScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 0. Today Review & Ear Training Quick Resume single-line entries — hidden automatically when empty
-            if (todayReviewItems.isNotEmpty() || earTrainingQuickEntry.visible) {
-                item(key = "accent_today_review_entry") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (todayReviewItems.isNotEmpty()) {
-                            TodayReviewEntryBar(
-                                items = todayReviewItems,
-                                onOpenReview = { viewModel.selectTab(MainTab.PROFILE) }
-                            )
-                        }
-                        if (earTrainingQuickEntry.visible) {
-                            EarTrainingQuickResumeEntryBar(
-                                entryState = earTrainingQuickEntry,
-                                onResumeEarTraining = { viewModel.openEarTrainingAndResume() }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 0.5 Public build self-provided API Key onboarding card (T51 / Issue #74)
+            // 0. Public build self-provided API Key onboarding card (T51 / Issue #74)
             if (showPublicKeyOnboarding) {
                 item(key = "accent_public_key_onboarding_card") {
                     PublicKeyOnboardingCard(
                         onGoFillKey = { viewModel.openApiKeyBindingSettings() },
                         onDismiss = { viewModel.dismissPublicKeyOnboarding() }
                     )
-                }
-            }
-
-            // 1. Single compact top toolbar: US/UK switcher + Phrase Library selector + Custom entry
-            item {
-                val optics = LocalOpticalSurfaceTokens.current
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MinimalAccentSwitcher(
-                        selected = settings.accentEnum,
-                        onSelect = { viewModel.switchAccent(it) }
-                    )
-
-                    Surface(
-                        color = optics.glassFill,
-                        shape = RoundedCornerShape(50),
-                        border = opticalSpecularBorder(width = 0.75.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .opticalElevationShadow(
-                                shape = RoundedCornerShape(50),
-                                elevation = 2.5.dp,
-                                surfaceColor = optics.glassFill
-                            )
-                            .clip(RoundedCornerShape(50))
-                            .clickable(enabled = !phraseSwitchLocked) { showPhraseSheet = true }
-                            .testTag("open_phrase_picker_button")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = targetTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "选择练习句库",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    val customFill = if (customSentence.isNotBlank()) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        optics.glassFill
-                    }
-                    Surface(
-                        color = customFill,
-                        shape = CircleShape,
-                        border = opticalSpecularBorder(
-                            width = 0.75.dp,
-                            accentHighlight = if (customSentence.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                            } else {
-                                null
-                            }
-                        ),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .opticalElevationShadow(
-                                shape = CircleShape,
-                                elevation = 2.5.dp,
-                                surfaceColor = customFill
-                            )
-                            .clip(CircleShape)
-                            .clickable(enabled = !phraseSwitchLocked) {
-                                customInputDraft = customSentence
-                                showCustomDialog = true
-                            }
-                            .testTag("open_custom_sentence_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.EditNote,
-                                contentDescription = "自定义练习句",
-                                tint = if (customSentence.isNotBlank()) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
                 }
             }
 
@@ -887,23 +754,48 @@ fun AccentStudioScreen(
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Quiet metadata header + 1-tap phrase cycling
+                        // Merged phrase-library selector + progress, with the typing-mode toggle demoted to a small icon
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (customSentence.isNotBlank()) {
-                                    "自定义句 · ${settings.accentEnum.code}"
-                                } else {
-                                    "${selectedPhrase.level.labelZh} · ${currentIndex + 1}/${allPhrases.size}"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = !phraseSwitchLocked) { showPhraseSheet = true }
+                                    .testTag("open_phrase_picker_button")
+                            ) {
+                                Text(
+                                    text = if (customSentence.isNotBlank()) {
+                                        "自定义句 · ${settings.accentEnum.code}"
+                                    } else {
+                                        "${selectedPhrase.level.labelZh} · ${currentIndex + 1}/${allPhrases.size}"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = if (phraseSwitchLocked) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "选择练习句库",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                        alpha = if (phraseSwitchLocked) 0.5f else 1f
+                                    ),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
 
                             if (customSentence.isNotBlank()) {
                                 TextButton(
@@ -959,13 +851,23 @@ fun AccentStudioScreen(
                                     }
                                 }
                             }
+
+                            StudioPracticeModeIconButton(
+                                isTyping = isTypingMode,
+                                onSelectMode = { viewModel.switchStudioPracticeMode(it) }
+                            )
                         }
 
-                        // Mode switcher: 跟读 / 打字
-                        StudioPracticeModeSwitcher(
-                            selected = studioPracticeMode,
-                            onSelect = { viewModel.switchStudioPracticeMode(it) }
-                        )
+                        if (customSentence.isBlank() && selectedPhrase.titleZh.isNotBlank()) {
+                            Text(
+                                text = selectedPhrase.titleZh,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         if (isTypingMode) {
                             typingState?.let { currentTypingState ->
@@ -1059,19 +961,14 @@ fun AccentStudioScreen(
                         if (customSentence.isBlank()) {
                             val ipaText = if (settings.accentEnum == AccentType.UK) selectedPhrase.ipaUk else selectedPhrase.ipaUs
                             if (ipaText.isNotBlank()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text(
-                                        text = ipaText,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
+                                Text(
+                                    text = ipaText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
                             }
 
                             if (isDailyPhrase && selectedPhrase.effectiveChunks.size > 1) {
@@ -1106,55 +1003,29 @@ fun AccentStudioScreen(
                                 selectedPhrase.focusHintZh.isNotBlank()
                             if (hasExpandableDetails) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    Surface(
-                                        color = if (showPhraseDetails) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(
-                                            width = 1.dp,
-                                            color = if (showPhraseDetails) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            }
-                                        ),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .clickable { showPhraseDetails = !showPhraseDetails }
                                             .testTag("toggle_phrase_details_button")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = if (showPhraseDetails) "收起释义" else "释义",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (showPhraseDetails) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
-                                            )
-                                            Icon(
-                                                imageVector = if (showPhraseDetails) {
-                                                    Icons.Rounded.ExpandLess
-                                                } else {
-                                                    Icons.Rounded.ExpandMore
-                                                },
-                                                contentDescription = if (showPhraseDetails) "收起释义与讲解" else "展开释义与讲解",
-                                                tint = if (showPhraseDetails) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        Text(
+                                            text = if (showPhraseDetails) "收起释义" else "释义",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Icon(
+                                            imageVector = if (showPhraseDetails) {
+                                                Icons.Rounded.ExpandLess
+                                            } else {
+                                                Icons.Rounded.ExpandMore
+                                            },
+                                            contentDescription = if (showPhraseDetails) "收起释义与讲解" else "展开释义与讲解",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
 
                                     AnimatedVisibility(
@@ -1227,123 +1098,6 @@ fun AccentStudioScreen(
                             }
                         }
 
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        // Slim inline playback controls
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val isPlaying = playingKey == demoAudioKey
-                            val isLoadingTts = ttsLoadingKey == demoAudioKey
-
-                            Surface(
-                                color = if (isPlaying) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (isPlaying) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(enabled = !isLoadingTts) {
-                                        viewModel.playSpeech(
-                                            audioKey = demoAudioKey,
-                                            text = targetSentence,
-                                            label = targetTitle
-                                        )
-                                    }
-                                    .testTag("play_demo_tts_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (isLoadingTts) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(15.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "合成中…",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (isPlaying) {
-                                                Icons.Rounded.Stop
-                                            } else {
-                                                Icons.AutoMirrored.Rounded.VolumeUp
-                                            },
-                                            contentDescription = if (isPlaying) "停止朗读" else "听标准示范",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (isPlaying) "停止示范" else "听标准示范",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                color = if (slowMode) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLowest
-                                },
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (slowMode) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { viewModel.toggleSlowSpeech() }
-                                    .testTag("slow_speed_chip")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Text(
-                                        text = if (slowMode) "0.8x 慢速" else "1.0x 原速",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = if (slowMode) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
                         if (isDailyPhrase &&
                             hasDrillTempRecording &&
                             fluencyDrillSession == null &&
@@ -1399,26 +1153,6 @@ fun AccentStudioScreen(
                             }
                         }
 
-                        if (chatAboutTopicAction != null) {
-                            TextButton(
-                                onClick = chatAboutTopicAction,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier
-                                    .align(Alignment.Start)
-                                    .testTag("practice_card_chat_topic_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Forum,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "用这个主题聊聊",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
                         }
                     }
                     }
@@ -1598,9 +1332,14 @@ fun AccentStudioScreen(
                 recordingSec = recordingSec,
                 recordingMaxSec = recordingMaxSec,
                 userRecordingSec = userRecordingSec,
+                isPlayingDemo = playingKey == demoAudioKey,
+                isLoadingDemoTts = ttsLoadingKey == demoAudioKey,
+                slowMode = slowMode,
                 isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
                 accentScoreFailed = accentScoreFailed,
                 isAnalyzing = isAnalyzing,
+                onPlayDemo = playDemoAction,
+                onToggleSlowSpeech = { viewModel.toggleSlowSpeech() },
                 onRecordButtonClick = onRecordButtonClick,
                 onCancelRecording = { viewModel.cancelRecording() },
                 onReplayUserRecording = { viewModel.playUserAccentRecording() },
@@ -1631,7 +1370,7 @@ fun AccentStudioScreen(
     }
 }
 
-private enum class RecordingDockState {
+internal enum class RecordingDockState {
     IDLE,
     RECORDING,
     ANALYZING,
@@ -1640,15 +1379,20 @@ private enum class RecordingDockState {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun FloatingRecordingDock(
+internal fun FloatingRecordingDock(
     dockState: RecordingDockState,
     amplitude: Float,
     recordingSec: Float,
     recordingMaxSec: Float,
     userRecordingSec: Float,
+    isPlayingDemo: Boolean,
+    isLoadingDemoTts: Boolean,
+    slowMode: Boolean,
     isReplayingUser: Boolean,
     accentScoreFailed: Boolean,
     isAnalyzing: Boolean,
+    onPlayDemo: () -> Unit,
+    onToggleSlowSpeech: () -> Unit,
     onRecordButtonClick: () -> Unit,
     onCancelRecording: () -> Unit,
     onReplayUserRecording: () -> Unit,
@@ -1677,7 +1421,7 @@ private fun FloatingRecordingDock(
         label = "dock_inner_top_padding"
     )
     val innerHorizontalPadding by animateDpAsState(
-        targetValue = if (isIdle) 0.dp else 16.dp,
+        targetValue = if (isIdle) 8.dp else 16.dp,
         animationSpec = motionScheme.defaultSpatialSpec(),
         label = "dock_inner_horizontal_padding"
     )
@@ -1697,28 +1441,10 @@ private fun FloatingRecordingDock(
         label = "dock_icon_size"
     )
     val optics = LocalOpticalSurfaceTokens.current
-    val surfaceColor by animateColorAsState(
-        targetValue = if (isIdle) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            optics.dockFill
-        },
-        animationSpec = motionScheme.defaultEffectsSpec(),
-        label = "dock_surface_color"
-    )
+    // Frosted glass tray in every state; the record pill itself keeps the primary color while idle.
+    val surfaceColor = optics.dockFill
     val dockShape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
-    val dockBorder = if (isIdle) {
-        BorderStroke(
-            width = 0.9.dp,
-            brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.36f),
-                0.55f to Color.White.copy(alpha = 0.08f),
-                1f to Color.Transparent
-            )
-        )
-    } else {
-        opticalSpecularBorder(width = 0.75.dp)
-    }
+    val dockBorder = opticalSpecularBorder(width = 0.75.dp)
 
     Surface(
         modifier = modifier
@@ -1730,8 +1456,7 @@ private fun FloatingRecordingDock(
             .opticalElevationShadow(
                 shape = dockShape,
                 elevation = if (isIdle) 10.dp else 13.dp,
-                surfaceColor = surfaceColor,
-                accentTint = if (isIdle) MaterialTheme.colorScheme.primary else null
+                surfaceColor = surfaceColor
             ),
         shape = dockShape,
         color = surfaceColor,
@@ -1896,10 +1621,31 @@ private fun FloatingRecordingDock(
                 }
             }
 
+            // Three-in-one audio dock: demo playback + record + speed. The side controls share
+            // the tray with the record pill while idle or replaying, then make way for the
+            // waveform and cancel/finish controls during recording and analysis.
+            val showSideControls = dockState == RecordingDockState.IDLE ||
+                dockState == RecordingDockState.REPLAY_READY
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                AnimatedVisibility(
+                    visible = showSideControls,
+                    enter = fadeIn(animationSpec = motionScheme.fastEffectsSpec()) +
+                        scaleIn(initialScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec()) +
+                        expandIn(animationSpec = motionScheme.fastSpatialSpec()),
+                    exit = fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                        scaleOut(targetScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec()) +
+                        shrinkOut(animationSpec = motionScheme.fastSpatialSpec())
+                ) {
+                    DockDemoButton(
+                        isPlaying = isPlayingDemo,
+                        isLoading = isLoadingDemoTts,
+                        onClick = onPlayDemo
+                    )
+                }
+
                 AnimatedVisibility(
                     visible = dockState == RecordingDockState.RECORDING,
                     enter = fadeIn(animationSpec = motionScheme.fastEffectsSpec()) +
@@ -1907,25 +1653,22 @@ private fun FloatingRecordingDock(
                     exit = fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
                         scaleOut(targetScale = 0.9f, animationSpec = motionScheme.fastSpatialSpec())
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(
-                            onClick = onCancelRecording,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(buttonHeight.coerceAtLeast(48.dp))
-                                .testTag("accent_cancel_recording_button")
-                        ) {
-                            Text(
-                                text = "取消",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
+                    OutlinedButton(
+                        onClick = onCancelRecording,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(buttonHeight.coerceAtLeast(48.dp))
+                            .testTag("accent_cancel_recording_button")
+                    ) {
+                        Text(
+                            text = "取消",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -1936,7 +1679,140 @@ private fun FloatingRecordingDock(
                     iconSize = iconSize.coerceAtLeast(18.dp),
                     onClick = onRecordButtonClick
                 )
+
+                AnimatedVisibility(
+                    visible = showSideControls,
+                    enter = fadeIn(animationSpec = motionScheme.fastEffectsSpec()) +
+                        scaleIn(initialScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec()) +
+                        expandIn(animationSpec = motionScheme.fastSpatialSpec()),
+                    exit = fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                        scaleOut(targetScale = 0.85f, animationSpec = motionScheme.fastSpatialSpec()) +
+                        shrinkOut(animationSpec = motionScheme.fastSpatialSpec())
+                ) {
+                    DockSpeedButton(
+                        slowMode = slowMode,
+                        onClick = onToggleSlowSpeech
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun DockDemoButton(
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val containerColor = if (isPlaying) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+    }
+    Surface(
+        color = containerColor,
+        shape = CircleShape,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isPlaying) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier
+            .size(48.dp)
+            .tactilePressScale(interaction, pressedScale = 0.92f)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true),
+                enabled = !isLoading,
+                onClick = onClick
+            )
+            .testTag("play_demo_tts_button")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) {
+                        Icons.Rounded.Stop
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    },
+                    contentDescription = if (isPlaying) "停止示范" else "听标准示范",
+                    tint = if (isPlaying) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockSpeedButton(
+    slowMode: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        color = if (slowMode) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+        },
+        shape = CircleShape,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (slowMode) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier
+            .size(48.dp)
+            .tactilePressScale(interaction, pressedScale = 0.92f)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true),
+                onClick = onClick
+            )
+            .testTag("slow_speed_chip")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Text(
+                text = if (slowMode) "0.8x" else "1.0x",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily
+                ),
+                color = if (slowMode) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -2112,24 +1988,63 @@ private fun AccentRecordButton(
     }
 }
 
+/**
+ * Small card-header toggle between speaking (跟读) and silent typing (打字) practice.
+ * Collapsed to a keyboard icon so the mode switch stops occupying a full card row;
+ * turns into a labeled pill once typing is active so the way back stays obvious.
+ */
 @Composable
-private fun MinimalAccentSwitcher(
-    selected: AccentType,
-    onSelect: (AccentType) -> Unit
+private fun StudioPracticeModeIconButton(
+    isTyping: Boolean,
+    onSelectMode: (StudioPracticeMode) -> Unit
 ) {
-    OpticalSlidingSegmentedControl(
-        items = AccentType.entries,
-        selectedItem = selected,
-        onSelect = onSelect,
-        labelProvider = { it.code },
-        itemTagProvider = { "accent_option_${it.code.lowercase()}" },
-        height = 40.dp,
-        itemWidth = 46.dp,
-        textStyle = MaterialTheme.typography.labelMedium.copy(
-            fontFamily = JetBrainsMonoFontFamily
-        ),
-        containerTag = "accent_toggle_row"
-    )
+    if (isTyping) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            ),
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(50))
+                .clickable { onSelectMode(StudioPracticeMode.ACCENT) }
+                .testTag("practice_mode_toggle_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "切回跟读练习",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "跟读",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    } else {
+        IconButton(
+            onClick = { onSelectMode(StudioPracticeMode.TYPING) },
+            modifier = Modifier
+                .size(32.dp)
+                .testTag("practice_mode_toggle_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Keyboard,
+                contentDescription = "切到打字练习",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
