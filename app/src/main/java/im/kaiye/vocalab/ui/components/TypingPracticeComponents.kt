@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,28 +57,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
+import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
-import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
+import im.kaiye.vocalab.ui.theme.tactilePressScale
 
-@Composable
-fun StudioPracticeModeSwitcher(
-    selected: StudioPracticeMode,
-    onSelect: (StudioPracticeMode) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OpticalSlidingSegmentedControl(
-        items = StudioPracticeMode.entries,
-        selectedItem = selected,
-        onSelect = onSelect,
-        labelProvider = { it.labelZh },
-        itemTagProvider = { "studio_mode_${it.name.lowercase()}" },
-        modifier = modifier,
-        height = 36.dp,
-        itemWidth = 62.dp,
-        textStyle = MaterialTheme.typography.labelMedium,
-        containerTag = "studio_practice_mode_switcher"
-    )
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,7 +103,11 @@ fun TypingPracticeCardContent(
             )
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(50)
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                )
             ) {
                 Text(
                     text = "静默离线",
@@ -141,33 +129,49 @@ fun TypingPracticeCardContent(
                 )
 
                 if (exercise.chunkWordCounts.size > 1) {
+                    val optics = LocalOpticalSurfaceTokens.current
+                    val hintInteraction = remember { MutableInteractionSource() }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Surface(
                             color = if (showChunkHint) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(
+                                    alpha = if (optics.isDark) 0.85f else 0.76f
+                                )
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
+                                MaterialTheme.colorScheme.primary.copy(
+                                    alpha = if (optics.isDark) 0.12f else 0.065f
+                                )
                             },
                             shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(
+                                    alpha = if (showChunkHint) {
+                                        if (optics.isDark) 0.34f else 0.26f
+                                    } else {
+                                        if (optics.isDark) 0.22f else 0.16f
+                                    }
+                                )
+                            ),
                             modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .tactilePressScale(hintInteraction, pressedScale = 0.96f)
                                 .clip(RoundedCornerShape(50))
-                                .clickable { showChunkHint = !showChunkHint }
+                                .clickable(
+                                    interactionSource = hintInteraction,
+                                    indication = ripple(bounded = true)
+                                ) { showChunkHint = !showChunkHint }
                                 .testTag("typing_chunk_hint_toggle")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = if (showChunkHint) "收起意群提示" else "意群提示",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (showChunkHint) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Icon(
                                     imageVector = if (showChunkHint) {
@@ -176,7 +180,7 @@ fun TypingPracticeCardContent(
                                         Icons.Rounded.ExpandMore
                                     },
                                     contentDescription = "意群提示",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -407,7 +411,11 @@ fun TypingPracticeCardContent(
                         Button(
                             onClick = onCheckAssembly,
                             enabled = state.canCheckAssembly,
-                            modifier = Modifier.testTag("typing_check_assembly_button")
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("typing_check_assembly_button")
                         ) {
                             Text("检查")
                         }
@@ -415,8 +423,10 @@ fun TypingPracticeCardContent(
                 } else if (assemblyGrade.isCorrect) {
                     Button(
                         onClick = onProceedToFillBlank,
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(44.dp)
                             .testTag("typing_proceed_blank_button")
                     ) {
                         Text("继续第 2 题：关键词填空")
@@ -428,14 +438,19 @@ fun TypingPracticeCardContent(
                     ) {
                         OutlinedButton(
                             onClick = onClearSelection,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
                         ) {
                             Text("清空重试")
                         }
                         FilledTonalButton(
                             onClick = onProceedToFillBlank,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(44.dp)
                                 .testTag("typing_skip_to_blank_button")
                         ) {
                             Text("进入填空题")
@@ -662,8 +677,10 @@ fun TypingPracticeCardContent(
                     ) {
                         OutlinedButton(
                             onClick = onResetTyping,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(44.dp)
                                 .testTag("typing_retry_button")
                         ) {
                             Icon(
@@ -676,8 +693,10 @@ fun TypingPracticeCardContent(
                         }
                         Button(
                             onClick = onNextPhrase,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(44.dp)
                                 .testTag("typing_next_phrase_button")
                         ) {
                             Text("下一句")

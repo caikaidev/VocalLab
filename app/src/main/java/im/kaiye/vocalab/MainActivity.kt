@@ -7,14 +7,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,11 +45,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Forum
@@ -108,6 +101,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -156,6 +150,7 @@ import im.kaiye.vocalab.ui.screens.VocabularyBookScreen
 import im.kaiye.vocalab.ui.screens.VocabularyStudyOverlay
 import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.OpticalGlassSurface
+import im.kaiye.vocalab.ui.theme.PlusJakartaSansFontFamily
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
 import im.kaiye.vocalab.ui.theme.glassBackdropSource
 import im.kaiye.vocalab.ui.theme.rememberGlassBackdropState
@@ -215,9 +210,7 @@ class MainActivity : ComponentActivity() {
                 VocaLabRoot(
                     openEarTrainingTrigger = openEarTrainingTrigger,
                     themeMode = themeMode,
-                    isDarkTheme = isDarkTheme,
-                    onSelectThemeMode = themeModeStore::setThemeMode,
-                    onToggleQuickTheme = { themeModeStore.toggleLightDark(isDarkTheme) }
+                    onSelectThemeMode = themeModeStore::setThemeMode
                 )
             }
         }
@@ -236,9 +229,7 @@ class MainActivity : ComponentActivity() {
 private fun VocaLabRoot(
     openEarTrainingTrigger: Int,
     themeMode: AppThemeMode,
-    isDarkTheme: Boolean,
-    onSelectThemeMode: (AppThemeMode) -> Unit,
-    onToggleQuickTheme: () -> Unit
+    onSelectThemeMode: (AppThemeMode) -> Unit
 ) {
     val viewModelStoreOwner = LocalViewModelStoreOwner.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -292,9 +283,7 @@ private fun VocaLabRoot(
                 onAccountLinked = { accountRevision += 1 },
                 openEarTrainingTrigger = openEarTrainingTrigger,
                 themeMode = themeMode,
-                isDarkTheme = isDarkTheme,
-                onSelectThemeMode = onSelectThemeMode,
-                onToggleQuickTheme = onToggleQuickTheme
+                onSelectThemeMode = onSelectThemeMode
             )
         }
     }
@@ -302,7 +291,7 @@ private fun VocaLabRoot(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VocaLabAuthenticatedShell(
+internal fun VocaLabAuthenticatedShell(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
@@ -310,9 +299,7 @@ private fun VocaLabAuthenticatedShell(
     onAccountLinked: () -> Unit,
     openEarTrainingTrigger: Int,
     themeMode: AppThemeMode,
-    isDarkTheme: Boolean,
-    onSelectThemeMode: (AppThemeMode) -> Unit,
-    onToggleQuickTheme: () -> Unit
+    onSelectThemeMode: (AppThemeMode) -> Unit
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -379,6 +366,7 @@ private fun VocaLabAuthenticatedShell(
     val earMiniPlayerActive by remember(viewModel) {
         viewModel.earTrainingState.map(::earTrainingShowsMiniPlayer).distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
+    val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     var linkingGoogleAccount by remember { mutableStateOf(false) }
     var linkGoogleAccountError by remember { mutableStateOf<String?>(null) }
 
@@ -525,8 +513,6 @@ private fun VocaLabAuthenticatedShell(
                         backContentDescription = backSpec?.second,
                         backTestTag = backSpec?.third,
                         showPrimaryActions = !hidePrimaryChrome,
-                        isDarkTheme = isDarkTheme,
-                        onToggleQuickTheme = onToggleQuickTheme,
                         onOpenSettings = { viewModel.openSettings() }
                     )
                 }
@@ -565,10 +551,20 @@ private fun VocaLabAuthenticatedShell(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(tab) },
                                     icon = {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = tab.labelZh
-                                        )
+                                        Box {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = tab.labelZh
+                                            )
+                                            if (tab == MainTab.PROFILE && todayReviewItems.isNotEmpty()) {
+                                                ReviewCountBadge(
+                                                    count = todayReviewItems.size,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .offset(x = 6.dp, y = (-5).dp)
+                                                )
+                                            }
+                                        }
                                     },
                                     label = {
                                         Text(
@@ -681,7 +677,13 @@ private fun VocaLabAuthenticatedShell(
                 showTabs = showTabLayer,
                 playerVisible = showPlayerLayer,
                 playerContent = { EarTrainingMiniPlayer(viewModel = viewModel) },
-                tabsContent = { PrimaryNavigationBar(selectedTab, viewModel::selectTab) },
+                tabsContent = {
+                    PrimaryNavigationBar(
+                        selectedTab = selectedTab,
+                        onSelect = viewModel::selectTab,
+                        reviewBadgeCount = todayReviewItems.size
+                    )
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { glassBarHeightPx = it.height }
@@ -698,8 +700,6 @@ private fun VocaLabCompactHeader(
     backContentDescription: String?,
     backTestTag: String?,
     showPrimaryActions: Boolean,
-    isDarkTheme: Boolean,
-    onToggleQuickTheme: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val optics = LocalOpticalSurfaceTokens.current
@@ -707,8 +707,13 @@ private fun VocaLabCompactHeader(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
-            .height(44.dp),
+            .padding(
+                start = if (backAction != null) 12.dp else 16.dp,
+                end = 12.dp,
+                top = 4.dp,
+                bottom = 2.dp
+            )
+            .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -719,9 +724,9 @@ private fun VocaLabCompactHeader(
             if (backAction != null && backContentDescription != null && backTestTag != null) {
                 val backInteraction = remember { MutableInteractionSource() }
                 Box(
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(width = 40.dp, height = 44.dp)
+                        .size(48.dp)
                         .tactilePressScale(backInteraction, pressedScale = 0.92f)
                         .clickable(
                             interactionSource = backInteraction,
@@ -733,9 +738,9 @@ private fun VocaLabCompactHeader(
                     OpticalGlassSurface(
                         shape = CircleShape,
                         containerColor = optics.glassFill,
-                        elevation = 3.dp,
+                        elevation = 2.dp,
                         borderWidth = 0.75.dp,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -744,8 +749,8 @@ private fun VocaLabCompactHeader(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = backContentDescription,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -773,81 +778,35 @@ private fun VocaLabCompactHeader(
         }
 
         if (showPrimaryActions) {
-            val themeInteraction = remember { MutableInteractionSource() }
             val settingsInteraction = remember { MutableInteractionSource() }
-            OpticalGlassSurface(
-                shape = RoundedCornerShape(50),
-                containerColor = optics.glassFill,
-                elevation = 3.dp,
-                borderWidth = 0.75.dp,
-                modifier = Modifier.height(36.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .tactilePressScale(settingsInteraction, pressedScale = 0.92f)
+                    .clickable(
+                        interactionSource = settingsInteraction,
+                        indication = ripple(bounded = false, radius = 22.dp),
+                        onClick = onOpenSettings
+                    )
+                    .testTag("top_bar_settings_button")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxHeight()
+                OpticalGlassSurface(
+                    shape = CircleShape,
+                    containerColor = optics.glassFill,
+                    elevation = 2.dp,
+                    borderWidth = 0.75.dp,
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(42.dp)
-                            .fillMaxHeight()
-                            .tactilePressScale(themeInteraction, pressedScale = 0.90f)
-                            .clickable(
-                                interactionSource = themeInteraction,
-                                indication = ripple(bounded = true),
-                                onClick = onToggleQuickTheme
-                            )
-                            .testTag("top_bar_theme_toggle_button")
-                    ) {
-                        AnimatedContent(
-                            targetState = isDarkTheme,
-                            transitionSpec = {
-                                (fadeIn() + scaleIn(initialScale = 0.82f)) togetherWith fadeOut()
-                            },
-                            label = "top_bar_theme_icon"
-                        ) { dark ->
-                            Icon(
-                                imageVector = if (dark) {
-                                    Icons.Outlined.LightMode
-                                } else {
-                                    Icons.Outlined.DarkMode
-                                },
-                                contentDescription = if (dark) "切换至浅色模式" else "切换至深色模式",
-                                tint = if (dark) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(0.75.dp)
-                            .height(16.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(42.dp)
-                            .fillMaxHeight()
-                            .tactilePressScale(settingsInteraction, pressedScale = 0.90f)
-                            .clickable(
-                                interactionSource = settingsInteraction,
-                                indication = ripple(bounded = true),
-                                onClick = onOpenSettings
-                            )
-                            .testTag("top_bar_settings_button")
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Settings,
                             contentDescription = "设置",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -858,7 +817,11 @@ private fun VocaLabCompactHeader(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
+internal fun PrimaryNavigationBar(
+    selectedTab: MainTab,
+    reviewBadgeCount: Int = 0,
+    onSelect: (MainTab) -> Unit
+) {
     val optics = LocalOpticalSurfaceTokens.current
     val glass = rememberGlassChromeStyle()
     val tabs = MainTab.entries
@@ -868,7 +831,7 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .padding(horizontal = 5.dp, vertical = 5.dp)
     ) {
         val slotWidth = maxWidth / tabs.size.coerceAtLeast(1)
         val pillOffset by animateDpAsState(
@@ -877,34 +840,34 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
             label = "floating_dock_active_pill_offset"
         )
 
-        // Spring-sliding active optical capsule behind the selected tab
-        val pillShape = RoundedCornerShape(26.dp)
+        // Concentric active optical capsule (23dp inner + 5dp inset = 28dp bar radius)
+        val pillShape = RoundedCornerShape(23.dp)
         Box(
             modifier = Modifier
                 .offset(x = pillOffset)
                 .width(slotWidth)
                 .fillMaxHeight()
-                .padding(horizontal = 2.dp)
+                .padding(horizontal = 1.dp)
                 .clip(pillShape)
                 .background(
                     if (optics.isDark) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                     }
                 )
                 .border(
                     width = 0.75.dp,
                     brush = Brush.verticalGradient(
                         0f to if (optics.isDark) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                         } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                         },
                         1f to if (optics.isDark) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                        } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
                         }
                     ),
                     shape = pillShape
@@ -930,7 +893,7 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                     label = "dock_icon_color_${tab.name}"
                 )
                 val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.08f else 0.96f,
+                    targetValue = if (selected) 1.05f else 0.96f,
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                     label = "dock_icon_scale_${tab.name}"
                 )
@@ -939,7 +902,7 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                     modifier = Modifier
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(pillShape)
                         .selectable(
                             selected = selected,
                             onClick = { onSelect(tab) },
@@ -951,21 +914,35 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = tabIcon(tab, selected),
-                        contentDescription = tab.labelZh,
-                        tint = iconColor,
-                        modifier = Modifier
-                            .size(21.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            }
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Box {
+                        Icon(
+                            imageVector = tabIcon(tab, selected),
+                            contentDescription = tab.labelZh,
+                            tint = iconColor,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
+                        if (tab == MainTab.PROFILE && reviewBadgeCount > 0) {
+                            ReviewCountBadge(
+                                count = reviewBadgeCount,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 6.dp, y = (-5).dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = tab.labelZh,
-                        style = MaterialTheme.typography.labelSmall.copy(
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.15.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
                         color = iconColor,
@@ -974,6 +951,33 @@ internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> U
                 }
             }
         }
+    }
+}
+
+/**
+ * Numeric pending-review badge drawn over the PROFILE (复习) tab icon.
+ * Hidden entirely when there is nothing to review today.
+ */
+@Composable
+private fun ReviewCountBadge(count: Int, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(16.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.error)
+            .testTag("nav_tab_profile_review_badge")
+    ) {
+        Text(
+            text = if (count > 9) "9+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onError,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

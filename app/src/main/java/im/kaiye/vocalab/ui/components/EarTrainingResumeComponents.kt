@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -226,61 +224,4 @@ fun EarTrainingPrimaryResumeButton(
     }
 }
 
-/**
- * Single-line quick entry bar on AccentStudioScreen paired with TodayReviewEntryBar.
- * Navigates directly to EarTrainingScreen and auto-starts playback when idle/paused.
- * Renders nothing when [entryState.visible] is false.
- */
-@Composable
-fun EarTrainingQuickResumeEntryBar(
-    entryState: EarTrainingQuickResumeEntryState,
-    onResumeEarTraining: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (!entryState.visible) return
 
-    Surface(
-        onClick = onResumeEarTraining,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = MaterialTheme.shapes.large,
-        border = opticalSpecularBorder(width = 0.9.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("ear_training_quick_resume_entry_bar")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Headphones,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = entryState.label,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("ear_training_quick_resume_entry_label")
-            )
-            Icon(
-                imageVector = if (entryState.isPlaying) {
-                    Icons.AutoMirrored.Rounded.ArrowForward
-                } else {
-                    Icons.Rounded.PlayArrow
-                },
-                contentDescription = if (entryState.isPlaying) "查看磨耳朵播放" else "继续磨耳朵播放",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
