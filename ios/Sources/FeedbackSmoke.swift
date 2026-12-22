@@ -1,6 +1,8 @@
 #if DEBUG
 import Foundation
 import Security
+import AVFoundation
+import Speech
 
 @MainActor
 private final class MemoryStore: AIProfileStore {
@@ -42,6 +44,36 @@ enum FeedbackSmoke {
                             explanation: "过去发生的事用过去式 stopped。")],
         rewrites: [.init(original: "Can we later 20 minutes?", natural: "Could we push it back by twenty minutes?")],
         summary: "讲清了原因。下次记得提出一个具体的新时间。")
+
+    // Exercise the same coach and SpeechTranscriber as the feedback button.
+    // Replace only the system authorization/engine and the remote model.
+    static func checkLocalRecognition(_ audio: Practice) async throws {
+        guard let draft = audio.draftURL else { preconditionFailure("missing synthetic draft") }
+        let store = MemoryStore()
+        store.profile = AIServiceProfile(apiKey: "test-key")
+        let original = try Data(contentsOf: draft)
+        for supported in [false, true] {
+            var starts = 0
+            let model = ScriptedModel()
+            let speech = SpeechTranscriber(authorizedEngine: {
+                SpeechTranscriber.Engine(supportsOnDeviceRecognition: supported) { request, callback in
+                    starts += 1
+                    precondition(supported && starts == 1 && request.requiresOnDeviceRecognition)
+                    callback(nil, NSError(domain: "TestSpeech", code: 1101))
+                    return nil
+                }
+            })
+            let coach = RetellCoach(store: store, transcriber: speech, makeModel: { _ in model })
+            coach.request(recording: draft, context: ReadAlongLesson.catalog[0].retellContext)
+            await coach.waitForWork()
+            precondition(coach.phase == .failed(transcript: nil, problem: .speechUnavailable))
+            precondition(starts == (supported ? 1 : 0) && model.calls == 0)
+            precondition(audio.hasDraft && audio.draftURL == draft)
+            let data = try Data(contentsOf: draft)
+            let player = try AVAudioPlayer(contentsOf: draft)
+            precondition(data == original && player.duration > 0 && player.prepareToPlay())
+        }
+    }
 
     static func run() async throws {
         let root = URL.temporaryDirectory.appending(path: "feedback-" + UUID().uuidString)

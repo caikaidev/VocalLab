@@ -64,6 +64,7 @@ enum Smoke {
         try FileManager.default.copyItem(at: url, to: draft)
         reading.accept(draft)
         precondition(reading.hasDraft && reading.records.isEmpty)
+        try await FeedbackSmoke.checkLocalRecognition(reading)
         reading.discardDraft()
         precondition(!reading.hasDraft && !FileManager.default.fileExists(atPath: draft.path))
         model.accept(url)

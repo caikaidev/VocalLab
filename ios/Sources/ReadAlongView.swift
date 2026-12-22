@@ -177,7 +177,7 @@ struct ReadAlongView: View {
                 .buttonStyle(.bordered)
                 .disabled(inputBusy || !audio.hasDraft)
                 .accessibilityIdentifier("readAlongFeedback")
-                Text("先在本机把录音转写成文字，再只把文字发给你在「AI 服务设置」里配置的模型。录音不上传。")
+                Text("仅在本机转写。获取反馈时会将素材标题、原文、复述任务和转写文本发送给你配置的 AI 服务或中转。录音不会发送。")
                     .font(.footnote).foregroundStyle(.secondary)
             case .needsSetup:
                 Text("还没有配置 AI 服务。打开「AI 服务设置」，填写 API Key（或中转地址和中转令牌）并保存，再点获取反馈。录音仍在，可以继续回听。")
