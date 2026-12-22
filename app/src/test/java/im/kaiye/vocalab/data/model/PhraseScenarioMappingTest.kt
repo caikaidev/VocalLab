@@ -19,22 +19,33 @@ class PhraseScenarioMappingTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         CurriculumCatalog.load(context)
 
-        val expectedMappings = mapOf(
-            "work_standup_update" to "daily_standup",
-            "work_blocked_fixture" to "daily_standup",
-            "daily_010" to "daily_standup",
-            "work_pr_fallback" to "explain_pr",
-            "daily_003" to "explain_pr",
-            "work_review_request" to "code_review",
-            "ielts_work_background" to "ielts_part1",
-            "ielts_free_time" to "ielts_part1",
-            "ielts_morning_study" to "ielts_part1",
-            "ielts_english_motivation" to "ielts_part1",
-            "anchor_llm_apis" to "say_one_thing",
-            "anchor_framework_code" to "say_one_thing",
-            "anchor_agents_simple" to "say_one_thing",
-            "anchor_measure_iterate" to "say_one_thing"
-        )
+        val expectedMappings = buildMap {
+            // 站会同步
+            put("work_standup_update", "daily_standup")
+            put("work_blocked_fixture", "daily_standup")
+            put("daily_010", "daily_standup")
+            // 项目进度汇报 → 站会同步
+            (1..9).forEach { index -> put("work_progress_%02d".format(index), "daily_standup") }
+            // 解释一个公开 PR
+            put("work_pr_fallback", "explain_pr")
+            put("daily_003", "explain_pr")
+            // 代码评审讨论
+            put("work_review_request", "code_review")
+            // 雅思口语 Part 1 基线
+            put("ielts_work_background", "ielts_part1")
+            put("ielts_free_time", "ielts_part1")
+            put("ielts_morning_study", "ielts_part1")
+            put("ielts_english_motivation", "ielts_part1")
+            // 每天说清一件事
+            put("anchor_llm_apis", "say_one_thing")
+            put("anchor_framework_code", "say_one_thing")
+            put("anchor_agents_simple", "say_one_thing")
+            put("anchor_measure_iterate", "say_one_thing")
+            // 工作沟通：需求确认 / 听不懂 / 会议跟进
+            listOf("work_confirm_", "work_unclear_", "work_followup_").forEach { prefix ->
+                (1..9).forEach { index -> put("$prefix%02d".format(index), "work_meeting") }
+            }
+        }
 
         assertEquals(expectedMappings, PhraseScenarioMapping.PHRASE_TO_SCENARIO_ID)
 
@@ -54,6 +65,8 @@ class PhraseScenarioMappingTest {
         val unmappedIds = listOf(
             "daily_001", "daily_002", "daily_004", "daily_005", "daily_006",
             "daily_007", "daily_008", "daily_009", "daily_011", "daily_012", "daily_013",
+            // 自我介绍与请假协调句集暂无对应情景
+            "work_intro_01", "work_time_01",
             "custom_sentence_123"
         )
 

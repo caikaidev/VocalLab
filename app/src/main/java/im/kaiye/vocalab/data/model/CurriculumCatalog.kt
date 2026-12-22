@@ -106,6 +106,15 @@ object CurriculumCatalog {
                         }
                     }
                 }.ifEmpty { listOf(englishText) }
+                val keyPhrasesArray = item.optJSONArray("keyPhrases")
+                val parsedKeyPhrases = buildList {
+                    if (keyPhrasesArray != null) {
+                        for (j in 0 until keyPhrasesArray.length()) {
+                            val keyPhrase = keyPhrasesArray.optString(j).trim()
+                            if (keyPhrase.isNotEmpty()) add(keyPhrase)
+                        }
+                    }
+                }
                 add(
                     PracticePhrase(
                         id = id,
@@ -116,7 +125,8 @@ object CurriculumCatalog {
                         ipaUs = item.optString("ipaUs"),
                         ipaUk = item.optString("ipaUk"),
                         focusHintZh = item.optString("focusHintZh"),
-                        chunks = parsedChunks
+                        chunks = parsedChunks,
+                        keyPhrases = parsedKeyPhrases
                     )
                 )
             }

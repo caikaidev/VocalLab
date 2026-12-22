@@ -55,6 +55,11 @@ fun serializeImportedPhrases(phrases: List<PracticePhrase>): String {
         val chunksArray = JSONArray()
         phrase.effectiveChunks.forEach { chunksArray.put(it) }
         obj.put("chunks", chunksArray)
+        val keyPhrasesArray = JSONArray()
+        phrase.effectiveKeyPhrases.forEach { keyPhrasesArray.put(it) }
+        if (keyPhrasesArray.length() > 0) {
+            obj.put("keyPhrases", keyPhrasesArray)
+        }
         array.put(obj)
     }
     val root = JSONObject()
@@ -98,6 +103,15 @@ fun deserializeImportedPhrases(rawJson: String?): List<PracticePhrase> {
                 }
             }
         }.ifEmpty { listOf(englishText) }
+        val keyPhrasesArray = obj.optJSONArray("keyPhrases")
+        val parsedKeyPhrases = buildList {
+            if (keyPhrasesArray != null) {
+                for (j in 0 until keyPhrasesArray.length()) {
+                    val keyPhrase = (keyPhrasesArray.opt(j) as? String)?.trim().orEmpty()
+                    if (keyPhrase.isNotEmpty()) add(keyPhrase)
+                }
+            }
+        }
 
         parsed.add(
             PracticePhrase(
@@ -109,7 +123,8 @@ fun deserializeImportedPhrases(rawJson: String?): List<PracticePhrase> {
                 ipaUs = obj.optCleanStringField("ipaUs"),
                 ipaUk = obj.optCleanStringField("ipaUk"),
                 focusHintZh = obj.optCleanStringField("focusHintZh"),
-                chunks = parsedChunks
+                chunks = parsedChunks,
+                keyPhrases = parsedKeyPhrases
             )
         )
     }
@@ -143,7 +158,8 @@ internal fun deduplicateImportedPhrases(phrases: List<PracticePhrase>): List<Pra
                 ipaUs = phrase.ipaUs.trim(),
                 ipaUk = phrase.ipaUk.trim(),
                 focusHintZh = phrase.focusHintZh.trim(),
-                chunks = cleanedChunks
+                chunks = cleanedChunks,
+                keyPhrases = phrase.effectiveKeyPhrases
             )
         )
     }

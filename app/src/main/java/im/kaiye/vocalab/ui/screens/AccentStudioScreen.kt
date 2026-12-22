@@ -1093,7 +1093,8 @@ fun AccentStudioScreen(
                             }
 
                             val hasExpandableDetails = selectedPhrase.chineseMeaning.isNotBlank() ||
-                                selectedPhrase.focusHintZh.isNotBlank()
+                                selectedPhrase.focusHintZh.isNotBlank() ||
+                                selectedPhrase.effectiveKeyPhrases.isNotEmpty()
                             if (hasExpandableDetails) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     val detailOptics = LocalOpticalSurfaceTokens.current
@@ -1200,6 +1201,39 @@ fun AccentStudioScreen(
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+
+                                            val phraseKeyPhrases = selectedPhrase.effectiveKeyPhrases
+                                            if (phraseKeyPhrases.isNotEmpty()) {
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "关键词组",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.outline
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .horizontalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        phraseKeyPhrases.forEach { keyPhrase ->
+                                                            Surface(
+                                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                                                shape = RoundedCornerShape(8.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = keyPhrase,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
 
                                             if (selectedPhrase.focusHintZh.isNotBlank()) {

@@ -135,6 +135,983 @@
       ]
     },
     {
+      "id": "work_intro_01",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 报姓名与岗位",
+      "englishText": "Hi everyone, I'm Ian. I just joined the team as an Android developer.",
+      "chineseMeaning": "大家好，我是 Ian，刚加入团队，担任 Android 开发。",
+      "ipaUs": "/haɪ ˈɛvriˌwʌn aɪm ˈiːən aɪ dʒʌst dʒɔɪnd ðə tim əz ən ˈænˌdrɔɪd dɪˈvɛləpɚ/",
+      "ipaUk": "/haɪ ˈevriwʌn aɪm ˈiːən aɪ dʒʌst dʒɔɪnd ðə tiːm əz ən ˈændrɔɪd dɪˈveləpə/",
+      "focusHintZh": "joined 的尾音 /d/ 与 the 自然衔接；报完姓名稍停顿；as an Android developer 弱读流畅，developer 重音在第二音节。",
+      "chunks": [
+        "Hi everyone,",
+        "I'm Ian.",
+        "I just joined the team",
+        "as an Android developer."
+      ],
+      "keyPhrases": [
+        "just joined the team · 刚加入团队"
+      ]
+    },
+    {
+      "id": "work_intro_02",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 第一周请多指教",
+      "englishText": "This is my first week here, so please let me know if I do anything wrong.",
+      "chineseMeaning": "这是我入职的第一周，如果我有做得不对的地方，请直接告诉我。",
+      "ipaUs": "/ðɪs ɪz maɪ fɝst wik hɪr soʊ pliz lɛt mi noʊ ɪf aɪ du ˈɛniθɪŋ rɔŋ/",
+      "ipaUk": "/ðɪs ɪz maɪ fɜːst wiːk hɪə səʊ pliːz let miː noʊ ɪf aɪ duː ˈeniθɪŋ rɒŋ/",
+      "focusHintZh": "first week 连读成一个节奏组；let me 快读为 /lɛtmi/；anything 重音在第一音节，wrong 的元音 /ɔː/ 嘴唇拢圆到位。",
+      "chunks": [
+        "This is my first week here,",
+        "so please let me know",
+        "if I do anything wrong."
+      ],
+      "keyPhrases": [
+        "let me know · 请告诉我",
+        "anything wrong · 有做得不对的地方"
+      ]
+    },
+    {
+      "id": "work_intro_03",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 三年移动开发经验",
+      "englishText": "I have about three years of experience building mobile apps.",
+      "chineseMeaning": "我有大约三年移动应用开发经验。",
+      "ipaUs": "/aɪ hæv əˈbaʊt θri jɪrz əv ɪkˈspɪriəns ˈbɪldɪŋ ˈmoʊbəl æps/",
+      "ipaUk": "/aɪ hæv əˈbaʊt θriː jɪəz əv ɪkˈspɪəriəns ˈbɪldɪŋ ˈməʊbaɪl æps/",
+      "focusHintZh": "years of 连读为 /jɪrzəv/；experience 重音在第二音节 /ɪkˈspɪriəns/，注意 /ks/ 辅音簇清晰。",
+      "chunks": [
+        "I have about three years",
+        "of experience",
+        "building mobile apps."
+      ],
+      "keyPhrases": [
+        "years of experience · ……年经验"
+      ]
+    },
+    {
+      "id": "work_intro_04",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 上一份工作背景",
+      "englishText": "Before this, I worked at a small startup on a shopping app.",
+      "chineseMeaning": "在此之前，我在一家小型创业公司做购物 App。",
+      "ipaUs": "/bɪˈfɔr ðɪs aɪ wɝkt ət ə smɔl ˈstɑrtˌʌp ɑn ə ˈʃɑpɪŋ æp/",
+      "ipaUk": "/bɪˈfɔː ðɪs aɪ wɜːkt ət ə smɔːl ˈstɑːtʌp ɒn ə ˈʃɒpɪŋ æp/",
+      "focusHintZh": "worked at a 快读为 /wɜːrkətə/；startup 重音在第一音节；shopping 的 /ŋ/ 收鼻音完整，别读成 /n/。",
+      "chunks": [
+        "Before this,",
+        "I worked at a small startup",
+        "on a shopping app."
+      ],
+      "keyPhrases": [
+        "Before this · 在此之前",
+        "worked at · 就职于"
+      ]
+    },
+    {
+      "id": "work_intro_05",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 说明负责范围",
+      "englishText": "I'm mainly responsible for the user interface and the app performance.",
+      "chineseMeaning": "我主要负责用户界面和应用性能。",
+      "ipaUs": "/aɪm ˈmeɪnli rɪˈspɑnsəbəl fɔr ðə ˈjuzɚ ˈɪntɚˌfeɪs ənd ði æp pɚˈfɔrməns/",
+      "ipaUk": "/aɪm ˈmeɪnli rɪˈspɒnsəbəl fə ðə ˈjuːzə ˈɪntəfeɪs ənd ði æp pəˈfɔːməns/",
+      "focusHintZh": "responsible 重音在第二音节且与 for 连读顺滑；interface 重音在第一音节 /ˈɪntɚfeɪs/；performance 重音在第二音节。",
+      "chunks": [
+        "I'm mainly responsible",
+        "for the user interface",
+        "and the app performance."
+      ],
+      "keyPhrases": [
+        "be responsible for · 负责"
+      ]
+    },
+    {
+      "id": "work_intro_06",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 还在熟悉代码库",
+      "englishText": "I'm still learning how our codebase is organized, so I may ask a lot of questions.",
+      "chineseMeaning": "我还在熟悉代码库结构，所以可能会问很多问题。",
+      "ipaUs": "/aɪm stɪl ˈlɝnɪŋ haʊ ˈaʊɚ ˈkoʊdˌbeɪs ɪz ˈɔrɡəˌnaɪzd soʊ aɪ meɪ æsk ə lɑt əv ˈkwɛstʃənz/",
+      "ipaUk": "/aɪm stɪl ˈlɜːnɪŋ haʊ ˈaʊə ˈkəʊdbeɪs ɪz ˈɔːɡənaɪzd səʊ aɪ meɪ ɑːsk ə lɒt əv ˈkwestʃənz/",
+      "focusHintZh": "how our 连读时 /aʊ/ 保持圆唇滑动；codebase 复合词重音在前；a lot of 快读为 /əˈlɑtəv/。",
+      "chunks": [
+        "I'm still learning",
+        "how our codebase is organized,",
+        "so I may ask",
+        "a lot of questions."
+      ],
+      "keyPhrases": [
+        "be still learning · 还在熟悉"
+      ]
+    },
+    {
+      "id": "work_intro_07",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 期待合作",
+      "englishText": "Nice to meet you all. I look forward to working with everyone.",
+      "chineseMeaning": "很高兴认识大家，期待和各位一起共事。",
+      "ipaUs": "/naɪs tə mit jʊ ɔl aɪ lʊk ˈfɔrwɚd tu ˈwɝkɪŋ wɪð ˈɛvriˌwʌn/",
+      "ipaUk": "/naɪs tə miːt juː ɔːl aɪ lʊk ˈfɔːwəd tu ˈwɜːkɪŋ wɪð ˈevriwʌn/",
+      "focusHintZh": "meet you 连读为 /miːtʃu/；look forward to 中 forward 重读、to 弱读；working with 连读自然。",
+      "chunks": [
+        "Nice to meet you all.",
+        "I look forward",
+        "to working with everyone."
+      ],
+      "keyPhrases": [
+        "look forward to · 期待"
+      ]
+    },
+    {
+      "id": "work_intro_08",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 随时联系我",
+      "englishText": "Feel free to reach out to me if you need anything from my side.",
+      "chineseMeaning": "如果需要我这边做什么，随时来找我。",
+      "ipaUs": "/fil fri tu rɪtʃ aʊt tə mi ɪf jə nid ˈɛniθɪŋ frəm maɪ saɪd/",
+      "ipaUk": "/fiːl friː tu rɪːtʃ aʊt tu miː ɪf ju niːd ˈeniθɪŋ frəm maɪ saɪd/",
+      "focusHintZh": "feel free 两个 /f/ 头韵清晰；reach out to 连读为 /rɪːtʃaʊtə/；from my side 降调收尾显得干脆。",
+      "chunks": [
+        "Feel free to reach out to me",
+        "if you need anything",
+        "from my side."
+      ],
+      "keyPhrases": [
+        "feel free to · 请随时",
+        "reach out to · 联系"
+      ]
+    },
+    {
+      "id": "work_intro_09",
+      "level": "WORK",
+      "titleZh": "自我介绍 · 工作之外的兴趣",
+      "englishText": "Outside of work, I enjoy hiking and cooking, so we'll have things to chat about.",
+      "chineseMeaning": "工作之外我喜欢徒步和做饭，以后不缺聊天话题。",
+      "ipaUs": "/ˌaʊtˈsaɪd əv wɝk aɪ ɪnˈdʒɔɪ ˈhaɪkɪŋ ənd ˈkʊkɪŋ soʊ wil hæv θɪŋz tu tʃæt əˈbaʊt/",
+      "ipaUk": "/ˌaʊtˈsaɪd əv wɜːk aɪ ɪnˈdʒɔɪ ˈhaɪkɪŋ ənd ˈkʊkɪŋ səʊ wiːl hæv θɪŋz tu tʃæt əˈbaʊt/",
+      "focusHintZh": "Outside 重音在第二音节 /ˌaʊtˈsaɪd/；hiking /ˈhaɪkɪŋ/ 与 cooking /ˈkʊkɪŋ/ 注意 -ing 鼻音收尾；chat about 连读。",
+      "chunks": [
+        "Outside of work,",
+        "I enjoy hiking and cooking,",
+        "so we'll have things",
+        "to chat about."
+      ],
+      "keyPhrases": [
+        "outside of work · 工作之外"
+      ]
+    },
+    {
+      "id": "work_progress_01",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 预计周五前完成",
+      "englishText": "The login feature is almost done. I expect to finish it by Friday.",
+      "chineseMeaning": "登录功能快完成了，预计周五之前能做完。",
+      "ipaUs": "/ðə ˈlɔɡˌɪn ˈfitʃɚ ɪz ˈɔlˌmoʊst dʌn aɪ ɪkˈspɛkt tu ˈfɪnɪʃ ɪt baɪ ˈfraɪdeɪ/",
+      "ipaUk": "/ðə ˈlɒɡɪn ˈfiːtʃə ɪz ˈɔːlmoʊst dʌn aɪ ɪkˈspekt tuː ˈfɪnɪʃ ɪt baɪ ˈfraɪdeɪ/",
+      "focusHintZh": "almost 中 /l/ 与 /moʊst/ 衔接顺滑；expect 重音在第二音节 /ɪkˈspɛkt/；by Friday 的时间点要重读。",
+      "chunks": [
+        "The login feature is almost done.",
+        "I expect to finish it",
+        "by Friday."
+      ],
+      "keyPhrases": [
+        "almost done · 快完成了",
+        "expect to · 预计会"
+      ]
+    },
+    {
+      "id": "work_progress_02",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 昨天完成今天测试",
+      "englishText": "I finished the first version yesterday, and I'm testing it today.",
+      "chineseMeaning": "昨天完成了第一版，今天在跑测试。",
+      "ipaUs": "/aɪ ˈfɪnɪʃt ðə fɝst ˈvɝʒən ˈjɛstɚˌdeɪ ənd aɪm ˈtɛstɪŋ ɪt təˈdeɪ/",
+      "ipaUk": "/aɪ ˈfɪnɪʃt ðə fɜːst ˈvɜːʒən ˈjestədeɪ ənd aɪm ˈtestɪŋ ɪt təˈdeɪ/",
+      "focusHintZh": "finished the 连读 /ˈfɪnɪʃtðə/；yesterday 与 today 形成时间对比、双双重读；version 中 /ʒ/ 保持圆唇浊擦。",
+      "chunks": [
+        "I finished the first version yesterday,",
+        "and I'm testing it today."
+      ],
+      "keyPhrases": [
+        "the first version · 第一版"
+      ]
+    },
+    {
+      "id": "work_progress_03",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 完成过半一切顺利",
+      "englishText": "I'm about halfway through the task, and everything is going smoothly.",
+      "chineseMeaning": "任务完成过半，一切都在顺利推进。",
+      "ipaUs": "/aɪm əˈbaʊt ˌhæfˈweɪ θru ðə tæsk ənd ˈɛvriθɪŋ ɪz ˈɡoʊɪŋ ˈsmuðli/",
+      "ipaUk": "/aɪm əˈbaʊt ˌhɑːfˈweɪ θruː ðə tɑːsk ənd ˈevriθɪŋ ɪz ˈɡəʊɪŋ ˈsmuːðli/",
+      "focusHintZh": "halfway 复合词重音在前 /ˈhæfweɪ/；smoothly 中 /ð/ 轻咬舌尖；going smoothly 连读时 /ŋ/ 到 /s/ 过渡干净。",
+      "chunks": [
+        "I'm about halfway",
+        "through the task,",
+        "and everything is going smoothly."
+      ],
+      "keyPhrases": [
+        "halfway through · 完成一半",
+        "go smoothly · 进展顺利"
+      ]
+    },
+    {
+      "id": "work_progress_04",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 接口变更导致延期",
+      "englishText": "I'm running behind schedule because the API changed last week.",
+      "chineseMeaning": "上周接口有变更，所以我的进度比计划落后了。",
+      "ipaUs": "/aɪm ˈrʌnɪŋ bɪˈhaɪnd ˈskɛdʒul bɪˈkɔz ði ˌeɪ pi ˈaɪ tʃeɪndʒd læst wik/",
+      "ipaUk": "/aɪm ˈrʌnɪŋ bɪˈhaɪnd ˈʃedjuːl bɪˈkɒz ði ˌeɪ piː ˈaɪ tʃeɪndʒd lɑːst wiːk/",
+      "focusHintZh": "schedule 美音 /ˈskɛdʒul/、英音 /ˈʃedjuːl/，注意区分；API 字母缩写读清晰；changed 结尾 /dʒd/ 咬字完整。",
+      "chunks": [
+        "I'm running behind schedule",
+        "because the API changed",
+        "last week."
+      ],
+      "keyPhrases": [
+        "run behind schedule · 进度落后"
+      ]
+    },
+    {
+      "id": "work_progress_05",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 被设计评审卡住",
+      "englishText": "I'm blocked by the design review, so I can't start coding yet.",
+      "chineseMeaning": "我被设计评审卡住了，还没法开始写代码。",
+      "ipaUs": "/aɪm blɑkt baɪ ðə dɪˈzaɪn rɪˈvju soʊ aɪ kænt stɑrt ˈkoʊdɪŋ jɛt/",
+      "ipaUk": "/aɪm blɒkt baɪ ðə dɪˈzaɪn rɪˈvjuː səʊ aɪ kɑːnt stɑːt ˈkəʊdɪŋ jet/",
+      "focusHintZh": "blocked 结尾 /t/ 对 b 做轻微失爆；design 与 review 重音都在第二音节；can't 美音 /kænt/ 要读足，别弱化成 can。",
+      "chunks": [
+        "I'm blocked by the design review,",
+        "so I can't start coding yet."
+      ],
+      "keyPhrases": [
+        "be blocked by · 被……卡住"
+      ]
+    },
+    {
+      "id": "work_progress_06",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 测试通过文档待补",
+      "englishText": "The tests are passing now, but I still need to update the documentation.",
+      "chineseMeaning": "测试现在都过了，但文档还需要更新。",
+      "ipaUs": "/ðə tɛsts ɑr ˈpæsɪŋ naʊ bət aɪ stɪl nid tu ˈʌpˌdeɪt ðə ˌdɑkjəmənˈteɪʃən/",
+      "ipaUk": "/ðə tests ɑː ˈpɑːsɪŋ naʊ bʌt aɪ stɪl niːd tuː ˈʌpdeɪt ðə ˌdɒkjumenˈteɪʃən/",
+      "focusHintZh": "tests 的复数 /ts/ 收尾轻快；update 重音在第二音节 /ˈʌpdeɪt/；documentation 重音在 -tion 前一音节。",
+      "chunks": [
+        "The tests are passing now,",
+        "but I still need",
+        "to update the documentation."
+      ],
+      "keyPhrases": [
+        "still need to · 还需要"
+      ]
+    },
+    {
+      "id": "work_progress_07",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 发现棘手 bug 排查中",
+      "englishText": "I found a tricky bug this morning, and I'm still looking into it.",
+      "chineseMeaning": "今天早上发现一个棘手的 bug，还在排查原因。",
+      "ipaUs": "/aɪ faʊnd ə ˈtrɪki bʌɡ ðɪs ˈmɔrnɪŋ ənd aɪm stɪl ˈlʊkɪŋ ˈɪntu ɪt/",
+      "ipaUk": "/aɪ faʊnd ə ˈtrɪki bʌɡ ðɪs ˈmɔːnɪŋ ənd aɪm stɪl ˈlʊkɪŋ ˈɪntu ɪt/",
+      "focusHintZh": "tricky 短促重读；looking into 连读为 /ˈlʊkɪŋˈɪntu/；found 与 morning 注意 /aʊ/ 与 /ɔː/ 的口型区别。",
+      "chunks": [
+        "I found a tricky bug this morning,",
+        "and I'm still looking into it."
+      ],
+      "keyPhrases": [
+        "look into · 排查，研究"
+      ]
+    },
+    {
+      "id": "work_progress_08",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 下周三可发新版",
+      "englishText": "If nothing changes, we can release the new build next Wednesday.",
+      "chineseMeaning": "如果没有其他变动，下周三可以发布新版本。",
+      "ipaUs": "/ɪf ˈnʌθɪŋ ˈtʃeɪndʒɪz wi kən rɪˈlis ðə nu bɪld nɛkst ˈwɛnzdeɪ/",
+      "ipaUk": "/ɪf ˈnʌθɪŋ ˈtʃeɪndʒɪz wi kən rɪˈliːs ðə njuː bɪld nekst ˈwenzdeɪ/",
+      "focusHintZh": "nothing 中 /θ/ 咬舌尖发音；release 重音在第二音节 /rɪˈliːs/；next Wednesday 中 /kst/ 与 /w/ 衔接清楚。",
+      "chunks": [
+        "If nothing changes,",
+        "we can release the new build",
+        "next Wednesday."
+      ],
+      "keyPhrases": [
+        "release the new build · 发布新版本"
+      ]
+    },
+    {
+      "id": "work_progress_09",
+      "level": "WORK",
+      "titleZh": "进度汇报 · 总体在正轨上",
+      "englishText": "Overall, the project is on track, and we should hit the deadline.",
+      "chineseMeaning": "总体看项目在正轨上，我们应该能赶上截止时间。",
+      "ipaUs": "/ˌoʊvɚˈɔl ðə ˈprɑdʒɛkt ɪz ɑn træk ənd wi ʃʊd hɪt ðə ˈdɛdˌlaɪn/",
+      "ipaUk": "/ˌəʊvərˈɔːl ðə ˈprɒdʒekt ɪz ɒn træk ənd wi ʃʊd hɪt ðə ˈdedlaɪn/",
+      "focusHintZh": "Overall 重音在第二音节 /ˌoʊvɚˈɔl/；on track 短语整体重读；hit the deadline 中 hit 强化语气、deadline 重音在前。",
+      "chunks": [
+        "Overall,",
+        "the project is on track,",
+        "and we should hit the deadline."
+      ],
+      "keyPhrases": [
+        "on track · 在正轨上",
+        "hit the deadline · 赶上截止时间"
+      ]
+    },
+    {
+      "id": "work_confirm_01",
+      "level": "WORK",
+      "titleZh": "需求确认 · 按钮放哪个页面",
+      "englishText": "Just to confirm, do you want the button on the home page or the settings page?",
+      "chineseMeaning": "确认一下：你希望按钮放在首页还是设置页？",
+      "ipaUs": "/dʒʌst tu kənˈfɝm du jə wɑnt ðə ˈbʌtən ɑn ðə hoʊm peɪʤ ɔr ðə ˈsɛtɪŋz peɪdʒ/",
+      "ipaUk": "/dʒʌst tuː kənˈfɜːm du juː wɒnt ðə ˈbʌtən ɒn ðə həʊm peɪdʒ ɔː ðə ˈsetɪŋz peɪdʒ/",
+      "focusHintZh": "do you want 连读为 /djəˈwɑnt/；选择疑问句在 or 前稍停顿，home page 与 settings page 两个选项平行重读。",
+      "chunks": [
+        "Just to confirm,",
+        "do you want the button",
+        "on the home page",
+        "or the settings page?"
+      ],
+      "keyPhrases": [
+        "just to confirm · 确认一下"
+      ]
+    },
+    {
+      "id": "work_confirm_02",
+      "level": "WORK",
+      "titleZh": "需求确认 · 双语言支持确认",
+      "englishText": "Let me make sure I understand. You want us to support both languages, right?",
+      "chineseMeaning": "我确认一下自己的理解：你是希望我们支持两种语言，对吗？",
+      "ipaUs": "/lɛt mi meɪk ʃʊr aɪ ˌʌndɚˈstænd jə wɑnt ʌs tu səˈpɔrt boʊθ ˈlæŋɡwɪdʒɪz raɪt/",
+      "ipaUk": "/let miː meɪk ʃʊə aɪ ˌʌndəˈstænd ju wɒnt ʌs tuː səˈpɔːt bəʊθ ˈlæŋɡwɪdʒɪz raɪt/",
+      "focusHintZh": "make sure 连读为 /meɪkʃʊə/；support both 中 /t/ 对 /b/ 失爆；句尾 right? 语调上扬表求证。",
+      "chunks": [
+        "Let me make sure I understand.",
+        "You want us to support both languages,",
+        "right?"
+      ],
+      "keyPhrases": [
+        "make sure I understand · 确认我的理解"
+      ]
+    },
+    {
+      "id": "work_confirm_03",
+      "level": "WORK",
+      "titleZh": "需求确认 · 「响应快」的定义",
+      "englishText": "Could you clarify what you mean by a fast response time?",
+      "chineseMeaning": "能说明一下「响应快」具体指什么标准吗？",
+      "ipaUs": "/kʊd jə ˈklærəˌfaɪ wʌt jə min baɪ ə fæst rɪˈspɑns taɪm/",
+      "ipaUk": "/kʊd juː ˈklærəfaɪ wɒt ju miːn baɪ ə fɑːst rɪˈspɒns taɪm/",
+      "focusHintZh": "clarify 重音在第一音节 /ˈklærəˌfaɪ/；mean by 连读；response time 两个词重音都在第一音节。",
+      "chunks": [
+        "Could you clarify",
+        "what you mean",
+        "by a fast response time?"
+      ],
+      "keyPhrases": [
+        "clarify what you mean by · 说清……的含义"
+      ]
+    },
+    {
+      "id": "work_confirm_04",
+      "level": "WORK",
+      "titleZh": "需求确认 · 先确认任务范围",
+      "englishText": "Before I start, may I confirm the scope of this task?",
+      "chineseMeaning": "动手之前，能先确认一下这个任务的范围吗？",
+      "ipaUs": "/bɪˈfɔr aɪ stɑrt meɪ aɪ kənˈfɝm ðə skoʊp əv ðɪs tæsk/",
+      "ipaUk": "/bɪˈfɔː aɪ stɑːt meɪ aɪ kənˈfɜːm ðə skəʊp əv ðɪs tɑːsk/",
+      "focusHintZh": "may I 用礼貌的轻微升调；scope of 连读为 /ˈskoʊpəv/；task 尾辅音簇 /sk/ 发完整。",
+      "chunks": [
+        "Before I start,",
+        "may I confirm",
+        "the scope of this task?"
+      ],
+      "keyPhrases": [
+        "the scope of · ……的范围"
+      ]
+    },
+    {
+      "id": "work_confirm_05",
+      "level": "WORK",
+      "titleZh": "需求确认 · 目标是缩短加载时间",
+      "englishText": "So the main goal is to reduce the loading time, is that correct?",
+      "chineseMeaning": "所以主要目标是缩短加载时间，这样理解对吗？",
+      "ipaUs": "/soʊ ðə meɪn ɡoʊl ɪz tu rɪˈdus ðə ˈloʊdɪŋ taɪm ɪz ðæt kəˈrɛkt/",
+      "ipaUk": "/səʊ ðə meɪn ɡəʊl ɪz tuː rɪˈdjuːs ðə ˈləʊdɪŋ taɪm ɪz ðæt kəˈrekt/",
+      "focusHintZh": "reduce 重音在第二音节 /rɪˈduːs/；main goal 双重重音；句尾 is that correct? 上扬收尾。",
+      "chunks": [
+        "So the main goal",
+        "is to reduce the loading time,",
+        "is that correct?"
+      ],
+      "keyPhrases": [
+        "the main goal is to · 主要目标是",
+        "is that correct · 对吗"
+      ]
+    },
+    {
+      "id": "work_confirm_06",
+      "level": "WORK",
+      "titleZh": "需求确认 · 要不要支持旧设备",
+      "englishText": "Do we need to support old devices, or only the newest ones?",
+      "chineseMeaning": "我们需要支持旧设备，还是只支持最新的？",
+      "ipaUs": "/du wi nid tu səˈpɔrt oʊld dɪˈvaɪsɪz ɔr ˈoʊnli ðə ˈnuɪst wʌnz/",
+      "ipaUk": "/duː wiː niːd tuː səˈpɔːt əʊld dɪˈvaɪsɪz ɔː ˈəʊnli ðə ˈnjuːɪst wʌnz/",
+      "focusHintZh": "support old 中 /t/ 失爆；devices 重音在第二音节 /dɪˈvaɪsɪz/；newest ones 连读为 /ˈnuːɪstwʌnz/。",
+      "chunks": [
+        "Do we need to support old devices,",
+        "or only the newest ones?"
+      ],
+      "keyPhrases": [
+        "Do we need to · 我们需要……吗"
+      ]
+    },
+    {
+      "id": "work_confirm_07",
+      "level": "WORK",
+      "titleZh": "需求确认 · 会后整理需求发你",
+      "englishText": "I'll write down the requirements and send them to you after the meeting.",
+      "chineseMeaning": "我会把需求记下来，会后再发给你确认。",
+      "ipaUs": "/aɪl raɪt daʊn ðə rɪˈkwaɪrmənts ənd sɛnd ðɛm tu jə ˈæftɚ ðə ˈmitɪŋ/",
+      "ipaUk": "/aɪl raɪt daʊn ðə rɪˈkwaɪəmənts ənd send ðem tuː ju ˈɑːftə ðə ˈmiːtɪŋ/",
+      "focusHintZh": "write down 短语动词整体重读；requirements 重音在第二音节；send them 连读为 /sɛndðɛm/。",
+      "chunks": [
+        "I'll write down the requirements",
+        "and send them to you",
+        "after the meeting."
+      ],
+      "keyPhrases": [
+        "write down · 记下来"
+      ]
+    },
+    {
+      "id": "work_confirm_08",
+      "level": "WORK",
+      "titleZh": "需求确认 · 截止时间月底",
+      "englishText": "If I understood you correctly, the deadline is the end of this month.",
+      "chineseMeaning": "如果我理解正确，截止时间是这个月底。",
+      "ipaUs": "/ɪf aɪ ˌʌndɚˈstʊd jə kəˈrɛktli ðə ˈdɛdˌlaɪn ɪz ði ɛnd əv ðɪs mʌnθ/",
+      "ipaUk": "/ɪf aɪ ˌʌndəˈstʊd ju kəˈrektli ðə ˈdedlaɪn ɪz ði end əv ðɪs mʌnθ/",
+      "focusHintZh": "understood you 连读为 /ˌʌndɚˈstʊdʒu/；end of 连读 /ˈendəv/；month 尾音 /nθ/ 摩擦清楚。",
+      "chunks": [
+        "If I understood you correctly,",
+        "the deadline is the end",
+        "of this month."
+      ],
+      "keyPhrases": [
+        "if I understood you correctly · 如果我理解正确"
+      ]
+    },
+    {
+      "id": "work_confirm_09",
+      "level": "WORK",
+      "titleZh": "需求确认 · 谁来测试最终版本",
+      "englishText": "Sorry, one more question: who will test the final version?",
+      "chineseMeaning": "不好意思再问一个问题：最终版本由谁来测试？",
+      "ipaUs": "/ˈsɑri wʌn mɔr ˈkwɛstʃən hu wɪl tɛst ðə ˈfaɪnəl ˈvɝʒən/",
+      "ipaUk": "/ˈsɒri wʌn mɔː ˈkwestʃən huː wɪl test ðə ˈfaɪnəl ˈvɜːʒən/",
+      "focusHintZh": "question 中 /tʃ/ 清晰短促；who will test 三词连贯、test 重读；final 与 version 重音都在第一音节。",
+      "chunks": [
+        "Sorry, one more question:",
+        "who will test the final version?"
+      ],
+      "keyPhrases": [
+        "one more question · 再问一个问题"
+      ]
+    },
+    {
+      "id": "work_unclear_01",
+      "level": "WORK",
+      "titleZh": "听不懂 · 没听清请再说一遍",
+      "englishText": "Sorry, I didn't catch that. Could you say it again, please?",
+      "chineseMeaning": "抱歉，我没听清。能请你再说一遍吗？",
+      "ipaUs": "/ˈsɑri aɪ ˈdɪdnt kætʃ ðæt kʊd jə seɪ ɪt əˈɡɛn pliz/",
+      "ipaUk": "/ˈsɒri aɪ ˈdɪdnt kætʃ ðæt kʊd juː seɪ ɪt əˈɡen pliːz/",
+      "focusHintZh": "didn't catch 连读时 /dnt/ 轻快带过；catch that 中 /tʃ/ 与 /ð/ 衔接顺滑；again 重音在第二音节 /əˈɡɛn/。",
+      "chunks": [
+        "Sorry, I didn't catch that.",
+        "Could you say it again,",
+        "please?"
+      ],
+      "keyPhrases": [
+        "didn't catch that · 没听清"
+      ]
+    },
+    {
+      "id": "work_unclear_02",
+      "level": "WORK",
+      "titleZh": "听不懂 · 请说慢一点",
+      "englishText": "Could you speak a little more slowly, please?",
+      "chineseMeaning": "能麻烦你说得慢一点吗？",
+      "ipaUs": "/kʊd jə spik ə ˈlɪtəl mɔr ˈsloʊli pliz/",
+      "ipaUk": "/kʊd juː spiːk ə ˈlɪtəl mɔː ˈsləʊli pliːz/",
+      "focusHintZh": "a little 弱读为 /əˈlɪtəl/；slowly 的辅音簇 /sl/ 起音干净；句尾 please 用降调显得从容礼貌。",
+      "chunks": [
+        "Could you speak",
+        "a little more slowly,",
+        "please?"
+      ],
+      "keyPhrases": [
+        "a little more slowly · 慢一点"
+      ]
+    },
+    {
+      "id": "work_unclear_03",
+      "level": "WORK",
+      "titleZh": "听不懂 · 这个词什么意思",
+      "englishText": "What does that word mean? I haven't heard it before.",
+      "chineseMeaning": "那个词是什么意思？我之前没听过。",
+      "ipaUs": "/wʌt dʌz ðæt wɝd min aɪ ˈhævənt hɝd ɪt bɪˈfɔr/",
+      "ipaUk": "/wɒt dʌz ðæt wɜːd miːn aɪ ˈhævənt hɜːd ɪt bɪˈfɔː/",
+      "focusHintZh": "What does 连读为 /wʌdʌz/；haven't heard 中两个 /h/ 开头词保持节奏；before 重音在第二音节。",
+      "chunks": [
+        "What does that word mean?",
+        "I haven't heard it before."
+      ],
+      "keyPhrases": [
+        "What does ... mean · ……是什么意思"
+      ]
+    },
+    {
+      "id": "work_unclear_04",
+      "level": "WORK",
+      "titleZh": "听不懂 · 术语请用大白话解释",
+      "englishText": "Sorry, I'm not familiar with that term. Could you explain it in simple words?",
+      "chineseMeaning": "不好意思，这个术语我不熟。能用简单的话解释一下吗？",
+      "ipaUs": "/ˈsɑri aɪm nɑt fəˈmɪljɚ wɪð ðæt tɝm kʊd jə ɪkˈsplɛn ɪt ɪn ˈsɪmpəl wɝdz/",
+      "ipaUk": "/ˈsɒri aɪm nɒt fəˈmɪliə wɪð ðæt tɜːm kʊd ju ɪkˈspleɪn ɪt ɪn ˈsɪmpəl wɜːdz/",
+      "focusHintZh": "familiar with 连读为 /fəˈmɪljəwɪð/；explain 重音在第二音节；simple words 中 /pəl/ 弱读、wɝdz 圆唇。",
+      "chunks": [
+        "Sorry, I'm not familiar with that term.",
+        "Could you explain it",
+        "in simple words?"
+      ],
+      "keyPhrases": [
+        "be familiar with · 熟悉",
+        "in simple words · 用简单的话"
+      ]
+    },
+    {
+      "id": "work_unclear_05",
+      "level": "WORK",
+      "titleZh": "听不懂 · 你的意思是改计划吗",
+      "englishText": "Do you mean we should change the plan, or just the design?",
+      "chineseMeaning": "你的意思是改整体计划，还是只改设计？",
+      "ipaUs": "/du jə min wi ʃʊd tʃeɪndʒ ðə plæn ɔr dʒʌst ðə dɪˈzaɪn/",
+      "ipaUk": "/duː ju miːn wi ʃʊd tʃeɪndʒ ðə plæn ɔː dʒʌst ðə dɪˈzaɪn/",
+      "focusHintZh": "mean we 连读为 /miːnwi/；or just 前稍停顿做选择；design 重音在第二音节、句尾上扬。",
+      "chunks": [
+        "Do you mean we should change the plan,",
+        "or just the design?"
+      ],
+      "keyPhrases": [
+        "Do you mean · 你的意思是"
+      ]
+    },
+    {
+      "id": "work_unclear_06",
+      "level": "WORK",
+      "titleZh": "听不懂 · 请帮我拼一下这个词",
+      "englishText": "Could you spell that word for me, please?",
+      "chineseMeaning": "能麻烦你帮我拼一下那个词吗？",
+      "ipaUs": "/kʊd jə spɛl ðæt wɝd fɚ mi pliz/",
+      "ipaUk": "/kʊd ju spel ðæt wɜːd fə miː pliːz/",
+      "focusHintZh": "spell 短促有力 /spɛl/；that word 连读时 /ðæt/ 轻化；for me 弱读收尾。",
+      "chunks": [
+        "Could you spell that word",
+        "for me,",
+        "please?"
+      ],
+      "keyPhrases": [
+        "spell that word · 拼一下那个词"
+      ]
+    },
+    {
+      "id": "work_unclear_07",
+      "level": "WORK",
+      "titleZh": "听不懂 · 网络不好重复最后一句",
+      "englishText": "Sorry, the connection is bad. Could you repeat the last part?",
+      "chineseMeaning": "抱歉，网络不太好。能重复一下最后那部分吗？",
+      "ipaUs": "/ˈsɑri ðə kəˈnɛkʃən ɪz bæd kʊd jə rɪˈpit ðə læst pɑrt/",
+      "ipaUk": "/ˈsɒri ðə kəˈnekʃən ɪz bæd kʊd ju rɪˈpiːt ðə lɑːst pɑːt/",
+      "focusHintZh": "connection 重音在第二音节 /kəˈnɛkʃən/；repeat 重音在第二音节 /rɪˈpiːt/；last part 连读时 /st/ 与 /p/ 衔接。",
+      "chunks": [
+        "Sorry, the connection is bad.",
+        "Could you repeat",
+        "the last part?"
+      ],
+      "keyPhrases": [
+        "the connection is bad · 网络不好"
+      ]
+    },
+    {
+      "id": "work_unclear_08",
+      "level": "WORK",
+      "titleZh": "听不懂 · 确认会议改到三点",
+      "englishText": "Let me check if I got this right. You said the meeting moved to 3 pm, right?",
+      "chineseMeaning": "我确认一下有没有听对：你说会议改到下午三点，对吗？",
+      "ipaUs": "/lɛt mi tʃɛk ɪf aɪ ɡɑt ðɪs raɪt jə sɛd ðə ˈmitɪŋ muvd tu ˈθri pi ˈɛm raɪt/",
+      "ipaUk": "/let miː tʃek ɪf aɪ ɡɒt ðɪs raɪt ju sed ðə ˈmiːtɪŋ muːvd tu ˈθriː piː ˈem raɪt/",
+      "focusHintZh": "check if 连读为 /tʃɛkɪf/；moved to 中 /vd/ 与 /t/ 衔接紧凑；3 pm 读 /ˈθriː piːˈɛm/ 重音落在数字。",
+      "chunks": [
+        "Let me check if I got this right.",
+        "You said the meeting",
+        "moved to 3 pm,",
+        "right?"
+      ],
+      "keyPhrases": [
+        "check if I got this right · 确认我没听错"
+      ]
+    },
+    {
+      "id": "work_unclear_09",
+      "level": "WORK",
+      "titleZh": "听不懂 · 请写在聊天里",
+      "englishText": "Could you write that down in the chat? It would help me a lot.",
+      "chineseMeaning": "能把那个写在聊天里吗？会帮到我很多。",
+      "ipaUs": "/kʊd jə raɪt ðæt daʊn ɪn ðə tʃæt ɪt wʊd hɛlp mi ə lɑt/",
+      "ipaUk": "/kʊd ju raɪt ðæt daʊn ɪn ðə tʃæt ɪt wʊd help miː ə lɒt/",
+      "focusHintZh": "write that down 三词连贯、重音落在 down；would 弱读 /wəd/；help me a lot 连读自然。",
+      "chunks": [
+        "Could you write that down in the chat?",
+        "It would help me a lot."
+      ],
+      "keyPhrases": [
+        "write that down · 写下来",
+        "help a lot · 帮大忙"
+      ]
+    },
+    {
+      "id": "work_followup_01",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 会后发会议纪要",
+      "englishText": "I'll send the meeting notes to everyone this afternoon.",
+      "chineseMeaning": "今天下午我会把会议纪要发给大家。",
+      "ipaUs": "/aɪl sɛnd ðə ˈmitɪŋ noʊts tu ˈɛvriˌwʌn ðɪs ˌæftɚˈnun/",
+      "ipaUk": "/aɪl send ðə ˈmiːtɪŋ nəʊts tuː ˈevriwʌn ðɪs ˌɑːftəˈnuːn/",
+      "focusHintZh": "send the 连读为 /sɛndðə/；notes 复数 /ts/ 收尾清晰；afternoon 重音在最后一音节 /ˌæftɚˈnun/。",
+      "chunks": [
+        "I'll send the meeting notes",
+        "to everyone",
+        "this afternoon."
+      ],
+      "keyPhrases": [
+        "meeting notes · 会议纪要"
+      ]
+    },
+    {
+      "id": "work_followup_02",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 催看 PR",
+      "englishText": "Just following up: did you get a chance to look at my PR?",
+      "chineseMeaning": "跟进一下：你有空看过我的 PR 了吗？",
+      "ipaUs": "/dʒʌst ˈfɑloʊɪŋ ʌp dɪd jə ɡɛt ə tʃæns tu lʊk ət maɪ pi ɑr/",
+      "ipaUk": "/dʒʌst ˈfɒləʊɪŋ ʌp dɪd ju ɡet ə tʃɑːns tuː lʊk ət maɪ piː ɑː/",
+      "focusHintZh": "following up 连读为 /ˈfɑloʊɪŋʌp/；get a chance 连读 /ɡɛtətʃæns/；look at 连读为 /lʊkət/。",
+      "chunks": [
+        "Just following up:",
+        "did you get a chance",
+        "to look at my PR?"
+      ],
+      "keyPhrases": [
+        "just following up · 跟进一下",
+        "get a chance to · 有机会"
+      ]
+    },
+    {
+      "id": "work_followup_03",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 总结决定",
+      "englishText": "To sum up, we agreed to move the release to next Monday.",
+      "chineseMeaning": "总结一下：我们一致同意把发布挪到下周一。",
+      "ipaUs": "/tə sʌm ʌp wi əˈɡrid tu muv ðə rɪˈlis tu nɛkst ˈmʌndeɪ/",
+      "ipaUk": "/tə sʌm ʌp wi əˈɡriːd tuː muːv ðə rɪˈliːs tuː nekst ˈmʌndeɪ/",
+      "focusHintZh": "sum up 短语整体重读；agreed 重音在第二音节 /əˈɡriːd/；move to 连读、release 重音在第二音节。",
+      "chunks": [
+        "To sum up,",
+        "we agreed to move the release",
+        "to next Monday."
+      ],
+      "keyPhrases": [
+        "to sum up · 总结一下"
+      ]
+    },
+    {
+      "id": "work_followup_04",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 建工单防遗忘",
+      "englishText": "I'll create a ticket for this so we don't forget it.",
+      "chineseMeaning": "我会为这件事建一个工单，免得大家忘记。",
+      "ipaUs": "/aɪl kriˈeɪt ə ˈtɪkɪt fɔr ðɪs soʊ wi doʊnt fɚˈɡɛt ɪt/",
+      "ipaUk": "/aɪl kriˈeɪt ə ˈtɪkɪt fɔː ðɪs səʊ wiː dəʊnt fəˈɡet ɪt/",
+      "focusHintZh": "create 重音在第二音节 /kriˈeɪt/；ticket for 连读顺滑；don't forget 连读为 /doʊntfɚˈɡɛt/。",
+      "chunks": [
+        "I'll create a ticket for this",
+        "so we don't forget it."
+      ],
+      "keyPhrases": [
+        "create a ticket · 建一个工单"
+      ]
+    },
+    {
+      "id": "work_followup_05",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 每项任务定负责人",
+      "englishText": "Let's assign an owner to each task so nothing gets dropped.",
+      "chineseMeaning": "每个任务都指定一个负责人，避免事情被漏掉。",
+      "ipaUs": "/lɛts əˈsaɪn ən ˈoʊnɚ tu itʃ tæsk soʊ ˈnʌθɪŋ ɡɛts drɑpt/",
+      "ipaUk": "/lɛts əˈsaɪn ən ˈəʊnə tuː iːtʃ tɑːsk səʊ ˈnʌθɪŋ ɡets drɒpt/",
+      "focusHintZh": "assign 重音在第二音节 /əˈsaɪn/；owner to 连读；gets dropped 被动语调、dropped 尾 /pt/ 轻收。",
+      "chunks": [
+        "Let's assign an owner to each task",
+        "so nothing gets dropped."
+      ],
+      "keyPhrases": [
+        "assign an owner · 指定负责人"
+      ]
+    },
+    {
+      "id": "work_followup_06",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 对接设计团队",
+      "englishText": "I'll follow up with the design team and update you tomorrow.",
+      "chineseMeaning": "我会去和设计团队对接，明天再同步给你。",
+      "ipaUs": "/aɪl ˈfɑloʊ ʌp wɪð ðə dɪˈzaɪn tim ənd ˈʌpˌdeɪt jə təˈmɑroʊ/",
+      "ipaUk": "/aɪl ˈfɒləʊ ʌp wɪð ðə dɪˈzaɪn tiːm ənd ˈʌpdeɪt ju təˈmɒrəʊ/",
+      "focusHintZh": "follow up with 三词连贯；update you 连读为 /ˈʌpdeɪtju/；tomorrow 重音在第二音节 /təˈmɑroʊ/。",
+      "chunks": [
+        "I'll follow up with the design team",
+        "and update you tomorrow."
+      ],
+      "keyPhrases": [
+        "follow up with · 和……对接"
+      ]
+    },
+    {
+      "id": "work_followup_07",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 散会前还有别的吗",
+      "englishText": "Is there anything else we need to discuss before we close the meeting?",
+      "chineseMeaning": "散会之前，还有其他需要讨论的事项吗？",
+      "ipaUs": "/ɪz ðɛr ˈɛniθɪŋ ɛls wi nid tu dɪˈskʌs bɪˈfɔr wi kloʊz ðə ˈmitɪŋ/",
+      "ipaUk": "/ɪz ðeə ˈeniθɪŋ els wiː niːd tuː dɪˈskʌs bɪˈfɔː wiː kləʊz ðə ˈmiːtɪŋ/",
+      "focusHintZh": "Is there 连读为 /ɪzðɛr/；discuss 重音在第二音节；close the meeting 用降调收尾示意结束。",
+      "chunks": [
+        "Is there anything else",
+        "we need to discuss",
+        "before we close the meeting?"
+      ],
+      "keyPhrases": [
+        "anything else · 其他事项",
+        "close the meeting · 结束会议"
+      ]
+    },
+    {
+      "id": "work_followup_08",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 线下小会对齐",
+      "englishText": "Let's take this offline and set up a smaller meeting.",
+      "chineseMeaning": "这个话题我们先放下，线下再约个小会对齐。",
+      "ipaUs": "/lɛts teɪk ðɪs ˌɔfˈlaɪn ənd sɛt ʌp ə ˈsmɔlɚ ˈmitɪŋ/",
+      "ipaUk": "/lɛts teɪk ðɪs ˌɒfˈlaɪn ənd set ʌp ə ˈsmɔːlə ˈmiːtɪŋ/",
+      "focusHintZh": "take this 连读为 /teɪkðɪs/；offline 重音在第二音节 /ˌɔfˈlaɪn/；set up 短语动词整体重读。",
+      "chunks": [
+        "Let's take this offline",
+        "and set up a smaller meeting."
+      ],
+      "keyPhrases": [
+        "take this offline · 会后单独聊"
+      ]
+    },
+    {
+      "id": "work_followup_09",
+      "level": "WORK",
+      "titleZh": "会议跟进 · 群里发链接",
+      "englishText": "I'll share the link in our group chat after the call.",
+      "chineseMeaning": "通话结束后，我会把链接发到我们的群里。",
+      "ipaUs": "/aɪl ʃɛr ðə lɪŋk ɪn ˈaʊɚ ɡrup tʃæt ˈæftɚ ðə kɔl/",
+      "ipaUk": "/aɪl ʃeə ðə lɪŋk ɪn ˈaʊə ɡruːp tʃæt ˈɑːftə ðə kɔːl/",
+      "focusHintZh": "share the 连读为 /ʃɛrðə/；group chat 两个词重音都在前；after the call 降调收尾。",
+      "chunks": [
+        "I'll share the link",
+        "in our group chat",
+        "after the call."
+      ],
+      "keyPhrases": [
+        "group chat · 群聊"
+      ]
+    },
+    {
+      "id": "work_time_01",
+      "level": "WORK",
+      "titleZh": "请假协调 · 周五请一天假",
+      "englishText": "I'd like to take a day off on Friday. Is that okay?",
+      "chineseMeaning": "我想周五请一天假，可以吗？",
+      "ipaUs": "/aɪd laɪk tu teɪk ə deɪ ɔf ɑn ˈfraɪdeɪ ɪz ðæt oˈkeɪ/",
+      "ipaUk": "/aɪd laɪk tuː teɪk ə deɪ ɒf ɒn ˈfraɪdeɪ ɪz ðæt ˌəʊˈkeɪ/",
+      "focusHintZh": "I'd like to 连读为 /aɪdlaɪktə/；day off 连读 /deɪˈɔf/；句尾 Is that okay? 上扬表请求。",
+      "chunks": [
+        "I'd like to take a day off",
+        "on Friday.",
+        "Is that okay?"
+      ],
+      "keyPhrases": [
+        "take a day off · 请一天假"
+      ]
+    },
+    {
+      "id": "work_time_02",
+      "level": "WORK",
+      "titleZh": "请假协调 · 明早看医生晚点到",
+      "englishText": "I have a doctor's appointment tomorrow morning, so I'll come in late.",
+      "chineseMeaning": "明天早上我有个医生预约，所以会晚一点到。",
+      "ipaUs": "/aɪ hæv ə ˈdɑktɚz əˈpɔɪntmənt təˈmɑroʊ ˈmɔrnɪŋ soʊ aɪl kʌm ɪn leɪt/",
+      "ipaUk": "/aɪ hæv ə ˈdɒktəz əˈpɔɪntmənt təˈmɒrəʊ ˈmɔːnɪŋ səʊ aɪl kʌm ɪn leɪt/",
+      "focusHintZh": "doctor's appointment 连读为 /ˈdɑktɚzəˈpɔɪntmənt/；tomorrow morning 双重重音；come in late 降调收尾。",
+      "chunks": [
+        "I have a doctor's appointment",
+        "tomorrow morning,",
+        "so I'll come in late."
+      ],
+      "keyPhrases": [
+        "doctor's appointment · 医生预约",
+        "come in late · 晚点到"
+      ]
+    },
+    {
+      "id": "work_time_03",
+      "level": "WORK",
+      "titleZh": "请假协调 · 会议挪到周四下午",
+      "englishText": "Could we move our meeting to Thursday afternoon?",
+      "chineseMeaning": "能把我们的会议挪到周四下午吗？",
+      "ipaUs": "/kʊd wi muv ˈaʊɚ ˈmitɪŋ tu ˈθɝzdeɪ ˌæftɚˈnun/",
+      "ipaUk": "/kʊd wiː muːv ˈaʊə ˈmiːtɪŋ tuː ˈθɜːzdeɪ ˌɑːftəˈnuːn/",
+      "focusHintZh": "move our 连读为 /muːvˈaʊə/；Thursday 注意 /θ/ 咬舌尖；afternoon 重音在最后一音节。",
+      "chunks": [
+        "Could we move our meeting",
+        "to Thursday afternoon?"
+      ],
+      "keyPhrases": [
+        "move ... to · 把……挪到"
+      ]
+    },
+    {
+      "id": "work_time_04",
+      "level": "WORK",
+      "titleZh": "请假协调 · 时间冲突改三点",
+      "englishText": "I'm sorry, I have a conflict at that time. How about 3 pm instead?",
+      "chineseMeaning": "不好意思，那个时间我有冲突。改成下午三点如何？",
+      "ipaUs": "/aɪm ˈsɑri aɪ hæv ə ˈkɑnflɪkt æt ðæt taɪm haʊ əˈbaʊt ˈθri pi ˈɛm ɪnˈstɛd/",
+      "ipaUk": "/aɪm ˈsɒri aɪ hæv ə ˈkɒnflɪkt æt ðæt taɪm haʊ əˈbaʊt ˈθriː piː ˈem ɪnˈsted/",
+      "focusHintZh": "conflict 作名词重音在第一音节 /ˈkɑnflɪkt/；How about 连读为 /haʊəˈbaʊt/；instead 重音在第二音节收尾。",
+      "chunks": [
+        "I'm sorry, I have a conflict at that time.",
+        "How about 3 pm instead?"
+      ],
+      "keyPhrases": [
+        "have a conflict · 有时间冲突",
+        "How about ... instead · 改成……如何"
+      ]
+    },
+    {
+      "id": "work_time_05",
+      "level": "WORK",
+      "titleZh": "请假协调 · 提早走接孩子",
+      "englishText": "I need to leave early today to pick up my kid from school.",
+      "chineseMeaning": "今天我需要提早一点走，去学校接孩子。",
+      "ipaUs": "/aɪ nid tu liv ˈɝli təˈdeɪ tu pɪk ʌp maɪ kɪd frəm skul/",
+      "ipaUk": "/aɪ niːd tuː liːv ˈɜːli təˈdeɪ tuː pɪk ʌp maɪ kɪd frəm skuːl/",
+      "focusHintZh": "leave early 连读为 /liːvˈɝli/；pick up 短语动词整体重读；from school 连读为 /frəmskuːl/。",
+      "chunks": [
+        "I need to leave early today",
+        "to pick up my kid",
+        "from school."
+      ],
+      "keyPhrases": [
+        "leave early · 提前离开",
+        "pick up · 接（人）"
+      ]
+    },
+    {
+      "id": "work_time_06",
+      "level": "WORK",
+      "titleZh": "请假协调 · 下周休假有人接手",
+      "englishText": "I'll be on vacation next week, and Lily will cover my tasks.",
+      "chineseMeaning": "下周我休假，Lily 会接手我的任务。",
+      "ipaUs": "/aɪl bi ɑn veˈkeɪʃən nɛkst wik ənd ˈlɪli wɪl ˈkʌvɚ maɪ tæsks/",
+      "ipaUk": "/aɪl biː ɒn vəˈkeɪʃən nekst wiːk ənd ˈlɪli wɪl ˈkʌvə maɪ tɑːsks/",
+      "focusHintZh": "on vacation 连读为 /ɑnveˈkeɪʃən/；vacation 重音在第二音节；cover my 连读顺滑。",
+      "chunks": [
+        "I'll be on vacation next week,",
+        "and Lily will cover my tasks."
+      ],
+      "keyPhrases": [
+        "be on vacation · 休假",
+        "cover my tasks · 接手我的任务"
+      ]
+    },
+    {
+      "id": "work_time_07",
+      "level": "WORK",
+      "titleZh": "请假协调 · 明天上午你方便吗",
+      "englishText": "Would tomorrow morning work for you? I'm free after 10.",
+      "chineseMeaning": "明天上午你方便吗？我十点以后都有空。",
+      "ipaUs": "/wʊd təˈmɑroʊ ˈmɔrnɪŋ wɝk fɚ jə aɪm fri ˈæftɚ tɛn/",
+      "ipaUk": "/wʊd təˈmɒrəʊ ˈmɔːnɪŋ wɜːk fə juː aɪm friː ˈɑːftə ten/",
+      "focusHintZh": "work for you 连读为 /wɝkfɚjə/；free after 连读为 /friˈæftɚ/；10 读 /tɛn/ 并重读。",
+      "chunks": [
+        "Would tomorrow morning work for you?",
+        "I'm free after 10."
+      ],
+      "keyPhrases": [
+        "Would ... work for you · ……你方便吗"
+      ]
+    },
+    {
+      "id": "work_time_08",
+      "level": "WORK",
+      "titleZh": "请假协调 · 临时改一对一时间",
+      "englishText": "Sorry for the short notice, but I need to reschedule our 1-on-1.",
+      "chineseMeaning": "抱歉这么临时通知，我们的 1-on-1 需要改个时间。",
+      "ipaUs": "/ˈsɑri fɚ ðə ʃɔrt ˈnoʊtɪs bət aɪ nid tu riˈskɛdʒul ˈaʊɚ wʌn ɑn wʌn/",
+      "ipaUk": "/ˈsɒri fə ðə ʃɔːt ˈnəʊtɪs bʌt aɪ niːd tuː riːˈʃedjuːl ˈaʊə wʌn ɒn wʌn/",
+      "focusHintZh": "short notice 中 /t/ 对 /n/ 失爆；reschedule 美音 /riˈskɛdʒul/、英音 /riːˈʃedjuːl/；1-on-1 读 /ˌwʌn ɑn ˈwʌn/。",
+      "chunks": [
+        "Sorry for the short notice,",
+        "but I need to reschedule",
+        "our 1-on-1."
+      ],
+      "keyPhrases": [
+        "short notice · 临时通知",
+        "reschedule · 改期"
+      ]
+    },
+    {
+      "id": "work_time_09",
+      "level": "WORK",
+      "titleZh": "请假协调 · 找双方都合适的时间",
+      "englishText": "Let's find a time that works for both of us this week.",
+      "chineseMeaning": "这周我们找个双方都方便的时间吧。",
+      "ipaUs": "/lɛts faɪnd ə taɪm ðæt wɝks fɔr boʊθ əv ʌs ðɪs wik/",
+      "ipaUk": "/lɛts faɪnd ə taɪm ðæt wɜːks fɔː bəʊθ əv ʌs ðɪs wiːk/",
+      "focusHintZh": "find a 连读为 /faɪndə/；both of us 连读为 /boʊθəvʌs/；this week 降调收尾。",
+      "chunks": [
+        "Let's find a time",
+        "that works for both of us",
+        "this week."
+      ],
+      "keyPhrases": [
+        "find a time that works · 找个双方都合适的时间"
+      ]
+    },
+    {
       "id": "ielts_work_background",
       "level": "IELTS",
       "titleZh": "Part 1 · 职业与工作年限",
@@ -475,6 +1452,20 @@
       "starterHints": [
         "I'd like to talk about a mobile feature I built recently that made a daily workflow much more reliable.",
         "The biggest challenge was handling edge cases cleanly, and I'm proud of how straightforward the final design turned out."
+      ]
+    },
+    {
+      "id": "work_meeting",
+      "titleZh": "需求确认与会议跟进",
+      "subtitleZh": "确认需求、听不懂时求救、会后跟进闭环",
+      "roleDescription": "A friendly project manager in a weekly team meeting with a new team member whose English is at A2-B1 level. Keep questions short and concrete, confirm requirements by restating them in simple words, and when the learner does not understand something, model polite clarification phrases. End every turn with exactly one short follow-up question about the task, a requirement detail, or the next step.",
+      "openingLineEn": "Thanks for joining our weekly sync. Let's warm up simply: could you tell me in one or two sentences what you think this week's task is about?",
+      "openingLineZh": "感谢参加我们的周会。先热个身：你能用一两句话说一下你认为本周任务是做什么的吗？",
+      "difficultyLabel": "工作表达",
+      "starterHints": [
+        "Just to confirm, do you want the button on the home page or the settings page?",
+        "Sorry, I didn't catch that. Could you say it again, please?",
+        "I'll send the meeting notes to everyone this afternoon."
       ]
     }
   ]
