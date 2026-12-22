@@ -67,9 +67,9 @@ class EarTrainingPlayerBarTest {
     }
 
     @Test
-    fun playerBarTitle_formatsCategoryAndTitleAndFallbacks() {
+    fun playerBarTitle_usesPhraseTitleWithLevelAndEmptyFallbacks() {
         assertEquals(
-            "工作表达 · 礼貌插话",
+            "礼貌插话",
             earTrainingPlayerBarTitle(EarTrainingState(playlist = samplePhrases, currentIndex = 0))
         )
         assertEquals(

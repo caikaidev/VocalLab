@@ -29,7 +29,10 @@ data class EarTrainingCheckpointSummary(
 
 data class EarTrainingPrimaryControlState(
     val action: EarTrainingPrimaryAction,
-    val title: String,
+    /** Short action verb shown on the first line, e.g. "暂停播放". */
+    val headline: String,
+    /** Playlist context shown on its own line, e.g. "全部句集 · 第 1/25 句". */
+    val detail: String?,
     val subtitle: String,
     val badgeText: String?,
     val progressFraction: Float,
@@ -38,7 +41,10 @@ data class EarTrainingPrimaryControlState(
     val enabled: Boolean,
     val hasCheckpoint: Boolean,
     val needsCheckpointRestore: Boolean
-)
+) {
+    val title: String
+        get() = listOfNotNull(headline, detail).joinToString(" · ")
+}
 
 data class EarTrainingQuickResumeEntryState(
     val visible: Boolean,
@@ -104,6 +110,9 @@ fun resolveValidEarTrainingCheckpoint(
     )
 }
 
+private fun playlistPositionDetail(categoryLabel: String, state: EarTrainingState): String =
+    "$categoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句"
+
 private fun playingBadgeText(phase: EarTrainingPhase): String = when (phase) {
     EarTrainingPhase.LOADING_TTS -> "加载中"
     EarTrainingPhase.FOLLOW_PAUSE -> "跟读停顿"
@@ -131,14 +140,10 @@ fun resolveEarTrainingPrimaryControlState(
 
     if (state.isPlaying) {
         val hasPhrases = state.totalCount > 0
-        val title = if (hasPhrases) {
-            "暂停播放 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句"
-        } else {
-            "暂停播放"
-        }
         return EarTrainingPrimaryControlState(
             action = EarTrainingPrimaryAction.PAUSE,
-            title = title,
+            headline = "暂停播放",
+            detail = if (hasPhrases) playlistPositionDetail(stateCategoryLabel, state) else null,
             subtitle = playingSubtitleText(state.phase),
             badgeText = playingBadgeText(state.phase),
             progressFraction = earTrainingCheckpointProgress(state.currentIndex, state.totalCount),
@@ -152,14 +157,10 @@ fun resolveEarTrainingPrimaryControlState(
 
     if (state.isPaused) {
         val hasPhrases = state.totalCount > 0
-        val title = if (hasPhrases) {
-            "继续播放 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句"
-        } else {
-            "继续播放"
-        }
         return EarTrainingPrimaryControlState(
             action = EarTrainingPrimaryAction.RESUME_PAUSED,
-            title = title,
+            headline = "继续播放",
+            detail = if (hasPhrases) playlistPositionDetail(stateCategoryLabel, state) else null,
             subtitle = "已暂停 · 点击继续当前句",
             badgeText = "已暂停",
             progressFraction = earTrainingCheckpointProgress(state.currentIndex, state.totalCount),
@@ -175,7 +176,8 @@ fun resolveEarTrainingPrimaryControlState(
         if (state.hasResumableCheckpoint && state.totalCount > 0) {
             return EarTrainingPrimaryControlState(
                 action = EarTrainingPrimaryAction.RESUME_CHECKPOINT,
-                title = "继续上次 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+                headline = "继续上次",
+                detail = playlistPositionDetail(stateCategoryLabel, state),
                 subtitle = if (state.shuffleEnabled) {
                     "随机听单 · 一键从上次断点开始播放"
                 } else {
@@ -196,7 +198,8 @@ fun resolveEarTrainingPrimaryControlState(
             if (summary != null) {
                 return EarTrainingPrimaryControlState(
                     action = EarTrainingPrimaryAction.RESUME_CHECKPOINT,
-                    title = "继续上次 · ${summary.categoryLabel} · 第 ${summary.displayIndex}/${summary.totalCount} 句",
+                    headline = "继续上次",
+                    detail = "${summary.categoryLabel} · 第 ${summary.displayIndex}/${summary.totalCount} 句",
                     subtitle = if (summary.shuffleEnabled) {
                         "随机听单 · 一键从上次断点开始播放"
                     } else {
@@ -214,7 +217,8 @@ fun resolveEarTrainingPrimaryControlState(
         } else if (state.totalCount > 0) {
             return EarTrainingPrimaryControlState(
                 action = EarTrainingPrimaryAction.RESUME_CHECKPOINT,
-                title = "继续上次 · $stateCategoryLabel · 第 ${state.displayIndex}/${state.totalCount} 句",
+                headline = "继续上次",
+                detail = playlistPositionDetail(stateCategoryLabel, state),
                 subtitle = if (state.shuffleEnabled) {
                     "随机听单 · 一键从当前句开始播放"
                 } else {
@@ -235,7 +239,8 @@ fun resolveEarTrainingPrimaryControlState(
         val isCompleted = state.status == EarTrainingPlaybackStatus.COMPLETED
         return EarTrainingPrimaryControlState(
             action = EarTrainingPrimaryAction.START_PLAYING,
-            title = "开始磨耳朵 · $stateCategoryLabel · 共 ${state.totalCount} 句",
+            headline = "开始磨耳朵",
+            detail = "$stateCategoryLabel · 共 ${state.totalCount} 句",
             subtitle = if (isCompleted) "本轮已完成 · 点击重新开始" else "一键开始本单磨耳朵",
             badgeText = if (isCompleted) "再来一轮" else "开始",
             progressFraction = 0f,
@@ -249,7 +254,8 @@ fun resolveEarTrainingPrimaryControlState(
 
     return EarTrainingPrimaryControlState(
         action = EarTrainingPrimaryAction.START_PLAYING,
-        title = "开始磨耳朵",
+        headline = "开始磨耳朵",
+        detail = null,
         subtitle = "当前分类暂无可播放句子",
         badgeText = null,
         progressFraction = 0f,
