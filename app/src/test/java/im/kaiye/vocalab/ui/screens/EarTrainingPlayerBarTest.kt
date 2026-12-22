@@ -67,9 +67,9 @@ class EarTrainingPlayerBarTest {
     }
 
     @Test
-    fun playerBarTitle_formatsCategoryAndTitleAndFallbacks() {
+    fun playerBarTitle_usesPhraseTitleWithLevelAndEmptyFallbacks() {
         assertEquals(
-            "工作表达 · 礼貌插话",
+            "礼貌插话",
             earTrainingPlayerBarTitle(EarTrainingState(playlist = samplePhrases, currentIndex = 0))
         )
         assertEquals(
@@ -144,6 +144,14 @@ class EarTrainingPlayerBarTest {
                 )
             )
         )
+    }
+
+    @Test
+    fun miniPlayer_joinsBottomBarOnlyWhilePlayingOrPaused() {
+        val shown = EarTrainingPlaybackStatus.entries.filter {
+            earTrainingShowsMiniPlayer(EarTrainingState(playlist = samplePhrases, status = it))
+        }
+        assertEquals(listOf(EarTrainingPlaybackStatus.PLAYING, EarTrainingPlaybackStatus.PAUSED).sorted(), shown.sorted())
     }
 
     @Test

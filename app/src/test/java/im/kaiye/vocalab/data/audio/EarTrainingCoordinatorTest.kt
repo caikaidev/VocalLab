@@ -10,7 +10,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// The coordinator logs skipped phrases via android.util.Log, which plain JVM tests do not provide.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 @OptIn(ExperimentalCoroutinesApi::class)
 class EarTrainingCoordinatorTest {
 

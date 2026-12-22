@@ -1,5 +1,6 @@
 package im.kaiye.vocalab.ui.screens
 
+import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -124,7 +125,8 @@ fun LiveDialogueScreen(
     val remainingSeconds = (uiState.maxDurationSeconds - uiState.elapsedSeconds).coerceAtLeast(0)
     val nearDurationCap = uiState.status == LiveSessionStatus.ACTIVE && remainingSeconds <= 60
 
-    Column(modifier = modifier.fillMaxSize()) {
+    // Session controls are pinned to the bottom, so the whole page sits above the glass bar.
+    Column(modifier = modifier.fillMaxSize().padding(bottom = LocalGlassBottomInset.current)) {
         // Translucent optical top header
         Surface(
             color = LocalOpticalSurfaceTokens.current.glassFill,

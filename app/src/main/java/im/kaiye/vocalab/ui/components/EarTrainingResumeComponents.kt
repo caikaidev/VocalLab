@@ -102,11 +102,14 @@ fun EarTrainingPrimaryResumeButton(
             .tactilePressScale(interactionSource, pressedScale = 0.98f)
             .testTag("ear_training_primary_resume_button")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -133,50 +136,71 @@ fun EarTrainingPrimaryResumeButton(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = controlState.title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = contentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("ear_training_primary_resume_title")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = controlState.headline,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ear_training_primary_resume_title")
+                        )
+                        controlState.badgeText?.let { badge ->
+                            Surface(
+                                color = if (controlState.isPlaying) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    contentColor.copy(alpha = 0.16f)
+                                },
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (controlState.isPlaying) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        contentColor
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    controlState.detail?.let { detail ->
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("ear_training_primary_resume_detail")
+                        )
+                    }
                     Text(
                         text = controlState.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = contentColor.copy(alpha = if (controlState.enabled) 0.84f else 0.72f),
+                        color = contentColor.copy(alpha = if (controlState.enabled) 0.78f else 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("ear_training_primary_resume_subtitle")
                     )
                 }
-
-                controlState.badgeText?.let { badge ->
-                    Surface(
-                        color = if (controlState.isPlaying) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        } else {
-                            contentColor.copy(alpha = 0.16f)
-                        },
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (controlState.isPlaying) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                contentColor
-                            },
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
             }
 
             if (controlState.showProgress) {
+                // Inset inside the card padding so the rounded track never meets the clipped corners.
                 LinearProgressIndicator(
                     progress = { controlState.progressFraction },
                     color = if (controlState.isPlaying) {
@@ -185,7 +209,7 @@ fun EarTrainingPrimaryResumeButton(
                         contentColor.copy(alpha = 0.92f)
                     },
                     trackColor = if (controlState.isPlaying) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     } else {
                         contentColor.copy(alpha = 0.24f)
                     },
@@ -194,7 +218,7 @@ fun EarTrainingPrimaryResumeButton(
                     drawStopIndicator = {},
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(4.dp)
                         .testTag("ear_training_primary_resume_progress")
                 )
             }
