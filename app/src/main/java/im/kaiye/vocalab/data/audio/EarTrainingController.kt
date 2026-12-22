@@ -1001,7 +1001,12 @@ class AndroidEarTrainingSpeechBackend(
     ) {
         val completion = CompletableDeferred<Boolean>()
         var mediaPlayer: MediaPlayer? = null
+        var tempFile: java.io.File? = null
         try {
+            val cacheFile = java.io.File.createTempFile("vocalab_ear_", ".audio", appContext.cacheDir)
+            cacheFile.writeBytes(audioBytes)
+            tempFile = cacheFile
+
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -1009,7 +1014,7 @@ class AndroidEarTrainingSpeechBackend(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(ByteArrayMediaDataSource(audioBytes))
+                setDataSource(cacheFile.absolutePath)
                 setOnCompletionListener { completion.complete(true) }
                 setOnErrorListener { _, what, extra ->
                     Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
@@ -1055,6 +1060,7 @@ class AndroidEarTrainingSpeechBackend(
             if (activeMediaPlayer === mediaPlayer) {
                 activeMediaPlayer = null
             }
+            runCatching { tempFile?.delete() }
         }
     }
 

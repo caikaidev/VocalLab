@@ -76,6 +76,7 @@ import im.kaiye.vocalab.ui.components.colorFor
 import im.kaiye.vocalab.ui.components.computeIntelligibility
 import im.kaiye.vocalab.ui.components.containerColorFor
 import im.kaiye.vocalab.ui.components.isCfTranscribeSession
+import im.kaiye.vocalab.ui.components.isDailyPassageSession
 import im.kaiye.vocalab.ui.components.isLocalShadowing
 import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
@@ -351,10 +352,19 @@ private fun PracticeHistoryCard(
 ) {
     val semantic = LocalSemanticScoreColors.current
     val isCfSession = session.isCfTranscribeSession()
+    val isDailyPassage = session.isDailyPassageSession()
     val localOnly = session.isLocalShadowing()
     val band = scoreBand(session.overallScore)
-    val bg = if (localOnly) MaterialTheme.colorScheme.surfaceVariant else semantic.containerColorFor(band.tier)
-    val fg = if (localOnly) MaterialTheme.colorScheme.onSurfaceVariant else semantic.colorFor(band.tier)
+    val bg = when {
+        localOnly -> MaterialTheme.colorScheme.surfaceVariant
+        isDailyPassage -> MaterialTheme.colorScheme.primaryContainer
+        else -> semantic.containerColorFor(band.tier)
+    }
+    val fg = when {
+        localOnly -> MaterialTheme.colorScheme.onSurfaceVariant
+        isDailyPassage -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> semantic.colorFor(band.tier)
+    }
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
 
     Card(
@@ -382,7 +392,7 @@ private fun PracticeHistoryCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (localOnly) "—" else if (isCfSession) "${session.overallScore}%" else "${session.overallScore}",
+                        text = if (localOnly) "—" else if (isCfSession || isDailyPassage) "${session.overallScore}%" else "${session.overallScore}",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
@@ -409,6 +419,7 @@ private fun PracticeHistoryCard(
                     )
                     Surface(
                         color = when {
+                            isDailyPassage -> MaterialTheme.colorScheme.primaryContainer
                             isCfSession -> MaterialTheme.colorScheme.tertiaryContainer
                             session.mode == TYPING_MODE -> MaterialTheme.colorScheme.secondaryContainer
                             else -> MaterialTheme.colorScheme.surfaceContainer
@@ -416,6 +427,7 @@ private fun PracticeHistoryCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         val badgeText = when {
+                            isDailyPassage -> "每日精听"
                             localOnly -> "未评分"
                             isCfSession -> "CF 识别"
                             session.mode == TYPING_MODE -> "打字"
@@ -426,6 +438,7 @@ private fun PracticeHistoryCard(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
+                                isDailyPassage -> MaterialTheme.colorScheme.onPrimaryContainer
                                 isCfSession -> MaterialTheme.colorScheme.onTertiaryContainer
                                 session.mode == TYPING_MODE -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -479,10 +492,12 @@ private fun PracticeSessionDetailBottomSheet(
     val semantic = LocalSemanticScoreColors.current
     val isTypingSession = session.mode == TYPING_MODE
     val isCfSession = session.isCfTranscribeSession()
+    val isDailyPassage = session.isDailyPassageSession()
     val localOnly = session.isLocalShadowing()
     val overallBand = scoreBand(session.overallScore)
     val dateLabel = remember(session.createdAt) { formatSessionDate(session.createdAt) }
     val modeLabel = when {
+        isDailyPassage -> "每日精听 · 打卡"
         localOnly -> "本地跟读 · 未评分"
         isCfSession -> "临时模式 · CF 识别"
         session.mode == TYPING_MODE -> "打字练习"
@@ -606,6 +621,53 @@ private fun PracticeSessionDetailBottomSheet(
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = semantic.colorFor(overallBand.tier),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (isDailyPassage) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("daily_passage_session_detail_summary")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "每日精听验收打卡",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = session.summaryFeedback.ifBlank { "已完成每日精听打卡" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${session.overallScore}%",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }

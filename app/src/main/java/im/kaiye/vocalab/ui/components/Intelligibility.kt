@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 
 const val INTELLIGIBLE_THRESHOLD = 0.9f
 const val CF_TRANSCRIBE_SESSION_MARKER = "【临时模式 · CF 识别】"
+const val DAILY_PASSAGE_SESSION_MARKER = "【每日精听 · 打卡】"
 
 fun PracticeSession.isCfTranscribeSession(): Boolean =
     mode == "ACCENT" && summaryFeedback.startsWith(CF_TRANSCRIBE_SESSION_MARKER)
@@ -13,8 +14,11 @@ fun PracticeSession.isCfTranscribeSession(): Boolean =
 fun PracticeSession.isLocalShadowing(): Boolean =
     mode == "ACCENT" && summaryFeedback == "【本地跟读 · 未评分】" && overallScore == 0 && transcript.isEmpty()
 
+fun PracticeSession.isDailyPassageSession(): Boolean =
+    mode == "ACCENT" && summaryFeedback.startsWith(DAILY_PASSAGE_SESSION_MARKER)
+
 fun PracticeSession.isGeminiAccentSession(): Boolean =
-    mode == "ACCENT" && !isCfTranscribeSession() && !isLocalShadowing()
+    mode == "ACCENT" && !isCfTranscribeSession() && !isLocalShadowing() && !isDailyPassageSession()
 
 data class IntelligibilityResult(
     val matchedWords: Int,

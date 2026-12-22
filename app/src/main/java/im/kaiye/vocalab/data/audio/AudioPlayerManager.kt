@@ -41,6 +41,16 @@ internal fun isCompressedAudio(bytes: ByteArray, mimeType: String): Boolean {
         return false
     }
     val lowerMime = mimeType.lowercase(Locale.US)
+    // Explicit PCM / WAV MIME types must never fall through to raw-byte MP3 sync sniffing:
+    // 16-bit LE PCM samples around -1..-32 start with 0xFF 0xE0..0xFF and would otherwise
+    // falsely route raw PCM into MediaPlayer.prepare() ("Prepare failed.: status=0x1").
+    if (lowerMime.contains("pcm") ||
+        lowerMime.contains("l16") ||
+        lowerMime.contains("wav") ||
+        lowerMime.contains("wave")
+    ) {
+        return false
+    }
     if (lowerMime.contains("mpeg") ||
         lowerMime.contains("mp3") ||
         lowerMime.contains("ogg") ||
@@ -57,6 +67,14 @@ internal fun isCompressedAudio(bytes: ByteArray, mimeType: String): Boolean {
         bytes[0] == 'I'.code.toByte() &&
         bytes[1] == 'D'.code.toByte() &&
         bytes[2] == '3'.code.toByte()
+    ) {
+        return true
+    }
+    if (bytes.size >= 4 &&
+        bytes[0] == 'O'.code.toByte() &&
+        bytes[1] == 'g'.code.toByte() &&
+        bytes[2] == 'g'.code.toByte() &&
+        bytes[3] == 'S'.code.toByte()
     ) {
         return true
     }
@@ -293,7 +311,14 @@ class AudioPlayerManager(
     ) {
         val completion = CompletableDeferred<Boolean>()
         var mediaPlayer: MediaPlayer? = null
+        var tempFile: java.io.File? = null
         try {
+            // Write compressed bytes to a seekable temp cache file before MediaPlayer.prepare()
+            // so Android's media extractor never hits "Prepare failed.: status=0x1" on custom MediaDataSource.
+            val cacheFile = java.io.File.createTempFile("vocalab_play_", ".audio", appContext.cacheDir)
+            cacheFile.writeBytes(audioBytes)
+            tempFile = cacheFile
+
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -301,7 +326,7 @@ class AudioPlayerManager(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(ByteArrayMediaDataSource(audioBytes))
+                setDataSource(cacheFile.absolutePath)
                 setOnCompletionListener { completion.complete(true) }
                 setOnErrorListener { _, what, extra ->
                     Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
@@ -347,6 +372,7 @@ class AudioPlayerManager(
             if (activeMediaPlayer === mediaPlayer) {
                 activeMediaPlayer = null
             }
+            runCatching { tempFile?.delete() }
         }
     }
 

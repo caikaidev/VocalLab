@@ -1,0 +1,165 @@
+package im.kaiye.vocalab
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.platform.app.InstrumentationRegistry
+import im.kaiye.vocalab.core.AppThemeMode
+import im.kaiye.vocalab.ui.theme.VocaLabTheme
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+
+class DailyPassageVisualVerificationTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun saveScreen(name: String, waitIdle: Boolean = true, delayMs: Long = 350L) {
+        if (waitIdle) rule.waitForIdle()
+        if (delayMs > 0L) Thread.sleep(delayMs)
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val outDir = File(
+            InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null),
+            "vocal-daily-shots"
+        ).apply { mkdirs() }
+        FileOutputStream(File(outDir, "$name.png")).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bitmap.recycle()
+    }
+
+    @Test
+    fun verifyDailyPassageFlowAndKaraokeAnimation() {
+        var darkMode by mutableStateOf(false)
+
+        rule.setContent {
+            val isDark = darkMode
+            DisposableEffect(isDark) {
+                rule.activity.enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                )
+                onDispose {}
+            }
+
+            VocaLabTheme(darkTheme = isDark) {
+                VocaLabAuthenticatedShell(
+                    currentUserId = "daily-passage-visual-test",
+                    userDisplayName = "Visual Test",
+                    userEmail = "visual@vocalab.local",
+                    isAnonymousAccount = false,
+                    onAccountLinked = {},
+                    openEarTrainingTrigger = 0,
+                    themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT,
+                    onSelectThemeMode = {}
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        if (rule.onAllNodesWithTag("public_key_onboarding_dismiss_button").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("public_key_onboarding_dismiss_button").performClick()
+            rule.waitForIdle()
+        }
+
+        // 1. Navigate to Ear Training tab (磨耳朵)
+        rule.onNodeWithTag("nav_tab_ear_training").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("ear_submode_switcher").assertIsDisplayed()
+        saveScreen("01-ear-training-switcher")
+
+        // 2. Switch to Daily Passage (每日精听) -> Step 1 Blind Listen
+        rule.onNodeWithTag("ear_submode_daily_passage").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_passage_hero_card").assertIsDisplayed()
+        rule.onNodeWithTag("daily_blind_stage_card").performScrollTo().assertIsDisplayed()
+        saveScreen("02-daily-blind-listen")
+
+        // 3. Open Passage Library sheet & verify built-in 10 passages
+        rule.onNodeWithTag("daily_passage_library_button").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_passage_library_sheet").assertIsDisplayed()
+        saveScreen("03-daily-passage-library")
+        // Select a rich work passage for karaoke demo
+        rule.onNodeWithTag("daily_lib_item_work_standup_sprint").performClick()
+        rule.waitForIdle()
+
+        // 4. Advance to Step 2: Text Compare + live 60fps Karaoke capsule playback!
+        rule.onNodeWithTag("daily_step_text_compare").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_speed_0_8x").performScrollTo().performClick()
+        rule.onNodeWithTag("daily_loop_sentence_chip").performScrollTo().performClick()
+        // Scroll karaoke_sentence_1 into view BEFORE starting playback so player + sentence 0 are both visible!
+        rule.onNodeWithTag("karaoke_sentence_1").performScrollTo()
+        rule.waitForIdle()
+
+        // Start playback and capture live 60fps Karaoke capsule gliding across Line 1 -> Line 2 -> Line 3!
+        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        saveScreen("04-karaoke-08x-line1", waitIdle = false, delayMs = 900L)
+        saveScreen("05-karaoke-08x-line2-wrap", waitIdle = false, delayMs = 1500L)
+
+        // Switch speed live to 1.2x while playing (zero waitForIdle so motion stays continuous in video!)
+        rule.onNodeWithTag("daily_speed_1_2x").performClick()
+        saveScreen("06-karaoke-12x-sentence-loop", waitIdle = false, delayMs = 1200L)
+
+        // Pause playback and scroll down to inspect Chinese summary + key phrases
+        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_summary_keyphrases_card").performScrollTo().assertIsDisplayed()
+        saveScreen("07-daily-summary-keyphrases")
+
+        // 5. Step 3: Shadowing Read + Recorder panel (recorder is right at top of Step 3!)
+        rule.onNodeWithTag("daily_step_shadow_read").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_shadow_stage_card").performScrollTo().assertIsDisplayed()
+        saveScreen("08-daily-shadow-step")
+
+        // 6. Step 4: Retell & Check-in
+        rule.onNodeWithTag("daily_step_retell_checkin").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_retell_stage_card").performScrollTo().assertIsDisplayed()
+        saveScreen("09-daily-retell-stage")
+
+        rule.onNodeWithTag("daily_comprehension_95").performScrollTo().performClick()
+        rule.onNodeWithTag("daily_complete_checkin_button").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_passage_hero_card").performScrollTo()
+        saveScreen("10-daily-checked-in")
+
+        // 7. Dark Mode Karaoke verification (live mid-sentence capsule!)
+        rule.onNodeWithTag("daily_step_text_compare").performScrollTo().performClick()
+        rule.runOnUiThread { darkMode = true }
+        rule.onNodeWithTag("karaoke_sentence_1").performScrollTo()
+        rule.waitForIdle()
+        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        saveScreen("11-daily-karaoke-dark", waitIdle = false, delayMs = 1400L)
+        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        rule.waitForIdle()
+    }
+}

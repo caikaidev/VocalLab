@@ -132,6 +132,7 @@ import im.kaiye.vocalab.data.audio.SessionAudioStore
 import im.kaiye.vocalab.data.firestore.UsageLogRuntime
 import im.kaiye.vocalab.data.firestore.VocaLabRepository
 import im.kaiye.vocalab.data.model.CurriculumCatalog
+import im.kaiye.vocalab.data.model.DailyPassageCatalog
 import im.kaiye.vocalab.ui.MainTab
 import im.kaiye.vocalab.ui.MainTabPage
 import im.kaiye.vocalab.ui.VocaLabViewModel
@@ -308,6 +309,7 @@ internal fun VocaLabAuthenticatedShell(
 
     remember(appContext) {
         CurriculumCatalog.load(appContext)
+        DailyPassageCatalog.load(appContext)
         true
     }
 

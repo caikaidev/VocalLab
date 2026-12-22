@@ -10,6 +10,8 @@ import im.kaiye.vocalab.core.AccuracyDrillStore
 import im.kaiye.vocalab.core.AiRouteMode
 import im.kaiye.vocalab.core.ApiConnectionState
 import im.kaiye.vocalab.core.ApiKeyStore
+import im.kaiye.vocalab.core.DailyPassageStore
+import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
 import im.kaiye.vocalab.core.FluencyDrillStore
 import im.kaiye.vocalab.core.GptLiveConfig
 import im.kaiye.vocalab.core.ImportedPhraseStore
@@ -56,10 +58,15 @@ import im.kaiye.vocalab.data.ai.SynthesizedSpeech
 import im.kaiye.vocalab.data.ai.WordLookupResult
 import im.kaiye.vocalab.data.ai.isLiveRouteSupported
 import im.kaiye.vocalab.data.audio.ACCENT_MAX_RECORD_SECONDS
+import im.kaiye.vocalab.data.audio.AndroidDailyPassageSpeechBackend
 import im.kaiye.vocalab.data.audio.AudioPlayerManager
 import im.kaiye.vocalab.data.audio.AudioRecorderManager
 import im.kaiye.vocalab.data.audio.CachedAudioEntry
 import im.kaiye.vocalab.data.audio.DIALOGUE_MAX_RECORD_SECONDS
+import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
+import im.kaiye.vocalab.data.audio.DailyPassagePlaybackCoordinator
+import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.DailyPassageUiState
 import im.kaiye.vocalab.data.audio.EarTrainingCategory
 import im.kaiye.vocalab.data.audio.EarTrainingCheckpoint
 import im.kaiye.vocalab.data.audio.EarTrainingPlaybackService
@@ -68,13 +75,17 @@ import im.kaiye.vocalab.data.audio.EarTrainingPreloadState
 import im.kaiye.vocalab.data.audio.EarTrainingPreloader
 import im.kaiye.vocalab.data.audio.EarTrainingRuntime
 import im.kaiye.vocalab.data.audio.EarTrainingState
+import im.kaiye.vocalab.data.audio.IntensiveListeningStep
 import im.kaiye.vocalab.data.audio.SessionAudioStore
+import im.kaiye.vocalab.data.audio.SpeechPlaybackFocus
 import im.kaiye.vocalab.data.audio.buildEarTrainingPlaylist
 import im.kaiye.vocalab.data.audio.ttsSpeechCacheKey
 import im.kaiye.vocalab.data.firestore.UsageLogRecorder
 import im.kaiye.vocalab.data.firestore.VocaLabRepository
 import im.kaiye.vocalab.data.model.AccentType
 import im.kaiye.vocalab.data.model.CurriculumCatalog
+import im.kaiye.vocalab.data.model.DailyPassage
+import im.kaiye.vocalab.data.model.DailyPassageCatalog
 import im.kaiye.vocalab.data.model.DialogueScenario
 import im.kaiye.vocalab.data.model.DialogueTurn
 import im.kaiye.vocalab.data.model.PhraseLevel
@@ -90,11 +101,13 @@ import im.kaiye.vocalab.data.model.UsageOperation
 import im.kaiye.vocalab.data.model.UserSettings
 import im.kaiye.vocalab.data.model.WordFeedback
 import im.kaiye.vocalab.data.model.WordRating
+import im.kaiye.vocalab.data.model.recommendDailyPassage
 import im.kaiye.vocalab.ui.components.AccuracyDrillItem
 import im.kaiye.vocalab.ui.components.AccuracyDrillSession
 import im.kaiye.vocalab.ui.components.AccuracyDrillStage
 import im.kaiye.vocalab.ui.components.ArchiveStatsSummary
 import im.kaiye.vocalab.ui.components.CF_TRANSCRIBE_SESSION_MARKER
+import im.kaiye.vocalab.ui.components.DAILY_PASSAGE_SESSION_MARKER
 import im.kaiye.vocalab.ui.components.EarTrainingPlaybackCommand
 import im.kaiye.vocalab.ui.components.EarTrainingQuickResumeEntryState
 import im.kaiye.vocalab.ui.components.FluencyDrillSession
@@ -168,6 +181,8 @@ const val USER_ACCENT_AUDIO_KEY = "user_accent_recording"
 const val FLUENCY_ENTRY_AUDIO_KEY = "fluency_entry_recording"
 const val FLUENCY_DRILL_TEMP_AUDIO_KEY = "fluency_drill_temp_recording"
 const val ACCURACY_ITEM_LOCAL_AUDIO_KEY = "accuracy_item_local_recording"
+const val DAILY_PASSAGE_SHADOW_AUDIO_KEY = "daily_passage_shadow_recording"
+const val DAILY_PASSAGE_RETELL_AUDIO_KEY = "daily_passage_retell_recording"
 
 fun sessionAudioPlaybackKey(sessionId: String): String = "history_session_$sessionId"
 
@@ -393,6 +408,63 @@ class VocaLabViewModel(
     val earTrainingState: StateFlow<EarTrainingState> = earTrainingCoordinator.state
     val earTrainingCheckpoint: StateFlow<EarTrainingCheckpoint?> = earTrainingStore.checkpoint
     val earTrainingTotalMinutes: StateFlow<Int> = earTrainingStore.totalMinutes
+
+    // Daily Intensive Listening (每日精听 · 归属磨耳朵)
+    private val dailyPassageStore = DailyPassageStore(appContext)
+    val dailyPassageProgress: StateFlow<DailyPassageStoreSnapshot> = dailyPassageStore.snapshot
+    private val _dailyPassages = MutableStateFlow(
+        run {
+            DailyPassageCatalog.load(appContext)
+            DailyPassageCatalog.passages
+        }
+    )
+    val dailyPassages: StateFlow<List<DailyPassage>> = _dailyPassages.asStateFlow()
+
+    private val dailyPassageBackend = AndroidDailyPassageSpeechBackend(
+        context = appContext,
+        ttsCache = ttsAudioCache,
+        aiService = aiService,
+        usageLogRecorder = usageLogRecorder,
+        usageScope = viewModelScope,
+        cfRelayTtsClient = cfRelayTtsClient
+    )
+    private val dailyPassageCoordinator = DailyPassagePlaybackCoordinator(
+        scope = viewModelScope,
+        backend = dailyPassageBackend,
+        onListeningSecondsElapsed = { deltaSec ->
+            earTrainingStore.addListeningSeconds(deltaSec)
+        },
+        onPassagePassCompleted = { passageId, speed ->
+            dailyPassageStore.recordPassCompleted(passageId, speed)
+        },
+        onSentenceChanged = { passageId, sentenceIndex ->
+            dailyPassageStore.updateSentencePosition(passageId, sentenceIndex)
+        }
+    ).apply {
+        focus = SpeechPlaybackFocus.process(appContext)
+    }
+    val dailyPassageState: StateFlow<DailyPassageUiState> = dailyPassageCoordinator.state
+
+    private var dailyShadowWavBytes: ByteArray? = null
+    private var dailyRetellWavBytes: ByteArray? = null
+
+    private val _dailyShadowRecordingActive = MutableStateFlow(false)
+    val dailyShadowRecordingActive: StateFlow<Boolean> = _dailyShadowRecordingActive.asStateFlow()
+
+    private val _dailyHasShadowRecording = MutableStateFlow(false)
+    val dailyHasShadowRecording: StateFlow<Boolean> = _dailyHasShadowRecording.asStateFlow()
+
+    private val _dailyShadowDurationSec = MutableStateFlow(0f)
+    val dailyShadowDurationSec: StateFlow<Float> = _dailyShadowDurationSec.asStateFlow()
+
+    private val _dailyRetellRecordingActive = MutableStateFlow(false)
+    val dailyRetellRecordingActive: StateFlow<Boolean> = _dailyRetellRecordingActive.asStateFlow()
+
+    private val _dailyHasRetellRecording = MutableStateFlow(false)
+    val dailyHasRetellRecording: StateFlow<Boolean> = _dailyHasRetellRecording.asStateFlow()
+
+    private val _dailyRetellDurationSec = MutableStateFlow(0f)
+    val dailyRetellDurationSec: StateFlow<Float> = _dailyRetellDurationSec.asStateFlow()
     val earTrainingQuickResumeEntry: StateFlow<EarTrainingQuickResumeEntryState> =
         observeEarTrainingQuickResumeEntry(
             stateFlow = earTrainingState,
@@ -889,8 +961,10 @@ class VocaLabViewModel(
         viewModelScope.launch {
             userSettings.collect { settings ->
                 EarTrainingRuntime.updateSpeechConfig(appContext, settings)
+                dailyPassageBackend.updateSettings(settings)
             }
         }
+        initializeRecommendedDailyPassage()
         viewModelScope.launch {
             combine(
                 earTrainingState.map { it.category to it.playlist }.distinctUntilChanged(),
@@ -1394,6 +1468,313 @@ class VocaLabViewModel(
             ttsAudioCache.clear()
             _toastMessage.value = "已清除音频缓存"
         }
+    }
+
+    // --- Daily Intensive Listening (每日精听 · 归属磨耳朵) ---
+
+    private fun initializeRecommendedDailyPassage() {
+        val passages = _dailyPassages.value
+        if (passages.isEmpty()) return
+        val recommended = recommendDailyPassage(passages) ?: passages.first()
+        val record = dailyPassageStore.snapshot.value.recordFor(recommended.id)
+        dailyPassageCoordinator.selectPassage(
+            passage = recommended,
+            recommendedPassageId = recommended.id,
+            persistedPasses = record.listenPasses,
+            persistedSentenceIndex = record.lastSentenceIndex,
+            persistedSpeeds = record.speedsUsed,
+            resetStep = true
+        )
+    }
+
+    fun selectDailyPassage(passageId: String) {
+        val passage = _dailyPassages.value.firstOrNull { it.id == passageId } ?: return
+        stopDailyPassageRecordingsIfActive()
+        dailyShadowWavBytes = null
+        dailyRetellWavBytes = null
+        _dailyHasShadowRecording.value = false
+        _dailyShadowDurationSec.value = 0f
+        _dailyHasRetellRecording.value = false
+        _dailyRetellDurationSec.value = 0f
+        val recommended = recommendDailyPassage(_dailyPassages.value)
+        val record = dailyPassageStore.snapshot.value.recordFor(passage.id)
+        dailyPassageCoordinator.selectPassage(
+            passage = passage,
+            recommendedPassageId = recommended?.id,
+            persistedPasses = record.listenPasses,
+            persistedSentenceIndex = record.lastSentenceIndex,
+            persistedSpeeds = record.speedsUsed,
+            resetStep = true
+        )
+    }
+
+    fun setDailyPassageStep(step: IntensiveListeningStep) {
+        if (step != IntensiveListeningStep.SHADOW_READ && _dailyShadowRecordingActive.value) {
+            stopDailyPassageShadowRecording()
+        }
+        if (step != IntensiveListeningStep.RETELL_CHECKIN && _dailyRetellRecordingActive.value) {
+            stopDailyPassageRetellRecording()
+        }
+        dailyPassageCoordinator.setStep(step)
+    }
+
+    fun advanceDailyPassageStep() {
+        val next = dailyPassageState.value.step.next() ?: return
+        setDailyPassageStep(next)
+    }
+
+    fun toggleDailyPassagePlayPause() {
+        stopDailyPassageRecordingsIfActive()
+        player.stop()
+        dailyPassageBackend.updateSettings(userSettings.value)
+        dailyPassageCoordinator.togglePlayPause()
+    }
+
+    fun pauseDailyPassagePlayback() {
+        dailyPassageCoordinator.pause()
+    }
+
+    fun setDailyPassageSpeed(speed: DailyPassageSpeed) {
+        dailyPassageCoordinator.setSpeed(speed)
+    }
+
+    fun setDailyPassageLoopMode(mode: DailyPassageLoopMode) {
+        dailyPassageCoordinator.setLoopMode(mode)
+    }
+
+    fun toggleDailyPassageSentenceLoop() {
+        dailyPassageCoordinator.toggleSentenceLoop()
+    }
+
+    fun toggleDailyPassagePassageLoop() {
+        dailyPassageCoordinator.togglePassageLoop()
+    }
+
+    fun seekDailyPassageSentence(index: Int, autoPlay: Boolean = true) {
+        stopDailyPassageRecordingsIfActive()
+        player.stop()
+        dailyPassageBackend.updateSettings(userSettings.value)
+        dailyPassageCoordinator.seekToSentence(index, autoPlay = autoPlay)
+    }
+
+    fun nextDailyPassageSentence() {
+        dailyPassageCoordinator.nextSentence()
+    }
+
+    fun previousDailyPassageSentence() {
+        dailyPassageCoordinator.previousSentence()
+    }
+
+    fun restartDailyPassage() {
+        stopDailyPassageRecordingsIfActive()
+        player.stop()
+        dailyPassageBackend.updateSettings(userSettings.value)
+        dailyPassageCoordinator.restartPassage(autoPlay = true)
+    }
+
+    fun toggleDailyPassageChineseTranslation() {
+        dailyPassageCoordinator.toggleChineseTranslation()
+    }
+
+    fun toggleDailyPassageBlindPeek() {
+        dailyPassageCoordinator.toggleBlindPeekText()
+    }
+
+    fun toggleDailyPassageRetellPeek() {
+        dailyPassageCoordinator.toggleRetellPeekText()
+    }
+
+    fun setDailyPassageShadowSentenceOnly(sentenceOnly: Boolean) {
+        dailyPassageCoordinator.setShadowSentenceOnly(sentenceOnly)
+    }
+
+    fun setDailyPassageComprehension(percent: Int) {
+        dailyPassageCoordinator.setComprehensionPercent(percent)
+    }
+
+    fun playDailyPassageKeyPhrase(phrase: String) {
+        if (phrase.isBlank()) return
+        dailyPassageCoordinator.pause()
+        playSpeech(
+            audioKey = "daily_kp_${phrase.lowercase(Locale.ROOT)}",
+            text = phrase,
+            label = "每日精听词组 · $phrase"
+        )
+    }
+
+    fun toggleDailyPassageShadowRecording() {
+        if (_dailyShadowRecordingActive.value) {
+            stopDailyPassageShadowRecording()
+            return
+        }
+        if (_accentRecordingActive.value || _dialogueRecordingActive.value || _drillRecordingActive.value || _dailyRetellRecordingActive.value) {
+            return
+        }
+        dailyPassageCoordinator.pause()
+        player.stop()
+        val started = recorder.startRecording(
+            scope = viewModelScope,
+            maxDurationSeconds = DIALOGUE_MAX_RECORD_SECONDS,
+            onMaxDurationReached = { stopDailyPassageShadowRecording() },
+            onError = { msg ->
+                _dailyShadowRecordingActive.value = false
+                _toastMessage.value = msg
+            }
+        )
+        _dailyShadowRecordingActive.value = started
+    }
+
+    private fun stopDailyPassageShadowRecording() {
+        if (!_dailyShadowRecordingActive.value) return
+        _dailyShadowRecordingActive.value = false
+        viewModelScope.launch {
+            val recorded = recorder.stopRecording()
+            if (recorded == null) {
+                _toastMessage.value = "录音太短，请再跟读一次。"
+                return@launch
+            }
+            dailyShadowWavBytes = recorded.wavBytes
+            _dailyHasShadowRecording.value = true
+            _dailyShadowDurationSec.value = recorded.durationSeconds.toFloat()
+        }
+    }
+
+    fun playDailyPassageShadowRecording() {
+        if (playingAudioKey.value == DAILY_PASSAGE_SHADOW_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        val wav = dailyShadowWavBytes
+        if (wav == null || wav.isEmpty()) {
+            _toastMessage.value = "还没有跟读录音，先录一段吧。"
+            return
+        }
+        dailyPassageCoordinator.pause()
+        player.playPcmOrWav(
+            scope = viewModelScope,
+            key = DAILY_PASSAGE_SHADOW_AUDIO_KEY,
+            audioBytes = wav,
+            mimeType = "audio/wav",
+            slowMode = false,
+            onError = { msg -> _toastMessage.value = msg }
+        )
+    }
+
+    fun toggleDailyPassageRetellRecording() {
+        if (_dailyRetellRecordingActive.value) {
+            stopDailyPassageRetellRecording()
+            return
+        }
+        if (_accentRecordingActive.value || _dialogueRecordingActive.value || _drillRecordingActive.value || _dailyShadowRecordingActive.value) {
+            return
+        }
+        dailyPassageCoordinator.pause()
+        player.stop()
+        val started = recorder.startRecording(
+            scope = viewModelScope,
+            maxDurationSeconds = DIALOGUE_MAX_RECORD_SECONDS,
+            onMaxDurationReached = { stopDailyPassageRetellRecording() },
+            onError = { msg ->
+                _dailyRetellRecordingActive.value = false
+                _toastMessage.value = msg
+            }
+        )
+        _dailyRetellRecordingActive.value = started
+    }
+
+    private fun stopDailyPassageRetellRecording() {
+        if (!_dailyRetellRecordingActive.value) return
+        _dailyRetellRecordingActive.value = false
+        viewModelScope.launch {
+            val recorded = recorder.stopRecording()
+            if (recorded == null) {
+                _toastMessage.value = "复述录音太短，请再试一次。"
+                return@launch
+            }
+            dailyRetellWavBytes = recorded.wavBytes
+            _dailyHasRetellRecording.value = true
+            _dailyRetellDurationSec.value = recorded.durationSeconds.toFloat()
+        }
+    }
+
+    fun playDailyPassageRetellRecording() {
+        if (playingAudioKey.value == DAILY_PASSAGE_RETELL_AUDIO_KEY) {
+            player.stop()
+            return
+        }
+        val wav = dailyRetellWavBytes
+        if (wav == null || wav.isEmpty()) {
+            _toastMessage.value = "还没有复述录音，先开口复述一遍吧。"
+            return
+        }
+        dailyPassageCoordinator.pause()
+        player.playPcmOrWav(
+            scope = viewModelScope,
+            key = DAILY_PASSAGE_RETELL_AUDIO_KEY,
+            audioBytes = wav,
+            mimeType = "audio/wav",
+            slowMode = false,
+            onError = { msg -> _toastMessage.value = msg }
+        )
+    }
+
+    private fun stopDailyPassageRecordingsIfActive() {
+        if (_dailyShadowRecordingActive.value) {
+            _dailyShadowRecordingActive.value = false
+            recorder.cancelRecording()
+        }
+        if (_dailyRetellRecordingActive.value) {
+            _dailyRetellRecordingActive.value = false
+            recorder.cancelRecording()
+        }
+    }
+
+    fun completeDailyPassageCheckIn() {
+        val state = dailyPassageState.value
+        val passage = state.passage ?: return
+        stopDailyPassageRecordingsIfActive()
+        dailyPassageCoordinator.pause()
+
+        val effectivePasses = state.completedPasses.coerceAtLeast(1)
+        val speedsUsed = state.speedsUsed.ifEmpty { setOf(state.speed) }
+        val hasShadow = _dailyHasShadowRecording.value
+        val hasRetell = _dailyHasRetellRecording.value
+        val comprehension = state.comprehensionPercent.coerceIn(0, 100)
+
+        dailyPassageStore.recordCheckIn(
+            passageId = passage.id,
+            passageTitleZh = passage.titleZh,
+            listenPasses = effectivePasses,
+            speedsUsed = speedsUsed,
+            hasShadowRecording = hasShadow,
+            hasRetellRecording = hasRetell,
+            comprehensionPercent = comprehension
+        )
+
+        val speedsLabel = speedsUsed.sortedBy { it.rate }.joinToString("/") { it.label }
+        val practiceTags = buildList {
+            if (hasShadow) add("已跟读")
+            if (hasRetell) add("已复述")
+        }.joinToString(" · ").let { if (it.isNotEmpty()) " · $it" else "" }
+        val summary = "$DAILY_PASSAGE_SESSION_MARKER ${passage.titleZh}（${passage.wordCount} 词）· 已精听 $effectivePasses 遍（$speedsLabel）· 听懂约 $comprehension%$practiceTags"
+
+        val pending = PendingSessionSave(
+            id = UUID.randomUUID().toString(),
+            mode = "ACCENT",
+            accent = userSettings.value.accentEnum.code,
+            title = "每日精听 · ${passage.titleZh}".take(120),
+            targetText = passage.fullEnglishText.take(1000),
+            transcript = "",
+            overallScore = comprehension,
+            accuracyScore = comprehension,
+            fluencyScore = comprehension,
+            intonationScore = comprehension,
+            rhythmScore = comprehension,
+            summaryFeedback = summary.take(1000),
+            weakWords = passage.keyPhrases.map { it.phrase }.take(15)
+        )
+        persistPractice(pending, audio = dailyRetellWavBytes ?: dailyShadowWavBytes)
+        _toastMessage.value = "每日精听打卡完成！已同步至练习记录"
     }
 
     fun clearToast() {
@@ -3722,6 +4103,9 @@ class VocaLabViewModel(
     }
 
     override fun onCleared() {
+        dailyPassageCoordinator.stop()
+        dailyShadowWavBytes = null
+        dailyRetellWavBytes = null
         liveDialogueController.release()
         drillTempWavBytes = null
         fluencyEntryWavBytes = null
