@@ -59,6 +59,7 @@ fun GlassBottomBar(
             state = backdrop,
             style = style,
             shape = RoundedCornerShape(GlassBottomBarCornerRadius),
+            elevation = 10.dp,
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
