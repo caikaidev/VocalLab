@@ -1,5 +1,6 @@
 package im.kaiye.vocalab.ui.screens
 
+import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -134,7 +135,12 @@ private fun ScenarioPickerView(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 12.dp,
+            end = 16.dp,
+            bottom = 12.dp + LocalGlassBottomInset.current
+        ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "live_dialogue_entry_card") {
@@ -369,7 +375,8 @@ private fun ActiveDialogueView(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    // The composer is pinned to the bottom, so the whole page sits above the glass bar.
+    Column(modifier = modifier.fillMaxSize().padding(bottom = LocalGlassBottomInset.current)) {
         // Translucent optical scenario header
         Surface(
             color = LocalOpticalSurfaceTokens.current.glassFill,

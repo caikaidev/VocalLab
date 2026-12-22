@@ -147,6 +147,14 @@ class EarTrainingPlayerBarTest {
     }
 
     @Test
+    fun miniPlayer_joinsBottomBarOnlyWhilePlayingOrPaused() {
+        val shown = EarTrainingPlaybackStatus.entries.filter {
+            earTrainingShowsMiniPlayer(EarTrainingState(playlist = samplePhrases, status = it))
+        }
+        assertEquals(listOf(EarTrainingPlaybackStatus.PLAYING, EarTrainingPlaybackStatus.PAUSED).sorted(), shown.sorted())
+    }
+
+    @Test
     fun resumePromptText_showsOnlyForIdleResumableCheckpoint() {
         val resumable = EarTrainingState(
             playlist = samplePhrases,

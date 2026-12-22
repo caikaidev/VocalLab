@@ -27,6 +27,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,6 +81,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,7 +100,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -135,7 +144,11 @@ import im.kaiye.vocalab.ui.VocaLabViewModel
 import im.kaiye.vocalab.ui.screens.AccentStudioScreen
 import im.kaiye.vocalab.ui.screens.AuthScreen
 import im.kaiye.vocalab.ui.screens.DialogueCoachScreen
+import im.kaiye.vocalab.ui.components.GlassBottomBar
+import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
+import im.kaiye.vocalab.ui.screens.EarTrainingMiniPlayer
 import im.kaiye.vocalab.ui.screens.EarTrainingScreen
+import im.kaiye.vocalab.ui.screens.earTrainingShowsMiniPlayer
 import im.kaiye.vocalab.ui.screens.ProfileScreen
 import im.kaiye.vocalab.ui.screens.QuotaLedgerScreen
 import im.kaiye.vocalab.ui.screens.SettingsScreen
@@ -144,10 +157,15 @@ import im.kaiye.vocalab.ui.screens.VocabularyStudyOverlay
 import im.kaiye.vocalab.ui.theme.LocalOpticalSurfaceTokens
 import im.kaiye.vocalab.ui.theme.OpticalGlassSurface
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
+import im.kaiye.vocalab.ui.theme.glassBackdropSource
+import im.kaiye.vocalab.ui.theme.rememberGlassBackdropState
+import im.kaiye.vocalab.ui.theme.rememberGlassChromeStyle
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
 import im.kaiye.vocalab.ui.theme.studioAmbientCanvas
 import im.kaiye.vocalab.ui.theme.tactilePressScale
 import com.google.firebase.Firebase
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
@@ -358,6 +376,9 @@ private fun VocaLabAuthenticatedShell(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val costCapViolation by viewModel.costCapViolation.collectAsStateWithLifecycle()
     val apiKeyRequiredNotice by viewModel.apiKeyRequiredNotice.collectAsStateWithLifecycle()
+    val earMiniPlayerActive by remember(viewModel) {
+        viewModel.earTrainingState.map(::earTrainingShowsMiniPlayer).distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     var linkingGoogleAccount by remember { mutableStateOf(false) }
     var linkGoogleAccountError by remember { mutableStateOf<String?>(null) }
 
@@ -427,17 +448,43 @@ private fun VocaLabAuthenticatedShell(
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .studioAmbientCanvas()
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 700.dp
+        val density = LocalDensity.current
+        val glassStyle = rememberGlassChromeStyle()
+        val glassBackdrop = rememberGlassBackdropState()
+        val showTabLayer = !useNavRail && !hidePrimaryChrome
+        val showPlayerLayer = !hidePrimaryChrome && selectedTab == MainTab.EAR_TRAINING && earMiniPlayerActive
+        // On wide screens the rail owns navigation, so the bar exists only for the player layer.
+        val showGlassBar = showTabLayer || showPlayerLayer
+        var glassBarHeightPx by remember { mutableIntStateOf(0) }
+        val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val glassBottomInset = if (showGlassBar) {
+            (with(density) { glassBarHeightPx.toDp() } - imeBottom).coerceAtLeast(0.dp)
+        } else {
+            0.dp
+        }
 
+        CompositionLocalProvider(LocalGlassBottomInset provides glassBottomInset) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = (glassBottomInset - navBarsBottom).coerceAtLeast(0.dp))
+                )
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .glassBackdropSource(
+                    state = glassBackdrop,
+                    enabled = showGlassBar,
+                    blurRadius = glassStyle.blurRadius,
+                    saturation = glassStyle.saturation
+                )
+                .studioAmbientCanvas(),
             topBar = {
                 if (!isDrillOverlayOpen && !isVocabularyStudyOpen) {
                     val isBrandTitle = !isQuotaLedgerOpen && !isSettingsOpen &&
@@ -483,17 +530,20 @@ private fun VocaLabAuthenticatedShell(
                         onOpenSettings = { viewModel.openSettings() }
                     )
                 }
-            },
-            bottomBar = {
-                if (!useNavRail && !hidePrimaryChrome) {
-                    PrimaryNavigationBar(selectedTab, viewModel::selectTab)
-                }
             }
         ) { innerPadding ->
+            val layoutDirection = LocalLayoutDirection.current
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        top = innerPadding.calculateTopPadding(),
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        // With the glass bar, pages run underneath it and pad via LocalGlassBottomInset;
+                        // only the keyboard still shortens the page.
+                        bottom = if (showGlassBar) imeBottom else innerPadding.calculateBottomPadding()
+                    )
             ) {
                 if (useNavRail && !hidePrimaryChrome) {
                     OpticalGlassSurface(
@@ -621,6 +671,21 @@ private fun VocaLabAuthenticatedShell(
                     }
                 }
             }
+        }
+        }
+
+        if (showGlassBar) {
+            GlassBottomBar(
+                backdrop = glassBackdrop,
+                style = glassStyle,
+                showTabs = showTabLayer,
+                playerVisible = showPlayerLayer,
+                playerContent = { EarTrainingMiniPlayer(viewModel = viewModel) },
+                tabsContent = { PrimaryNavigationBar(selectedTab, viewModel::selectTab) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { glassBarHeightPx = it.height }
+            )
         }
     }
 }
@@ -795,134 +860,117 @@ private fun VocaLabCompactHeader(
 @Composable
 internal fun PrimaryNavigationBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
     val optics = LocalOpticalSurfaceTokens.current
+    val glass = rememberGlassChromeStyle()
     val tabs = MainTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+            .height(64.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
-        OpticalGlassSurface(
-            shape = RoundedCornerShape(32.dp),
-            containerColor = optics.dockFill,
-            elevation = 14.dp,
-            borderWidth = 0.75.dp,
+        val slotWidth = maxWidth / tabs.size.coerceAtLeast(1)
+        val pillOffset by animateDpAsState(
+            targetValue = slotWidth * selectedIndex,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "floating_dock_active_pill_offset"
+        )
+
+        // Spring-sliding active optical capsule behind the selected tab
+        val pillShape = RoundedCornerShape(26.dp)
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 400.dp)
-                .height(62.dp)
+                .offset(x = pillOffset)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .padding(horizontal = 2.dp)
+                .clip(pillShape)
+                .background(
+                    if (optics.isDark) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
+                    }
+                )
+                .border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        0f to if (optics.isDark) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        },
+                        1f to if (optics.isDark) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                        }
+                    ),
+                    shape = pillShape
+                )
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                val slotWidth = maxWidth / tabs.size.coerceAtLeast(1)
-                val pillOffset by animateDpAsState(
-                    targetValue = slotWidth * selectedIndex,
+            tabs.forEach { tab ->
+                val selected = selectedTab == tab
+                val interactionSource = remember { MutableInteractionSource() }
+                val iconColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        glass.contentMuted
+                    },
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "dock_icon_color_${tab.name}"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 0.96f,
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "floating_dock_active_pill_offset"
+                    label = "dock_icon_scale_${tab.name}"
                 )
 
-                // Spring-sliding active optical capsule behind the selected tab
-                val pillShape = RoundedCornerShape(26.dp)
-                Box(
+                Column(
                     modifier = Modifier
-                        .offset(x = pillOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .padding(horizontal = 2.dp)
-                        .clip(pillShape)
-                        .background(
-                            if (optics.isDark) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
-                            }
+                        .clip(RoundedCornerShape(26.dp))
+                        .selectable(
+                            selected = selected,
+                            onClick = { onSelect(tab) },
+                            role = Role.Tab,
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
                         )
-                        .border(
-                            width = 0.75.dp,
-                            brush = Brush.verticalGradient(
-                                0f to if (optics.isDark) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                },
-                                1f to if (optics.isDark) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-                                }
-                            ),
-                            shape = pillShape
-                        )
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .selectableGroup(),
-                    verticalAlignment = Alignment.CenterVertically
+                        .testTag("nav_tab_${tab.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    tabs.forEach { tab ->
-                        val selected = selectedTab == tab
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val iconColor by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "dock_icon_color_${tab.name}"
-                        )
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 0.96f,
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "dock_icon_scale_${tab.name}"
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .width(slotWidth)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(26.dp))
-                                .selectable(
-                                    selected = selected,
-                                    onClick = { onSelect(tab) },
-                                    role = Role.Tab,
-                                    interactionSource = interactionSource,
-                                    indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
-                                )
-                                .testTag("nav_tab_${tab.name.lowercase()}"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = tabIcon(tab, selected),
-                                contentDescription = tab.labelZh,
-                                tint = iconColor,
-                                modifier = Modifier
-                                    .size(21.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tab.labelZh,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = iconColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = tabIcon(tab, selected),
+                        contentDescription = tab.labelZh,
+                        tint = iconColor,
+                        modifier = Modifier
+                            .size(21.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = tab.labelZh,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = iconColor,
+                        maxLines = 1
+                    )
                 }
             }
         }

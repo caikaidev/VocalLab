@@ -1,5 +1,6 @@
 package im.kaiye.vocalab.ui.screens
 
+import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -719,11 +720,14 @@ fun AccentStudioScreen(
         )
     }
 
+    val glassBottomInset = LocalGlassBottomInset.current
+    val glassBottomInsetPx = with(LocalDensity.current) { glassBottomInset.roundToPx() }
     Box(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                studioBottomInWindowPx = coords.boundsInWindow().bottom.roundToInt()
+                // Popups must stay clear of the glass bottom bar that overlaps this page.
+                studioBottomInWindowPx = coords.boundsInWindow().bottom.roundToInt() - glassBottomInsetPx
             }
     ) {
         LazyColumn(
@@ -732,7 +736,7 @@ fun AccentStudioScreen(
                 start = 16.dp,
                 top = 6.dp,
                 end = 16.dp,
-                bottom = if (isTypingMode || isDailyHidden) 28.dp else 150.dp
+                bottom = (if (isTypingMode || isDailyHidden) 28.dp else 150.dp) + glassBottomInset
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -1601,7 +1605,9 @@ fun AccentStudioScreen(
                 onCancelRecording = { viewModel.cancelRecording() },
                 onReplayUserRecording = { viewModel.playUserAccentRecording() },
                 onRetryScoring = { viewModel.retryAccentScoring() },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = glassBottomInset)
             )
         }
 

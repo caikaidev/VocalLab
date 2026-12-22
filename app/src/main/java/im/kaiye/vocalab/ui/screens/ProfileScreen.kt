@@ -1,5 +1,6 @@
 package im.kaiye.vocalab.ui.screens
 
+import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -136,7 +137,12 @@ fun ProfileScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 12.dp,
+            end = 16.dp,
+            bottom = 12.dp + LocalGlassBottomInset.current
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Silent on sync success; show a single-line retry hint only when sync fails and affects saving
