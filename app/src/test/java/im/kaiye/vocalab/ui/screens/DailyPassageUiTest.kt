@@ -36,7 +36,7 @@ class DailyPassageUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `blind step hides text and step 2 renders karaoke active word and speeds`() {
+    fun `blind step hides text and compare follows playback with manual return`() {
         val passage = DailyPassageCatalog.passages.first()
         var uiState by mutableStateOf(
             DailyPassageUiState(
@@ -135,6 +135,37 @@ class DailyPassageUiTest {
         composeRule.onNodeWithTag("daily_retell_stage_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("daily_complete_checkin_button").performScrollTo().performClick()
         assertTrue(checkedIn)
+    }
+
+    @Test fun phraseTransportCanFoldWithoutPausingAndResumeFromPill() {
+        var playing by mutableStateOf(true)
+        var folded by mutableStateOf<ListeningSource?>(null)
+        composeRule.setContent {
+            VocaLabTheme {
+                val target = ListeningTarget(ListeningSource.PHRASES, playing)
+                if (target.expanded(folded)) {
+                    ListeningControls(
+                        target.source, "第 1/2 句", false, true, 0.5f,
+                        {}, {}, { playing = false }, { folded = target.source }, null
+                    )
+                } else {
+                    ListeningPill(target, Modifier) {
+                        if (playing) folded = null else playing = true
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithTag("daily_speed_selector").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_loop_selector").assertDoesNotExist()
+        composeRule.onNodeWithTag("listening_collapse").performClick()
+        composeRule.onNodeWithTag("ear_training_player_bar").assertDoesNotExist()
+        assertTrue(playing)
+        composeRule.onNodeWithTag("listening_shortcut").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("ear_training_play_pause_button").performClick()
+        assertTrue(!playing)
+        composeRule.onNodeWithTag("ear_training_player_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("listening_shortcut").performClick()
+        composeRule.onNodeWithTag("ear_training_player_bar").assertIsDisplayed()
     }
 
     @Test fun dailyTransportOnlyOffersSupportedActions() {

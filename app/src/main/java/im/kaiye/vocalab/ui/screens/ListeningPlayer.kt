@@ -85,7 +85,8 @@ internal fun ListeningPill(target: ListeningTarget, modifier: Modifier, onClick:
         onClick = onClick
     ) {
         Icon(if (target.playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow, null)
-        Text(action + target.source.title, style = MaterialTheme.typography.labelMedium)
+        Text(action + target.source.title, style = MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -176,7 +177,7 @@ private fun SpeedMenu(options: DailyOptions, modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         TextButton({ open = true }, Modifier.heightIn(min = 48.dp).testTag("daily_speed_selector")
             .semantics { contentDescription = "语速 ${options.speed.label}" }, contentPadding = PaddingValues(0.dp)) {
-            Text(options.speed.label)
+            Text(options.speed.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(open, { open = false }) {
             DailyPassageSpeed.entries.forEach { speed ->

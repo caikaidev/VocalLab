@@ -16,7 +16,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,22 +38,15 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,7 +56,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,12 +98,9 @@ import im.kaiye.vocalab.ui.components.PassageViewport
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import im.kaiye.vocalab.ui.components.resolveEarTrainingCommandForPrimaryAction
 import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
-import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
 import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
-import im.kaiye.vocalab.ui.theme.rememberGlassChromeStyle
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
-import im.kaiye.vocalab.ui.theme.tactilePressScale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -135,7 +122,7 @@ fun EarTrainingScreen(
     val totalMinutes by viewModel.earTrainingTotalMinutes.collectAsStateWithLifecycle()
     val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
-    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
+    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel, subMode)
 
     Column(modifier = modifier.fillMaxSize()) {
         OpticalSlidingSegmentedControl(
@@ -199,23 +186,27 @@ fun EarTrainingScreen(
  */
 @Composable
 internal fun rememberEarTrainingCommandDispatcher(
-    viewModel: VocaLabViewModel
+    viewModel: VocaLabViewModel,
+    subMode: EarTrainingSubMode
 ): (EarTrainingPlaybackCommand) -> Unit {
     val context = LocalContext.current
     var requestedNotifOnce by remember { mutableStateOf(false) }
     var pendingStartCommand by remember { mutableStateOf(EarTrainingPlaybackCommand.RESUME) }
+    fun canStart() = subMode == EarTrainingSubMode.PHRASE_LIST &&
+        viewModel.selectedTab.value == im.kaiye.vocalab.ui.MainTab.EAR_TRAINING &&
+        !viewModel.listeningBlocked() && !viewModel.dailyPassageState.value.isPlaying
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         // Proceed regardless of grant result with an explicit Play/Resume command (never toggle).
-        if (!viewModel.listeningBlocked() && !viewModel.dailyPassageState.value.isPlaying &&
-            viewModel.selectedTab.value == im.kaiye.vocalab.ui.MainTab.EAR_TRAINING) {
+        if (canStart()) {
             viewModel.dispatchEarTrainingPlaybackCommand(pendingStartCommand)
         }
     }
-    return { command ->
+    return dispatch@{ command ->
         val isStartCommand = command == EarTrainingPlaybackCommand.PLAY ||
             command == EarTrainingPlaybackCommand.RESUME
+        if (isStartCommand && !canStart()) return@dispatch
         if (isStartCommand &&
             !viewModel.earTrainingState.value.isPlaying &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -234,7 +225,7 @@ internal fun rememberEarTrainingCommandDispatcher(
     }
 }
 
-/** The mini player joins the bottom bar only while a listening session is running or paused. */
+/** Running and paused sessions share the global transport, so omit the inline launch button. */
 internal fun earTrainingShowsMiniPlayer(state: EarTrainingState): Boolean =
     state.status == EarTrainingPlaybackStatus.PLAYING ||
         state.status == EarTrainingPlaybackStatus.PAUSED

@@ -469,6 +469,8 @@ internal fun VocaLabAuthenticatedShell(
             0.dp
         }
 
+        val showShortcut = !hidePrimaryChrome && !showPlayerLayer && target != null && imeBottom == 0.dp
+        var shortcutHeight by remember { mutableStateOf(0) }
         CompositionLocalProvider(LocalGlassBottomInset provides glassBottomInset) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -659,7 +661,20 @@ internal fun VocaLabAuthenticatedShell(
                                 when (selectedTab) {
                                     MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
                                     MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
-                                    MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel, subMode = earMode, onModeChange = { earMode = it })
+                                    MainTab.EAR_TRAINING -> {
+                                        // Scroll clearance only: no permanent layout slot for the floating pill.
+                                        val clearance = if (showShortcut) {
+                                            maxOf(glassBottomInset, navBarsBottom) +
+                                                with(density) { shortcutHeight.toDp() } + 8.dp
+                                        } else glassBottomInset
+                                        CompositionLocalProvider(LocalGlassBottomInset provides clearance) {
+                                            EarTrainingScreen(
+                                                viewModel = viewModel,
+                                                subMode = earMode,
+                                                onModeChange = { earMode = it }
+                                            )
+                                        }
+                                    }
                                     MainTab.PROFILE -> when {
                                         isVocabularyBookOpen && vocabularyStudySession != null -> {
                                             vocabularyStudySession?.let { activeSession ->
@@ -710,12 +725,13 @@ internal fun VocaLabAuthenticatedShell(
                     .onSizeChanged { glassBarHeightPx = it.height }
             )
         }
-        if (!hidePrimaryChrome && !showPlayerLayer && target != null && imeBottom == 0.dp) {
+        if (showShortcut && target != null) {
             ListeningShortcut(
                 viewModel, target, onExpand = { folded = null },
                 modifier = Modifier.align(Alignment.BottomStart)
                     .padding(start = if (useNavRail) 96.dp else 16.dp,
                         bottom = maxOf(glassBottomInset, navBarsBottom) + 8.dp)
+                    .onSizeChanged { shortcutHeight = it.height }
             )
         }
     }

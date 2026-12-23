@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -13,7 +12,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
@@ -41,25 +39,16 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -89,8 +78,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
 import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
-import im.kaiye.vocalab.data.audio.DailyPassagePlaybackStatus
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
 import im.kaiye.vocalab.data.audio.DailyPassageUiState
 import im.kaiye.vocalab.data.audio.IntensiveListeningStep
 import im.kaiye.vocalab.data.model.DailyPassage
@@ -101,9 +88,7 @@ import im.kaiye.vocalab.ui.VocaLabViewModel
 import im.kaiye.vocalab.ui.components.KaraokePassageView
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
-import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
-import im.kaiye.vocalab.ui.theme.tactilePressScale
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
@@ -516,7 +501,7 @@ private fun BlindListenStageCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "点下方小播开始，可调速或逐句循环。",
+                            text = if (state.isPlaying) "可调速或逐句循环" else "点下方「播放精听」开始",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

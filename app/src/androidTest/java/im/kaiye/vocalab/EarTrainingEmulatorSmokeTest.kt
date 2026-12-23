@@ -38,7 +38,6 @@ import im.kaiye.vocalab.ui.screens.ListeningPill
 import im.kaiye.vocalab.ui.screens.ListeningTarget
 import im.kaiye.vocalab.ui.screens.earTrainingPlaylistProgress
 import im.kaiye.vocalab.ui.screens.EarTrainingScreenContent
-import im.kaiye.vocalab.ui.screens.earTrainingShowsMiniPlayer
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
 import im.kaiye.vocalab.ui.theme.glassBackdropSource
 import im.kaiye.vocalab.ui.theme.rememberGlassBackdropState
