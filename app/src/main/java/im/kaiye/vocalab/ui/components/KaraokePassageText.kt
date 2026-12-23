@@ -1,5 +1,11 @@
 package im.kaiye.vocalab.ui.components
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.delay
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -53,6 +59,16 @@ import im.kaiye.vocalab.data.model.PassageSentence
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+internal class PassageViewport(val scroll: ScrollState) {
+    var coordinates: LayoutCoordinates? = null
+}
+
+internal val LocalPassageViewport = staticCompositionLocalOf<PassageViewport?> { null }
+
+private class SentenceAnchor {
+    var coordinates: LayoutCoordinates? = null
+}
+
 /**
  * Renders a list of [PassageSentence] items with synchronized sentence highlighting and
  * a 60fps spring-interpolated floating word capsule on the active sentence.
@@ -70,6 +86,28 @@ fun KaraokePassageView(
     playbackSpeed: Float = 1.0f,
     onlyShowActiveSentence: Boolean = false
 ) {
+    val viewport = LocalPassageViewport.current
+    val inset = LocalGlassBottomInset.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val anchor = remember(sentences, activeSentenceIndex) { SentenceAnchor() }
+
+    // Word ticks and repeat passes must not restart scrolling. A newer sentence cancels stale work.
+    LaunchedEffect(viewport, anchor, isPlaying, inset, showChineseTranslation, onlyShowActiveSentence) {
+        if (!isPlaying || viewport == null) return@LaunchedEffect
+        delay(90) // Coalesce quick skips and let the new row (including any loop badge) settle.
+        val parent = viewport.coordinates?.takeIf { it.isAttached } ?: return@LaunchedEffect
+        val row = anchor.coordinates?.takeIf { it.isAttached } ?: return@LaunchedEffect
+        val delta = sentenceScrollDelta(
+            top = parent.localPositionOf(row, Offset.Zero).y.roundToInt(),
+            height = row.size.height,
+            viewport = parent.size.height,
+            bottomInset = with(density) { inset.roundToPx() },
+            margin = with(density) { 20.dp.roundToPx() },
+            scrolling = viewport.scroll.isScrollInProgress
+        )
+        if (delta != 0) viewport.scroll.animateScrollBy(delta.toFloat(), tween(200))
+    }
+
     val displayedSentences = remember(sentences, activeSentenceIndex, onlyShowActiveSentence) {
         if (onlyShowActiveSentence) {
             sentences.getOrNull(activeSentenceIndex)?.let(::listOf) ?: sentences.take(1)
@@ -87,6 +125,9 @@ fun KaraokePassageView(
         displayedSentences.forEach { sentence ->
             val isActiveSentence = sentence.index == activeSentenceIndex
             KaraokeSentenceBlock(
+                modifier = if (isActiveSentence) {
+                    Modifier.onGloballyPositioned { anchor.coordinates = it }
+                } else Modifier,
                 sentence = sentence,
                 isActiveSentence = isActiveSentence,
                 activeWordIndex = if (isActiveSentence) activeWordIndex else -1,
@@ -278,7 +319,7 @@ internal fun KaraokeWordFlowLine(
         val paddedWidth = targetRect.width + capsulePadH * 2f
         val paddedHeight = targetRect.height + capsulePadV * 2f
 
-        if (!hasSnappedInitial) {
+        if (!hasSnappedInitial || kotlin.math.abs(capsuleTop.value - paddedTop) > paddedHeight * 0.7f) {
             capsuleLeft.snapTo(paddedLeft)
             capsuleTop.snapTo(paddedTop)
             capsuleWidth.snapTo(paddedWidth)
@@ -291,15 +332,15 @@ internal fun KaraokeWordFlowLine(
         } else {
             val speedScale = playbackSpeed.coerceIn(0.6f, 1.4f)
             val posSpec = spring<Float>(
-                dampingRatio = 0.82f,
+                dampingRatio = 1f,
                 stiffness = 440f * speedScale
             )
             val lineSpec = spring<Float>(
-                dampingRatio = 0.84f,
+                dampingRatio = 1f,
                 stiffness = 380f * speedScale
             )
             val sizeSpec = spring<Float>(
-                dampingRatio = 0.80f,
+                dampingRatio = 1f,
                 stiffness = 400f * speedScale
             )
             launch { capsuleLeft.animateTo(paddedLeft, posSpec) }
@@ -331,7 +372,7 @@ internal fun KaraokeWordFlowLine(
 
                 // Soft outer acoustic halo
                 drawRoundRect(
-                    color = capsuleGlowColor.copy(alpha = (if (isPlaying) 0.22f else 0.14f) * alpha),
+                    color = capsuleGlowColor.copy(alpha = (if (isPlaying) 0.055f else 0.03f) * alpha),
                     topLeft = Offset(left - glowExpand, top - glowExpand * 0.6f),
                     size = Size(w + glowExpand * 2f, h + glowExpand * 1.2f),
                     cornerRadius = CornerRadius(radius + glowExpand, radius + glowExpand)
@@ -339,7 +380,7 @@ internal fun KaraokeWordFlowLine(
 
                 // Main luminous pill capsule
                 drawRoundRect(
-                    color = capsuleFillColor.copy(alpha = alpha),
+                    color = capsuleFillColor.copy(alpha = 0.18f * alpha),
                     topLeft = Offset(left, top),
                     size = Size(w, h),
                     cornerRadius = CornerRadius(radius, radius)
@@ -347,7 +388,7 @@ internal fun KaraokeWordFlowLine(
 
                 // Crisp optical rim catchlight
                 drawRoundRect(
-                    color = capsuleRimColor.copy(alpha = 0.24f * alpha),
+                    color = capsuleRimColor.copy(alpha = 0.10f * alpha),
                     topLeft = Offset(left + strokeWidthPx * 0.5f, top + strokeWidthPx * 0.5f),
                     size = Size(w - strokeWidthPx, h - strokeWidthPx),
                     cornerRadius = CornerRadius(radius, radius),
@@ -359,7 +400,7 @@ internal fun KaraokeWordFlowLine(
                 val isCurrentWord = isActiveSentence && token.index == activeWordIndex
                 val isSpokenWord = isActiveSentence && activeWordIndex >= 0 && token.index < activeWordIndex
                 val targetTextColor = when {
-                    isCurrentWord -> MaterialTheme.colorScheme.onPrimary
+                    isCurrentWord -> MaterialTheme.colorScheme.onSurface
                     isSpokenWord -> MaterialTheme.colorScheme.onSurface
                     isActiveSentence -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
                     else -> MaterialTheme.colorScheme.onSurfaceVariant

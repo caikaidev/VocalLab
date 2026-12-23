@@ -101,6 +101,10 @@ import im.kaiye.vocalab.data.model.TtsEngineMode
 import im.kaiye.vocalab.ui.VocaLabViewModel
 import im.kaiye.vocalab.ui.components.EarTrainingPlaybackCommand
 import im.kaiye.vocalab.ui.components.EarTrainingPrimaryResumeButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.layout.onGloballyPositioned
+import im.kaiye.vocalab.ui.components.LocalPassageViewport
+import im.kaiye.vocalab.ui.components.PassageViewport
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import im.kaiye.vocalab.ui.components.resolveEarTrainingCommandForPrimaryAction
 import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
@@ -178,29 +182,8 @@ fun EarTrainingScreen(
             }
 
             EarTrainingSubMode.DAILY_PASSAGE -> {
-                val dailyScroll = rememberScrollState()
-                val bottomInset = LocalGlassBottomInset.current
-                val edgeFadeColor = MaterialTheme.colorScheme.background
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(dailyScroll)
-                            .padding(
-                                start = EarTrainingPageHorizontalPadding,
-                                top = 6.dp,
-                                end = EarTrainingPageHorizontalPadding,
-                                bottom = bottomInset + 24.dp
-                            )
-                    ) {
-                        DailyPassageSection(viewModel = viewModel)
-                    }
-                    EarTrainingScrollEdgeFadeOverlay(
-                        scrollState = dailyScroll,
-                        fadeColor = edgeFadeColor,
-                        fadeBottom = bottomInset == 0.dp,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                DailyPassageViewport(Modifier.weight(1f)) {
+                    DailyPassageSection(viewModel = viewModel)
                 }
             }
         }
@@ -1260,5 +1243,40 @@ private fun EarOrderSegmentItem(
                 softWrap = false
             )
         }
+    }
+}
+
+@Composable
+internal fun DailyPassageViewport(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val dailyScroll = rememberScrollState()
+    val bottomInset = LocalGlassBottomInset.current
+    val edgeFadeColor = MaterialTheme.colorScheme.background
+    val viewport = remember(dailyScroll) { PassageViewport(dailyScroll) }
+    Box(modifier = modifier.fillMaxWidth()
+        .onGloballyPositioned { viewport.coordinates = it }) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(dailyScroll)
+                .padding(
+                    start = EarTrainingPageHorizontalPadding,
+                    top = 6.dp,
+                    end = EarTrainingPageHorizontalPadding,
+                    bottom = bottomInset + 24.dp
+                )
+        ) {
+            CompositionLocalProvider(LocalPassageViewport provides viewport) {
+                content()
+            }
+        }
+        EarTrainingScrollEdgeFadeOverlay(
+            scrollState = dailyScroll,
+            fadeColor = edgeFadeColor,
+            fadeBottom = bottomInset == 0.dp,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

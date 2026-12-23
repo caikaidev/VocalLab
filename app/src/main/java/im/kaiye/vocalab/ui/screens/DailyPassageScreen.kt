@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -258,7 +257,7 @@ internal fun DailyPassageContent(
         modifier = modifier
             .fillMaxWidth()
             .testTag("daily_passage_root"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (passage == null) {
             OpticalFolioCard(modifier = Modifier.fillMaxWidth()) {
@@ -286,83 +285,38 @@ internal fun DailyPassageContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = if (isRecommended) "今日推荐" else "自选精听",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "${passage.category.labelZh} · ${passage.level} · ${passage.wordCount} 词",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    TextButton(
-                        onClick = { showLibrarySheet = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.testTag("daily_passage_library_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.LibraryBooks,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("换一篇 (${passages.size})", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = passage.titleZh,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("daily_passage_title_zh")
+                        modifier = Modifier.weight(1f).testTag("daily_passage_title_zh")
                     )
-                    Text(
-                        text = passage.titleEn,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    TextButton(
+                        onClick = { showLibrarySheet = true },
+                        modifier = Modifier.testTag("daily_passage_library_button")
+                    ) {
+                        Text("换一篇")
+                    }
                 }
-
+                Text(
+                    text = (if (isRecommended) "今日推荐" else "自选精听") +
+                        " · ${passage.category.labelZh} · ${passage.level} · ${passage.wordCount} 词",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "本段已精听 ${state.completedPasses} 遍 · 连续打卡 ${progress.streakDays} 天",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        text = "连续打卡 ${progress.streakDays} 天",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("daily_passage_stats_line")
+                        modifier = Modifier.weight(1f).testTag("daily_passage_stats_line")
                     )
                     if (isCheckedInToday) {
                         Surface(
@@ -556,19 +510,10 @@ private fun IntensiveStepGuideBar(
                         .clickable { onSelectStep(step) }
                         .testTag("daily_step_${step.name.lowercase()}")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Box(
+                        modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "${step.stepNumber}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = fg
-                        )
                         Text(
                             text = step.labelZh,
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -615,8 +560,8 @@ private fun DailyPassagePlayerCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Top telemetry: sentence index + loop status + passes count
             Row(
@@ -647,7 +592,7 @@ private fun DailyPassagePlayerCard(
                 }
 
                 Text(
-                    text = "语速 ${state.speed.label} · 已听 ${state.completedPasses} 遍",
+                    text = "已听 ${state.completedPasses} 遍",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.testTag("daily_player_pass_counter")
@@ -879,7 +824,7 @@ private fun BlindListenStageCard(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 26.dp),
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -894,7 +839,7 @@ private fun BlindListenStageCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "听不清时可切换到 0.8x 或 0.6x，或开启「逐句循环」反复听同一句",
+                            text = "听不清？试试降速或逐句循环。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1492,32 +1437,29 @@ private fun DailyPassageRecorderPanel(
 
 @Composable
 private fun DailyPassageAcousticWave(isPlaying: Boolean) {
-    val transition = rememberInfiniteTransition(label = "daily_blind_wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "daily_blind_wave_phase"
-    )
+    val phase = if (isPlaying) {
+        rememberInfiniteTransition(label = "daily_blind_wave").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+            label = "daily_blind_wave_phase"
+        )
+    } else null
     Row(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         for (i in 0..6) {
-            val scaleY = if (isPlaying) {
-                val wave = (sin((phase + i * 0.16f) * 2.0 * PI).toFloat() + 1f) * 0.5f
-                0.32f + 0.68f * wave
-            } else {
-                0.28f + (if (i % 2 == 0) 0.14f else 0.04f)
-            }
             Box(
                 modifier = Modifier
                     .width(4.dp)
                     .height(30.dp)
-                    .graphicsLayer { this.scaleY = scaleY }
+                    .graphicsLayer {
+                        scaleY = if (phase != null) {
+                            val wave = sin((phase.value + i * 0.16f) * 2.0 * PI).toFloat()
+                            0.65f + 0.18f * wave
+                        } else if (i % 2 == 0) 0.42f else 0.32f
+                    }
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (isPlaying) MaterialTheme.colorScheme.primary

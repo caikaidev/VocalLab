@@ -1,12 +1,9 @@
 package im.kaiye.vocalab.ui.screens
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -57,11 +54,7 @@ class DailyPassageUiTest {
 
         composeRule.setContent {
             VocaLabTheme {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                ) {
+                DailyPassageViewport(Modifier.fillMaxSize()) {
                     DailyPassageContent(
                         state = uiState,
                         passages = listOf(passage),
@@ -107,6 +100,7 @@ class DailyPassageUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("karaoke_passage_view").assertDoesNotExist()
         // Step 1: Blind listening card visible, speed selector works
         composeRule.onNodeWithTag("daily_blind_stage_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("daily_speed_1_2x").performScrollTo().performClick()
@@ -122,6 +116,15 @@ class DailyPassageUiTest {
         composeRule.onNodeWithTag("karaoke_sentence_loop_badge", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
+
+        // No performScrollTo here: the playing sentence itself must bring the row into view.
+        val last = passage.sentences.lastIndex
+        composeRule.runOnIdle { uiState = uiState.copy(currentSentenceIndex = last, currentWordIndex = 0) }
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithTag("karaoke_sentence_$last").assertIsDisplayed()
+        composeRule.runOnIdle { uiState = uiState.copy(currentSentenceIndex = 0) }
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithTag("karaoke_sentence_0").assertIsDisplayed()
 
         // Step 3: Shadow recording stage
         composeRule.onNodeWithTag("daily_step_shadow_read").performScrollTo().performClick()
