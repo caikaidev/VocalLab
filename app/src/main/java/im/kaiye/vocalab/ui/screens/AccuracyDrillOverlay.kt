@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +69,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.data.model.AccentType
 import im.kaiye.vocalab.data.model.UserSettings
+import im.kaiye.vocalab.data.model.WordPronunciationScore
+import im.kaiye.vocalab.data.model.WordRating
 import im.kaiye.vocalab.ui.ACCURACY_ITEM_LOCAL_AUDIO_KEY
 import im.kaiye.vocalab.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
 import im.kaiye.vocalab.ui.USER_ACCENT_AUDIO_KEY
@@ -82,6 +85,7 @@ import im.kaiye.vocalab.ui.components.MicPermissionCard
 import im.kaiye.vocalab.ui.components.buildAccuracyRetestSummary
 import im.kaiye.vocalab.ui.components.colorFor
 import im.kaiye.vocalab.ui.components.containerColorFor
+import im.kaiye.vocalab.ui.components.resolveAccuracyDrillSingleWordTarget
 import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
@@ -104,6 +108,9 @@ fun AccuracyDrillOverlay(
     val hasDrillTempRecording by viewModel.hasDrillTempRecording.collectAsStateWithLifecycle()
     val drillTempDurationSec by viewModel.drillTempDurationSec.collectAsStateWithLifecycle()
     val drillError by viewModel.drillError.collectAsStateWithLifecycle()
+    val isDrillWordScoring by viewModel.drillWordScoring.collectAsStateWithLifecycle()
+    val drillWordScore by viewModel.drillWordScore.collectAsStateWithLifecycle()
+    val drillWordScoreFailed by viewModel.drillWordScoreFailed.collectAsStateWithLifecycle()
 
     val isAccentRecording by viewModel.accentRecordingActive.collectAsStateWithLifecycle()
     val isAccentAnalyzing by viewModel.accentAnalyzing.collectAsStateWithLifecycle()
@@ -184,121 +191,292 @@ fun AccuracyDrillOverlay(
                 scrollState.scrollTo(0)
             }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (session.isEmpty) {
-                    AccuracyDrillEmptyState(onExit = onExit)
-                } else {
-                    when (session.stage) {
-                        AccuracyDrillStage.LISTEN -> {
-                            val item = session.currentItem ?: return@Column
-                            AccuracyListenStage(
-                                item = item,
-                                itemIndex = session.currentItemIndex,
-                                totalItems = session.items.size,
-                                settings = settings,
-                                playingKey = playingKey,
-                                ttsLoadingKey = ttsLoadingKey,
-                                onPlayWord = {
-                                    viewModel.playSpeech(
-                                        audioKey = accuracyWordAudioKey(item.word),
-                                        text = item.word,
-                                        label = "目标词 · ${item.word}",
-                                        slowOverride = false
-                                    )
-                                },
-                                onPlaySentence = {
-                                    viewModel.playSpeech(
-                                        audioKey = accuracySentenceAudioKey(item.sentenceText),
-                                        text = item.sentenceText,
-                                        label = item.sentenceTitle,
-                                        slowOverride = false
-                                    )
-                                },
-                                onPlayMine = { viewModel.playAccuracyItemLocalRecording(item) },
-                                onStartDrill = { viewModel.advanceAccuracyToDrill() },
-                                onSkipWord = { viewModel.skipAccuracyCurrentWord() }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    if (session.isEmpty) {
+                        AccuracyDrillEmptyState()
+                    } else {
+                        when (session.stage) {
+                            AccuracyDrillStage.LISTEN -> {
+                                val item = session.currentItem ?: return@Column
+                                AccuracyListenStage(
+                                    item = item,
+                                    itemIndex = session.currentItemIndex,
+                                    totalItems = session.items.size,
+                                    settings = settings,
+                                    playingKey = playingKey,
+                                    ttsLoadingKey = ttsLoadingKey,
+                                    onPlayWord = {
+                                        viewModel.playSpeech(
+                                            audioKey = accuracyWordAudioKey(item.word),
+                                            text = item.word,
+                                            label = "目标词 · ${item.word}",
+                                            slowOverride = false
+                                        )
+                                    },
+                                    onPlaySentence = {
+                                        viewModel.playSpeech(
+                                            audioKey = accuracySentenceAudioKey(item.sentenceText),
+                                            text = item.sentenceText,
+                                            label = item.sentenceTitle,
+                                            slowOverride = false
+                                        )
+                                    },
+                                    onPlayMine = { viewModel.playAccuracyItemLocalRecording(item) },
+                                    onSkipWord = { viewModel.skipAccuracyCurrentWord() }
+                                )
+                            }
+
+                            AccuracyDrillStage.DRILL -> {
+                                val item = session.currentItem ?: return@Column
+                                AccuracyWordDrillStage(
+                                    item = item,
+                                    itemIndex = session.currentItemIndex,
+                                    totalItems = session.items.size,
+                                    subStep = session.drillSubStep,
+                                    playingKey = playingKey,
+                                    ttsLoadingKey = ttsLoadingKey,
+                                    hasMicPermission = hasMicPermission,
+                                    isRecording = isDrillRecording,
+                                    isScoringWord = isDrillWordScoring,
+                                    wordScore = drillWordScore,
+                                    wordScoreFailed = drillWordScoreFailed,
+                                    amplitude = amplitude,
+                                    recordingSec = recordingSec,
+                                    hasTempRecording = hasDrillTempRecording,
+                                    tempDurationSec = drillTempDurationSec,
+                                    errorMsg = drillError,
+                                    onRequestPermission = {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    onPlayWord = { word ->
+                                        viewModel.playSpeech(
+                                            audioKey = accuracyWordAudioKey(word),
+                                            text = word,
+                                            label = "单词 · $word",
+                                            slowOverride = false
+                                        )
+                                    },
+                                    onPlaySentence = {
+                                        viewModel.playSpeech(
+                                            audioKey = accuracySentenceAudioKey(item.sentenceText),
+                                            text = item.sentenceText,
+                                            label = item.sentenceTitle,
+                                            slowOverride = false
+                                        )
+                                    },
+                                    onToggleRecord = {
+                                        runWithMicPermission { viewModel.toggleDrillRecording() }
+                                    },
+                                    onCancelRecord = { viewModel.cancelDrillRecording() },
+                                    onRetryWordScore = { viewModel.retryDrillWordScoring() },
+                                    onReplayTemp = { viewModel.playDrillTempRecording() },
+                                    onSkipWord = { viewModel.skipAccuracyCurrentWord() }
+                                )
+                            }
+
+                            AccuracyDrillStage.RETEST -> {
+                                val retestItem = session.retestItem ?: return@Column
+                                AccuracyRetestStage(
+                                    session = session,
+                                    retestItem = retestItem,
+                                    settings = settings,
+                                    hasMicPermission = hasMicPermission,
+                                    isRecording = isAccentRecording,
+                                    isAnalyzing = isAccentAnalyzing,
+                                    errorMsg = accentError,
+                                    amplitude = amplitude,
+                                    recordingSec = recordingSec,
+                                    hasUserRecording = hasLatestAccentRecording,
+                                    userRecordingSec = latestAccentDurationSec,
+                                    isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
+                                    onRequestPermission = {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    onReplayUser = { viewModel.playUserAccentRecording() }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Fixed floating bottom action bar — always accessible without scrolling
+                AccuracyDrillFloatingBottomBar(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    if (session.isEmpty) {
+                        Button(
+                            onClick = onExit,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("accuracy_drill_empty_back_button")
+                        ) {
+                            Text(
+                                text = "返回先跟读攒数据",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
-
-                        AccuracyDrillStage.DRILL -> {
-                            val item = session.currentItem ?: return@Column
-                            AccuracyWordDrillStage(
-                                item = item,
-                                itemIndex = session.currentItemIndex,
-                                totalItems = session.items.size,
-                                subStep = session.drillSubStep,
-                                playingKey = playingKey,
-                                ttsLoadingKey = ttsLoadingKey,
-                                hasMicPermission = hasMicPermission,
-                                isRecording = isDrillRecording,
-                                amplitude = amplitude,
-                                recordingSec = recordingSec,
-                                hasTempRecording = hasDrillTempRecording,
-                                tempDurationSec = drillTempDurationSec,
-                                errorMsg = drillError,
-                                onRequestPermission = {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                },
-                                onPlayWord = { word ->
-                                    viewModel.playSpeech(
-                                        audioKey = accuracyWordAudioKey(word),
-                                        text = word,
-                                        label = "单词 · $word",
-                                        slowOverride = false
+                    } else {
+                        when (session.stage) {
+                            AccuracyDrillStage.LISTEN -> {
+                                Button(
+                                    onClick = { viewModel.advanceAccuracyToDrill() },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("accuracy_listen_start_drill_button")
+                                ) {
+                                    Text(
+                                        text = "开始跟读",
+                                        style = MaterialTheme.typography.labelLarge
                                     )
-                                },
-                                onPlaySentence = {
-                                    viewModel.playSpeech(
-                                        audioKey = accuracySentenceAudioKey(item.sentenceText),
-                                        text = item.sentenceText,
-                                        label = item.sentenceTitle,
-                                        slowOverride = false
-                                    )
-                                },
-                                onToggleRecord = {
-                                    runWithMicPermission { viewModel.toggleDrillRecording() }
-                                },
-                                onCancelRecord = { viewModel.cancelDrillRecording() },
-                                onReplayTemp = { viewModel.playDrillTempRecording() },
-                                onAdvanceStep = { viewModel.advanceAccuracyStep() },
-                                onSkipWord = { viewModel.skipAccuracyCurrentWord() }
-                            )
-                        }
+                                }
+                            }
 
-                        AccuracyDrillStage.RETEST -> {
-                            val retestItem = session.retestItem ?: return@Column
-                            AccuracyRetestStage(
-                                session = session,
-                                retestItem = retestItem,
-                                settings = settings,
-                                hasMicPermission = hasMicPermission,
-                                isRecording = isAccentRecording,
-                                isAnalyzing = isAccentAnalyzing,
-                                scoreFailed = accentScoreFailed,
-                                errorMsg = accentError,
-                                amplitude = amplitude,
-                                recordingSec = recordingSec,
-                                hasUserRecording = hasLatestAccentRecording,
-                                userRecordingSec = latestAccentDurationSec,
-                                isReplayingUser = playingKey == USER_ACCENT_AUDIO_KEY,
-                                onRequestPermission = {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                },
-                                onToggleRecord = {
-                                    runWithMicPermission { viewModel.toggleAccentRecording() }
-                                },
-                                onCancelRecord = { viewModel.cancelRecording() },
-                                onRetryScoring = { viewModel.retryAccentScoring() },
-                                onReplayUser = { viewModel.playUserAccentRecording() },
-                                onFinish = onExit
-                            )
+                            AccuracyDrillStage.DRILL -> {
+                                val item = session.currentItem
+                                val nextLabel = if (item != null) {
+                                    resolveAccuracyDrillNextLabel(
+                                        item = item,
+                                        itemIndex = session.currentItemIndex,
+                                        totalItems = session.items.size,
+                                        subStep = session.drillSubStep
+                                    )
+                                } else {
+                                    "下一步"
+                                }
+                                Button(
+                                    onClick = { viewModel.advanceAccuracyStep() },
+                                    enabled = !isDrillRecording && !isDrillWordScoring,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("accuracy_drill_next_button")
+                                ) {
+                                    Text(
+                                        text = nextLabel,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+
+                            AccuracyDrillStage.RETEST -> {
+                                if (session.retestReport != null) {
+                                    Button(
+                                        onClick = onExit,
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("accuracy_retest_done_button")
+                                    ) {
+                                        Text(
+                                            text = "完成",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (accentScoreFailed && !isAccentAnalyzing && !isAccentRecording) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.retryAccentScoring() },
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(44.dp)
+                                                    .testTag("accuracy_retest_retry_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = "重新评分",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("重新评分")
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (isAccentRecording) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.cancelRecording() },
+                                                    shape = RoundedCornerShape(50),
+                                                    modifier = Modifier.height(50.dp)
+                                                ) {
+                                                    Text("取消")
+                                                }
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    runWithMicPermission { viewModel.toggleAccentRecording() }
+                                                },
+                                                enabled = !isAccentAnalyzing,
+                                                shape = RoundedCornerShape(50),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isAccentRecording) {
+                                                        MaterialTheme.colorScheme.tertiary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
+                                                    contentColor = if (isAccentRecording) {
+                                                        MaterialTheme.colorScheme.onTertiary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onPrimary
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(50.dp)
+                                                    .testTag("accuracy_retest_record_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isAccentRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                                    contentDescription = when {
+                                                        isAccentAnalyzing -> "评分中"
+                                                        isAccentRecording -> "结束并评分"
+                                                        else -> "开始复测录音"
+                                                    },
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = when {
+                                                        isAccentAnalyzing -> "评分中…"
+                                                        isAccentRecording -> "结束并评分"
+                                                        accentScoreFailed -> "重新录制复测"
+                                                        else -> "开始复测录音"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -314,7 +492,7 @@ private fun accuracySentenceAudioKey(sentenceText: String): String =
     "accuracy_sentence_${sentenceText.hashCode()}"
 
 @Composable
-private fun AccuracyDrillHeader(
+internal fun AccuracyDrillHeader(
     stage: AccuracyDrillStage,
     showStageBar: Boolean,
     recentAccuracyAverage: Int?,
@@ -410,9 +588,55 @@ private fun AccuracyDrillHeader(
 }
 
 @Composable
-private fun AccuracyDrillEmptyState(
-    onExit: () -> Unit
+internal fun AccuracyDrillFloatingBottomBar(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
 ) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("accuracy_drill_bottom_bar")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+internal fun resolveAccuracyDrillNextLabel(
+    item: AccuracyDrillItem,
+    itemIndex: Int,
+    totalItems: Int,
+    subStep: AccuracyDrillSubStep
+): String {
+    val pair = item.minimalPair
+    return when (subStep) {
+        AccuracyDrillSubStep.WORD_REPEAT_1 -> "下一步：目标词第 2 遍"
+        AccuracyDrillSubStep.WORD_REPEAT_2 ->
+            if (pair != null) "下一步：最小对立对" else "下一步：整句跟读"
+        AccuracyDrillSubStep.MINIMAL_PAIR_TARGET ->
+            "下一步：跟读对立词「${pair?.contrastWord.orEmpty()}」"
+        AccuracyDrillSubStep.MINIMAL_PAIR_CONTRAST -> "下一步：整句跟读"
+        AccuracyDrillSubStep.FULL_SENTENCE ->
+            if (itemIndex < totalItems - 1) {
+                "下一个词（${itemIndex + 2}/$totalItems）"
+            } else {
+                "进入复测"
+            }
+    }
+}
+
+@Composable
+private fun AccuracyDrillEmptyState() {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = MaterialTheme.shapes.large,
@@ -437,23 +661,10 @@ private fun AccuracyDrillEmptyState(
             )
         }
     }
-
-    Button(
-        onClick = onExit,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .testTag("accuracy_drill_empty_back_button")
-    ) {
-        Text(
-            text = "返回先跟读攒数据",
-            style = MaterialTheme.typography.labelLarge
-        )
-    }
 }
 
 @Composable
-private fun AccuracyListenStage(
+internal fun AccuracyListenStage(
     item: AccuracyDrillItem,
     itemIndex: Int,
     totalItems: Int,
@@ -463,7 +674,6 @@ private fun AccuracyListenStage(
     onPlayWord: () -> Unit,
     onPlaySentence: () -> Unit,
     onPlayMine: () -> Unit,
-    onStartDrill: () -> Unit,
     onSkipWord: () -> Unit
 ) {
     val semantic = LocalSemanticScoreColors.current
@@ -650,25 +860,10 @@ private fun AccuracyListenStage(
             }
         }
     }
-
-    Spacer(modifier = Modifier.height(4.dp))
-
-    Button(
-        onClick = onStartDrill,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .testTag("accuracy_listen_start_drill_button")
-    ) {
-        Text(
-            text = "开始跟读",
-            style = MaterialTheme.typography.labelLarge
-        )
-    }
 }
 
 @Composable
-private fun AccuracyWordDrillStage(
+internal fun AccuracyWordDrillStage(
     item: AccuracyDrillItem,
     itemIndex: Int,
     totalItems: Int,
@@ -677,6 +872,9 @@ private fun AccuracyWordDrillStage(
     ttsLoadingKey: String?,
     hasMicPermission: Boolean,
     isRecording: Boolean,
+    isScoringWord: Boolean,
+    wordScore: WordPronunciationScore?,
+    wordScoreFailed: Boolean,
     amplitude: Float,
     recordingSec: Float,
     hasTempRecording: Boolean,
@@ -687,12 +885,16 @@ private fun AccuracyWordDrillStage(
     onPlaySentence: () -> Unit,
     onToggleRecord: () -> Unit,
     onCancelRecord: () -> Unit,
+    onRetryWordScore: () -> Unit,
     onReplayTemp: () -> Unit,
-    onAdvanceStep: () -> Unit,
     onSkipWord: () -> Unit
 ) {
     val pair = item.minimalPair
     val isReplayingTemp = playingKey == FLUENCY_DRILL_TEMP_AUDIO_KEY
+    val singleWordTarget = remember(item, subStep) {
+        resolveAccuracyDrillSingleWordTarget(item, subStep)
+    }
+    val supportsSingleWordScoring = singleWordTarget != null
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -970,16 +1172,20 @@ private fun AccuracyWordDrillStage(
     }
 
     val recordIdleLabel = when (subStep) {
-        AccuracyDrillSubStep.WORD_REPEAT_1 -> "录目标词「${item.word}」(1/2)"
-        AccuracyDrillSubStep.WORD_REPEAT_2 -> "录目标词「${item.word}」(2/2)"
-        AccuracyDrillSubStep.MINIMAL_PAIR_TARGET -> "跟读目标词「${pair?.targetWord ?: item.word}」"
-        AccuracyDrillSubStep.MINIMAL_PAIR_CONTRAST -> "跟读对立词「${pair?.contrastWord.orEmpty()}」"
+        AccuracyDrillSubStep.WORD_REPEAT_1 -> "录「${item.word}」并评分 (1/2)"
+        AccuracyDrillSubStep.WORD_REPEAT_2 -> "录「${item.word}」并评分 (2/2)"
+        AccuracyDrillSubStep.MINIMAL_PAIR_TARGET -> "录目标词「${pair?.targetWord ?: item.word}」并评分"
+        AccuracyDrillSubStep.MINIMAL_PAIR_CONTRAST -> "录对立词「${pair?.contrastWord.orEmpty()}」并评分"
         AccuracyDrillSubStep.FULL_SENTENCE -> "整句跟读录音"
     }
 
-    AccuracyUnscoredRecorderCard(
+    AccuracyWordRecorderCard(
         idleButtonLabel = recordIdleLabel,
+        singleWordTarget = singleWordTarget?.word,
         isRecording = isRecording,
+        isScoringWord = isScoringWord,
+        wordScore = wordScore,
+        wordScoreFailed = wordScoreFailed,
         amplitude = amplitude,
         recordingSec = recordingSec,
         hasTempRecording = hasTempRecording,
@@ -988,37 +1194,9 @@ private fun AccuracyWordDrillStage(
         errorMsg = errorMsg,
         onToggleRecord = onToggleRecord,
         onCancelRecord = onCancelRecord,
+        onRetryWordScore = onRetryWordScore,
         onReplayTemp = onReplayTemp
     )
-
-    val nextButtonLabel = when (subStep) {
-        AccuracyDrillSubStep.WORD_REPEAT_1 -> "下一步：目标词第 2 遍"
-        AccuracyDrillSubStep.WORD_REPEAT_2 ->
-            if (pair != null) "下一步：最小对立对" else "下一步：整句跟读"
-        AccuracyDrillSubStep.MINIMAL_PAIR_TARGET ->
-            "下一步：跟读对立词「${pair?.contrastWord.orEmpty()}」"
-        AccuracyDrillSubStep.MINIMAL_PAIR_CONTRAST -> "下一步：整句跟读"
-        AccuracyDrillSubStep.FULL_SENTENCE ->
-            if (itemIndex < totalItems - 1) {
-                "下一个词（${itemIndex + 2}/$totalItems）"
-            } else {
-                "进入复测"
-            }
-    }
-
-    Button(
-        onClick = onAdvanceStep,
-        enabled = !isRecording,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .testTag("accuracy_drill_next_button")
-    ) {
-        Text(
-            text = nextButtonLabel,
-            style = MaterialTheme.typography.labelLarge
-        )
-    }
 }
 
 @Composable
@@ -1087,9 +1265,13 @@ private fun MinimalPairWordTile(
 }
 
 @Composable
-private fun AccuracyUnscoredRecorderCard(
+private fun AccuracyWordRecorderCard(
     idleButtonLabel: String,
+    singleWordTarget: String?,
     isRecording: Boolean,
+    isScoringWord: Boolean,
+    wordScore: WordPronunciationScore?,
+    wordScoreFailed: Boolean,
     amplitude: Float,
     recordingSec: Float,
     hasTempRecording: Boolean,
@@ -1098,8 +1280,10 @@ private fun AccuracyUnscoredRecorderCard(
     errorMsg: String?,
     onToggleRecord: () -> Unit,
     onCancelRecord: () -> Unit,
+    onRetryWordScore: () -> Unit,
     onReplayTemp: () -> Unit
 ) {
+    val isSingleWordMode = !singleWordTarget.isNullOrBlank()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -1111,23 +1295,53 @@ private fun AccuracyUnscoredRecorderCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (isRecording) {
-                LiveWaveformBars(
-                    amplitude = amplitude,
-                    isRecording = true,
-                    barHeight = 28.dp
-                )
-                Text(
-                    text = "录音中 ${"%.1f".format(recordingSec)}s · 练习录音不评分",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            } else {
-                Text(
-                    text = "练习录音仅本地自听，不评分、不落库",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
+            when {
+                isRecording -> {
+                    LiveWaveformBars(
+                        amplitude = amplitude,
+                        isRecording = true,
+                        barHeight = 28.dp
+                    )
+                    Text(
+                        text = if (isSingleWordMode) {
+                            "录音中 ${"%.1f".format(recordingSec)}s · 停止后自动给「$singleWordTarget」评分"
+                        } else {
+                            "录音中 ${"%.1f".format(recordingSec)}s · 整句热身自听"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+
+                isScoringWord -> {
+                    AnalyzingSketchWaveform(
+                        waveHeight = 28.dp,
+                        isActive = true,
+                        fadeOutWhenInactive = false
+                    )
+                    Text(
+                        text = "正在评估单词「${singleWordTarget.orEmpty()}」音素准确度…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("accuracy_word_scoring_indicator")
+                    )
+                }
+
+                else -> {
+                    Text(
+                        text = if (isSingleWordMode) {
+                            "单次录制该单词即可获得独立评分与口型纠音建议"
+                        } else {
+                            "整句热身仅本地自听，下一步进入整句复测正式评分"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            if (wordScore != null && !isRecording && !isScoringWord) {
+                AccuracyWordScoreResultCard(score = wordScore)
             }
 
             if (errorMsg != null) {
@@ -1136,6 +1350,25 @@ private fun AccuracyUnscoredRecorderCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
+            }
+
+            if (wordScoreFailed && !isRecording && !isScoringWord) {
+                OutlinedButton(
+                    onClick = onRetryWordScore,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .testTag("accuracy_word_retry_score_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "重新给单词评分",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("重新评分")
+                }
             }
 
             Row(
@@ -1155,6 +1388,7 @@ private fun AccuracyUnscoredRecorderCard(
 
                 Button(
                     onClick = onToggleRecord,
+                    enabled = !isScoringWord,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isRecording) {
@@ -1175,12 +1409,23 @@ private fun AccuracyUnscoredRecorderCard(
                 ) {
                     Icon(
                         imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isRecording) "停止录音" else idleButtonLabel,
+                        contentDescription = when {
+                            isScoringWord -> "单词评分中"
+                            isRecording && isSingleWordMode -> "结束并评分"
+                            isRecording -> "停止录音"
+                            else -> idleButtonLabel
+                        },
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isRecording) "停止录音" else idleButtonLabel,
+                        text = when {
+                            isScoringWord -> "评分中…"
+                            isRecording && isSingleWordMode -> "结束并评分"
+                            isRecording -> "停止录音"
+                            wordScore != null -> "重录「${singleWordTarget.orEmpty()}」"
+                            else -> idleButtonLabel
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1209,6 +1454,92 @@ private fun AccuracyUnscoredRecorderCard(
 }
 
 @Composable
+internal fun AccuracyWordScoreResultCard(
+    score: WordPronunciationScore
+) {
+    val semantic = LocalSemanticScoreColors.current
+    val (bg, fg, labelZh) = when (score.rating) {
+        WordRating.GOOD -> Triple(semantic.goodContainer, semantic.good, "清晰自然")
+        WordRating.FAIR -> Triple(semantic.fairContainer, semantic.fair, "还需打磨")
+        WordRating.NEEDS_WORK -> Triple(semantic.needsWorkContainer, semantic.needsWork, "重点纠正")
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("accuracy_word_score_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = score.targetWord,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (score.expectedIpa.isNotBlank()) {
+                        Text(
+                            text = score.expectedIpa,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = bg,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${score.score} 分 · $labelZh",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = fg,
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("accuracy_word_score_value")
+                        )
+                    }
+                }
+            }
+
+            if (score.heardText.isNotBlank()) {
+                Text(
+                    text = "识别为：“${score.heardText}”",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = score.tipZh,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("accuracy_word_score_tip")
+            )
+        }
+    }
+}
+
+@Composable
 private fun AccuracyRetestStage(
     session: AccuracyDrillSession,
     retestItem: AccuracyDrillItem,
@@ -1216,7 +1547,6 @@ private fun AccuracyRetestStage(
     hasMicPermission: Boolean,
     isRecording: Boolean,
     isAnalyzing: Boolean,
-    scoreFailed: Boolean,
     errorMsg: String?,
     amplitude: Float,
     recordingSec: Float,
@@ -1224,11 +1554,7 @@ private fun AccuracyRetestStage(
     userRecordingSec: Float,
     isReplayingUser: Boolean,
     onRequestPermission: () -> Unit,
-    onToggleRecord: () -> Unit,
-    onCancelRecord: () -> Unit,
-    onRetryScoring: () -> Unit,
-    onReplayUser: () -> Unit,
-    onFinish: () -> Unit
+    onReplayUser: () -> Unit
 ) {
     val retestReport = session.retestReport
     val ipaText = if (settings.accentEnum == AccentType.UK) retestItem.ipaUk else retestItem.ipaUs
@@ -1351,19 +1677,6 @@ private fun AccuracyRetestStage(
                 }
             }
         }
-
-        Button(
-            onClick = onFinish,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("accuracy_retest_done_button")
-        ) {
-            Text(
-                text = "完成",
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
         return
     }
 
@@ -1437,119 +1750,44 @@ private fun AccuracyRetestStage(
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    if (isRecording || isAnalyzing) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            when {
-                isRecording -> {
-                    LiveWaveformBars(
-                        amplitude = amplitude,
-                        isRecording = true,
-                        barHeight = 28.dp
-                    )
-                    Text(
-                        text = "复测录音中 ${"%.1f".format(recordingSec)}s",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-
-                isAnalyzing -> {
-                    AnalyzingSketchWaveform(
-                        waveHeight = 28.dp,
-                        isActive = true,
-                        fadeOutWhenInactive = false
-                    )
-                    Text(
-                        text = "正在评估发音与音素准确度…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (scoreFailed && !isAnalyzing && !isRecording) {
-                OutlinedButton(
-                    onClick = onRetryScoring,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .testTag("accuracy_retest_retry_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "重新评分",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("重新评分")
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (isRecording) {
-                    OutlinedButton(
-                        onClick = onCancelRecord,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("取消")
+                when {
+                    isRecording -> {
+                        LiveWaveformBars(
+                            amplitude = amplitude,
+                            isRecording = true,
+                            barHeight = 28.dp
+                        )
+                        Text(
+                            text = "复测录音中 ${"%.1f".format(recordingSec)}s",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                     }
-                }
 
-                Button(
-                    onClick = onToggleRecord,
-                    enabled = !isAnalyzing,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRecording) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        contentColor = if (isRecording) {
-                            MaterialTheme.colorScheme.onTertiary
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary
-                        }
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("accuracy_retest_record_button")
-                ) {
-                    Icon(
-                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = when {
-                            isAnalyzing -> "评分中"
-                            isRecording -> "结束并评分"
-                            else -> "开始复测录音"
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = when {
-                            isAnalyzing -> "评分中…"
-                            isRecording -> "结束并评分"
-                            scoreFailed -> "重新录制复测"
-                            else -> "开始复测录音"
-                        },
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    isAnalyzing -> {
+                        AnalyzingSketchWaveform(
+                            waveHeight = 28.dp,
+                            isActive = true,
+                            fadeOutWhenInactive = false
+                        )
+                        Text(
+                            text = "正在评估发音与音素准确度…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

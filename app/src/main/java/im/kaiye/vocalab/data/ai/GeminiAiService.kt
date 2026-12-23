@@ -13,6 +13,7 @@ import im.kaiye.vocalab.data.model.TokenUsageResult
 import im.kaiye.vocalab.data.model.UsageOperation
 import im.kaiye.vocalab.data.model.UserSettings
 import im.kaiye.vocalab.data.model.WordFeedback
+import im.kaiye.vocalab.data.model.WordPronunciationScore
 import im.kaiye.vocalab.data.model.WordRating
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -257,6 +258,60 @@ internal fun parseDialogueOpeningJson(rawText: String): Pair<String, String> {
     return replyEn to replyZh
 }
 
+internal fun parseSingleWordScoreJson(
+    rawText: String,
+    targetWord: String,
+    fallbackIpa: String,
+    usageResult: TokenUsageResult
+): WordPronunciationScore {
+    val trimmed = rawText.trim()
+    if (trimmed.isEmpty()) {
+        throw IllegalStateException("模型未返回单词评分结果，请重试。")
+    }
+    val normalizedJsonText = if (trimmed.startsWith("```")) {
+        trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    } else {
+        trimmed
+    }
+    val json = JSONObject(normalizedJsonText)
+    val score = json.optInt("score", 0).coerceIn(0, 100)
+    val rawRating = json.optCleanString("rating")
+    val rating = when (rawRating.uppercase()) {
+        "GOOD" -> WordRating.GOOD
+        "FAIR" -> WordRating.FAIR
+        "NEEDS_WORK" -> WordRating.NEEDS_WORK
+        else -> when {
+            score >= 80 -> WordRating.GOOD
+            score >= 60 -> WordRating.FAIR
+            else -> WordRating.NEEDS_WORK
+        }
+    }
+    val rawIpa = json.optCleanString("expectedIpa")
+    val expectedIpa = rawIpa.ifBlank { fallbackIpa }
+    val heardText = json.optCleanString("heardText")
+    val tipZh = json.optCleanString("tipZh").ifBlank {
+        when (rating) {
+            WordRating.GOOD -> "单词音素清晰自然，保持这个口型。"
+            WordRating.FAIR -> "整体可懂，注意目标音素的舌位与饱满度。"
+            WordRating.NEEDS_WORK -> "关键音素偏差明显，建议对照示范再慢读一遍。"
+        }
+    }
+    return WordPronunciationScore(
+        targetWord = targetWord,
+        expectedIpa = expectedIpa,
+        score = score,
+        rating = rating,
+        heardText = heardText,
+        tipZh = tipZh,
+        usage = usageResult
+    )
+}
+
 class GeminiAiService(
     private val apiKeyStore: ApiKeyStore,
     private val directClient: DirectGeminiRestClient = DirectGeminiRestClient(),
@@ -290,6 +345,19 @@ class GeminiAiService(
                 ),
                 description = "Word-by-word pronunciation assessment for key words in the sentence"
             )
+        )
+    )
+
+    private val wordPronunciationSchema = Schema.obj(
+        properties = mapOf(
+            "heardText" to Schema.string(description = "Exact English word(s) heard in the learner's recording"),
+            "score" to Schema.integer(description = "Single-word phoneme & stress accuracy score 0-100"),
+            "expectedIpa" to Schema.string(description = "Expected IPA for the target word in target accent enclosed in slashes"),
+            "rating" to Schema.enumeration(
+                values = listOf("GOOD", "FAIR", "NEEDS_WORK"),
+                description = "GOOD (>=80), FAIR (60-79), or NEEDS_WORK (<60)"
+            ),
+            "tipZh" to Schema.string(description = "One concrete, actionable mouth/tongue/vowel tip in Simplified Chinese (under 40 Chinese chars)")
         )
     )
 
@@ -399,12 +467,40 @@ class GeminiAiService(
             "Keep issueZh concise and practical in Simplified Chinese, and naturalExpression simple and idiomatic in English. " +
             "Return JSON strictly matching the schema."
 
+    private val wordPronunciationSystemPrompt =
+        "You are VocaLab, an expert English phonetics coach scoring a learner's ISOLATED SINGLE-WORD recording. " +
+            "Listen carefully to the short audio clip and evaluate ONLY the target English word against the target accent (US or UK). " +
+            "Do NOT penalize for short duration or lack of sentence context. " +
+            "Focus strictly on vowel quality, consonant articulation, word stress, and final consonant release. " +
+            "Grade honestly (0-100): GOOD >= 80, FAIR 60-79, NEEDS_WORK < 60. " +
+            "Give one concise, specific mouth/tongue tip in Simplified Chinese."
+
     private val primaryScoringModel by lazy {
         buildStructuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, pronunciationSchema, pronunciationSystemPrompt)
     }
 
     private val fallbackScoringModel by lazy {
         buildStructuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, pronunciationSchema, pronunciationSystemPrompt)
+    }
+
+    private val primaryWordScoringModel by lazy {
+        buildStructuredModel(
+            modelName = FALLBACK_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            schema = wordPronunciationSchema,
+            systemPrompt = wordPronunciationSystemPrompt,
+            outputTokenLimit = 512
+        )
+    }
+
+    private val fallbackWordScoringModel by lazy {
+        buildStructuredModel(
+            modelName = PRIMARY_MODEL,
+            level = ThinkingLevel.LOW,
+            schema = wordPronunciationSchema,
+            systemPrompt = wordPronunciationSystemPrompt,
+            outputTokenLimit = 512
+        )
     }
 
     private val primaryDialogueModel by lazy {
@@ -639,6 +735,69 @@ class GeminiAiService(
 
         return parseBilledResponse(usageResult) {
             buildPronunciationReport(execution.text, targetText, usageResult)
+        }
+    }
+
+    suspend fun scoreSingleWord(
+        audioWavBytes: ByteArray,
+        audioSeconds: Double,
+        targetWord: String,
+        expectedIpa: String,
+        accent: AccentType,
+        settings: UserSettings
+    ): WordPronunciationScore {
+        ensureWithinMonthlyCostCap()
+        val accentSpec = if (accent == AccentType.UK) {
+            "British English (Received Pronunciation / UK)"
+        } else {
+            "American English (General American / US)"
+        }
+        val ipaLine = if (expectedIpa.isNotBlank()) "\nExpected IPA: $expectedIpa" else ""
+        val promptText = """
+            Evaluate the learner's isolated single-word pronunciation in the attached audio.
+            Target Accent: $accentSpec
+            Target Word: "$targetWord"$ipaLine
+            Score phoneme accuracy (0-100), classify rating (GOOD / FAIR / NEEDS_WORK), report what you heard in heardText, and give one concrete mouth/tongue coaching tip in Simplified Chinese.
+        """.trimIndent()
+
+        val execution = if (shouldUseDirectRoute(ServiceProfileType.TEXT)) {
+            val rest = directClient.generateStructuredAudioJson(
+                timeoutMs = PRIMARY_TIMEOUT_MS,
+                systemInstruction = wordPronunciationSystemPrompt,
+                audioWavBytes = audioWavBytes,
+                userPromptText = promptText,
+                responseSchemaJson = DirectGeminiRestClient.wordPronunciationSchemaJson(),
+                thinkingLevel = "MINIMAL"
+            )
+            StreamExecutionResult(rest.text, "${rest.modelName} · Key", rest.tokens)
+        } else {
+            executeStructuredStreamWithFailover(
+                primary = primaryWordScoringModel,
+                fallback = fallbackWordScoringModel
+            ) {
+                content {
+                    inlineData(audioWavBytes, "audio/wav")
+                    text(promptText)
+                }
+            }
+        }
+
+        val usageResult = buildUsageResult(
+            operation = UsageOperation.ACCENT_SCORING,
+            modelName = execution.modelName,
+            tokens = execution.tokens,
+            audioSeconds = audioSeconds,
+            label = "单词专练 · ${targetWord.take(40)}",
+            settings = settings
+        )
+
+        return parseBilledResponse(usageResult) {
+            parseSingleWordScoreJson(
+                rawText = execution.text,
+                targetWord = targetWord,
+                fallbackIpa = expectedIpa,
+                usageResult = usageResult
+            )
         }
     }
 

@@ -190,6 +190,20 @@ data class PronunciationReport(
         get() = scoringMode == ScoringMode.CF_TRANSCRIBE
 }
 
+data class WordPronunciationScore(
+    val targetWord: String,
+    val expectedIpa: String,
+    val score: Int,
+    val rating: WordRating,
+    val heardText: String,
+    val tipZh: String,
+    val usage: TokenUsageResult,
+    val scoringMode: ScoringMode = ScoringMode.GEMINI
+) {
+    val isCfTranscribeMode: Boolean
+        get() = scoringMode == ScoringMode.CF_TRANSCRIBE
+}
+
 data class DialogueTurn(
     val id: String,
     val speaker: String, // "coach" or "user"

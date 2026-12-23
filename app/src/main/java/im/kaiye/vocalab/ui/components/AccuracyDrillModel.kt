@@ -3,6 +3,10 @@ package im.kaiye.vocalab.ui.components
 import im.kaiye.vocalab.data.model.PracticePhrase
 import im.kaiye.vocalab.data.model.PracticeSession
 import im.kaiye.vocalab.data.model.PronunciationReport
+import im.kaiye.vocalab.data.model.ScoringMode
+import im.kaiye.vocalab.data.model.TokenUsageResult
+import im.kaiye.vocalab.data.model.UsageOperation
+import im.kaiye.vocalab.data.model.WordPronunciationScore
 import im.kaiye.vocalab.data.model.WordRating
 import kotlin.math.roundToInt
 
@@ -481,4 +485,85 @@ fun computeRecentAccuracyAverage(
         .map { it.accuracyScore.coerceIn(0, 100) }
         .average()
         .roundToInt()
+}
+
+data class AccuracyWordScoreTarget(
+    val word: String,
+    val expectedIpa: String
+)
+
+/**
+ * Resolves the single-word scoring target for word-level drill substeps in [AccuracyDrillStage.DRILL].
+ * Returns `null` for [AccuracyDrillSubStep.FULL_SENTENCE] (which serves as unscored warm-up before RETEST).
+ */
+fun resolveAccuracyDrillSingleWordTarget(
+    item: AccuracyDrillItem,
+    subStep: AccuracyDrillSubStep
+): AccuracyWordScoreTarget? = when (subStep) {
+    AccuracyDrillSubStep.WORD_REPEAT_1,
+    AccuracyDrillSubStep.WORD_REPEAT_2 ->
+        item.word.trim().takeIf { it.isNotEmpty() }?.let {
+            AccuracyWordScoreTarget(word = it, expectedIpa = item.wordIpa)
+        }
+
+    AccuracyDrillSubStep.MINIMAL_PAIR_TARGET -> {
+        val pair = item.minimalPair
+        val word = (pair?.targetWord ?: item.word).trim()
+        val ipa = pair?.targetIpa?.ifBlank { item.wordIpa } ?: item.wordIpa
+        word.takeIf { it.isNotEmpty() }?.let { AccuracyWordScoreTarget(word = it, expectedIpa = ipa) }
+    }
+
+    AccuracyDrillSubStep.MINIMAL_PAIR_CONTRAST -> {
+        val pair = item.minimalPair
+        pair?.contrastWord?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            AccuracyWordScoreTarget(word = it, expectedIpa = pair.contrastIpa)
+        }
+    }
+
+    AccuracyDrillSubStep.FULL_SENTENCE -> null
+}
+
+fun wordRatingForScore(score: Int): WordRating = when {
+    score >= 80 -> WordRating.GOOD
+    score >= 60 -> WordRating.FAIR
+    else -> WordRating.NEEDS_WORK
+}
+
+fun scoreSingleWordFromCfTranscript(
+    targetWord: String,
+    expectedIpa: String,
+    transcript: String,
+    modelName: String,
+    audioSeconds: Double
+): WordPronunciationScore {
+    val targetNorm = normalizeWeakWord(targetWord)
+    val spokenTokens = normalizeWordsForMatching(transcript)
+    val exactMatch = targetNorm.isNotEmpty() && spokenTokens.any { it == targetNorm }
+    val score = if (exactMatch) 92 else 48
+    val rating = wordRatingForScore(score)
+    val tip = if (exactMatch) {
+        "单词识别准确，发音清晰。"
+    } else {
+        "转写未识别到「$targetWord」，建议放慢语速把元音和词尾辅音读饱满。"
+    }
+    return WordPronunciationScore(
+        targetWord = targetWord,
+        expectedIpa = expectedIpa,
+        score = score,
+        rating = rating,
+        heardText = transcript.trim(),
+        tipZh = tip,
+        usage = TokenUsageResult(
+            operation = UsageOperation.ACCENT_SCORING,
+            modelName = modelName,
+            promptTokens = 0L,
+            candidatesTokens = 0L,
+            thoughtsTokens = 0L,
+            totalTokens = 0L,
+            audioSeconds = audioSeconds,
+            costUsd = 0.0,
+            label = "单词评分 · $targetWord"
+        ),
+        scoringMode = ScoringMode.CF_TRANSCRIBE
+    )
 }
