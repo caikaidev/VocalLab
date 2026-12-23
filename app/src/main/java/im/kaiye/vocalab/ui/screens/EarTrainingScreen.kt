@@ -16,7 +16,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,22 +38,15 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,7 +56,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,12 +98,9 @@ import im.kaiye.vocalab.ui.components.PassageViewport
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import im.kaiye.vocalab.ui.components.resolveEarTrainingCommandForPrimaryAction
 import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
-import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
 import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
-import im.kaiye.vocalab.ui.theme.rememberGlassChromeStyle
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
-import im.kaiye.vocalab.ui.theme.tactilePressScale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -125,6 +112,8 @@ enum class EarTrainingSubMode(val labelZh: String) {
 @Composable
 fun EarTrainingScreen(
     viewModel: VocaLabViewModel,
+    subMode: EarTrainingSubMode,
+    onModeChange: (EarTrainingSubMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.earTrainingState.collectAsStateWithLifecycle()
@@ -133,8 +122,7 @@ fun EarTrainingScreen(
     val totalMinutes by viewModel.earTrainingTotalMinutes.collectAsStateWithLifecycle()
     val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
-    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
-    var subMode by rememberSaveable { mutableStateOf(EarTrainingSubMode.PHRASE_LIST) }
+    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel, subMode)
 
     Column(modifier = modifier.fillMaxSize()) {
         OpticalSlidingSegmentedControl(
@@ -147,7 +135,7 @@ fun EarTrainingScreen(
                     } else if (next == EarTrainingSubMode.PHRASE_LIST) {
                         viewModel.pauseDailyPassagePlayback()
                     }
-                    subMode = next
+                    onModeChange(next)
                 }
             },
             labelProvider = { it.labelZh },
@@ -198,20 +186,27 @@ fun EarTrainingScreen(
  */
 @Composable
 internal fun rememberEarTrainingCommandDispatcher(
-    viewModel: VocaLabViewModel
+    viewModel: VocaLabViewModel,
+    subMode: EarTrainingSubMode
 ): (EarTrainingPlaybackCommand) -> Unit {
     val context = LocalContext.current
     var requestedNotifOnce by remember { mutableStateOf(false) }
     var pendingStartCommand by remember { mutableStateOf(EarTrainingPlaybackCommand.RESUME) }
+    fun canStart() = subMode == EarTrainingSubMode.PHRASE_LIST &&
+        viewModel.selectedTab.value == im.kaiye.vocalab.ui.MainTab.EAR_TRAINING &&
+        !viewModel.listeningBlocked() && !viewModel.dailyPassageState.value.isPlaying
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         // Proceed regardless of grant result with an explicit Play/Resume command (never toggle).
-        viewModel.dispatchEarTrainingPlaybackCommand(pendingStartCommand)
+        if (canStart()) {
+            viewModel.dispatchEarTrainingPlaybackCommand(pendingStartCommand)
+        }
     }
-    return { command ->
+    return dispatch@{ command ->
         val isStartCommand = command == EarTrainingPlaybackCommand.PLAY ||
             command == EarTrainingPlaybackCommand.RESUME
+        if (isStartCommand && !canStart()) return@dispatch
         if (isStartCommand &&
             !viewModel.earTrainingState.value.isPlaying &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -230,24 +225,10 @@ internal fun rememberEarTrainingCommandDispatcher(
     }
 }
 
-/** The mini player joins the bottom bar only while a listening session is running or paused. */
+/** Running and paused sessions share the global transport, so omit the inline launch button. */
 internal fun earTrainingShowsMiniPlayer(state: EarTrainingState): Boolean =
     state.status == EarTrainingPlaybackStatus.PLAYING ||
         state.status == EarTrainingPlaybackStatus.PAUSED
-
-/** Player layer of the glass bottom bar, wired to the live ear-training session. */
-@Composable
-fun EarTrainingMiniPlayer(viewModel: VocaLabViewModel, modifier: Modifier = Modifier) {
-    val state by viewModel.earTrainingState.collectAsStateWithLifecycle()
-    val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
-    EarTrainingPlayerBar(
-        state = state,
-        onPlaybackCommand = dispatchPlaybackCommand,
-        onPrevious = viewModel::previousEarTrainingPhrase,
-        onNext = viewModel::nextEarTrainingPhrase,
-        modifier = modifier
-    )
-}
 
 internal fun earTrainingPlaylistProgress(state: EarTrainingState): Float =
     if (state.totalCount > 0) {
@@ -350,15 +331,15 @@ internal fun EarTrainingScreenContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 0. Top One-Tap Resume / Play-Pause Primary Control
-            EarTrainingPrimaryResumeButton(
-                controlState = primaryControlState,
-                onClick = {
-                    onPlaybackCommand(
-                        resolveEarTrainingCommandForPrimaryAction(primaryControlState.action)
-                    )
-                }
-            )
+            // The page only starts a new session. The app player owns active and paused sessions.
+            if (!earTrainingShowsMiniPlayer(state)) {
+                EarTrainingPrimaryResumeButton(
+                    controlState = primaryControlState,
+                    onClick = {
+                        onPlaybackCommand(resolveEarTrainingCommandForPrimaryAction(primaryControlState.action))
+                    }
+                )
+            }
 
             // 1. Category Filter Row
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -710,178 +691,6 @@ private fun EarTrainingScrollEdgeFadeOverlay(
     )
 }
 
-@Composable
-internal fun EarTrainingPlayerBar(
-    state: EarTrainingState,
-    onPlaybackCommand: (EarTrainingPlaybackCommand) -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val progressFraction = earTrainingPlaylistProgress(state)
-    val titleText = earTrainingPlayerBarTitle(state)
-    val statusText = earTrainingPlayerBarStatusText(state)
-    val indexText = if (state.totalCount > 0) {
-        "第 ${state.displayIndex}/${state.totalCount} 句"
-    } else {
-        "第 0/0 句"
-    }
-    val glass = rememberGlassChromeStyle()
-    val statusColor = when {
-        state.isPlaying && state.phase == EarTrainingPhase.FOLLOW_PAUSE ->
-            MaterialTheme.colorScheme.secondary
-        state.isPlaying ->
-            MaterialTheme.colorScheme.primary
-        else ->
-            glass.contentMuted
-    }
-    val playInteraction = remember { MutableInteractionSource() }
-
-    // Rendered inside the glass bottom bar's player layer; the container supplies the surface.
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("ear_training_player_bar")
-            .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Left: current phrase info (single-line ellipsized) + index & playback status
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("ear_training_player_bar_title")
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(
-                        text = indexText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = glass.contentMuted,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.testTag("ear_training_progress_text")
-                    )
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glass.contentMuted
-                    )
-                    if (state.isPlaying && state.phase == EarTrainingPhase.LOADING_TTS) {
-                        CircularProgressIndicator(
-                            strokeWidth = 1.5.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = statusColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("ear_training_player_bar_status")
-                    )
-                }
-            }
-
-            // Visual sizes stay compact; IconButton still reserves a 48dp touch target.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(
-                    onClick = onPrevious,
-                    enabled = state.hasPrevious,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("ear_training_prev_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "上一句",
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = {
-                        onPlaybackCommand(
-                            if (state.isPlaying) {
-                                EarTrainingPlaybackCommand.PAUSE
-                            } else {
-                                EarTrainingPlaybackCommand.RESUME
-                            }
-                        )
-                    },
-                    enabled = state.playlist.isNotEmpty(),
-                    interactionSource = playInteraction,
-                    shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .tactilePressScale(playInteraction, pressedScale = 0.93f)
-                        .testTag("ear_training_play_pause_button")
-                ) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isPlaying) "暂停" else "播放",
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-
-                FilledTonalIconButton(
-                    onClick = onNext,
-                    enabled = state.hasNext,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("ear_training_next_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "下一句",
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
-
-        // Playlist progress (整单进度: displayIndex / totalCount)
-        LinearProgressIndicator(
-            progress = { progressFraction },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = glass.divider,
-            strokeCap = StrokeCap.Round,
-            gapSize = 0.dp,
-            drawStopIndicator = {},
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 8.dp)
-                .height(3.dp)
-                .testTag("ear_training_player_bar_progress")
-        )
-    }
-}
 @Composable
 private fun EarTrainingAcousticPulse(
     isPlaying: Boolean,

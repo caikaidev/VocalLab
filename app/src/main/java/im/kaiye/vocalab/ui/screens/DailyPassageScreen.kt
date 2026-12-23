@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -13,7 +12,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,25 +39,16 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -71,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,8 +78,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
 import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
-import im.kaiye.vocalab.data.audio.DailyPassagePlaybackStatus
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
 import im.kaiye.vocalab.data.audio.DailyPassageUiState
 import im.kaiye.vocalab.data.audio.IntensiveListeningStep
 import im.kaiye.vocalab.data.model.DailyPassage
@@ -97,9 +88,7 @@ import im.kaiye.vocalab.ui.VocaLabViewModel
 import im.kaiye.vocalab.ui.components.KaraokePassageView
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
-import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
-import im.kaiye.vocalab.ui.theme.tactilePressScale
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
@@ -162,14 +151,7 @@ internal fun DailyPassageSection(
         onSelectPassage = viewModel::selectDailyPassage,
         onSelectStep = viewModel::setDailyPassageStep,
         onAdvanceStep = viewModel::advanceDailyPassageStep,
-        onTogglePlayPause = viewModel::toggleDailyPassagePlayPause,
-        onSelectSpeed = viewModel::setDailyPassageSpeed,
-        onToggleSentenceLoop = viewModel::toggleDailyPassageSentenceLoop,
-        onTogglePassageLoop = viewModel::toggleDailyPassagePassageLoop,
         onSeekSentence = { idx -> viewModel.seekDailyPassageSentence(idx, autoPlay = true) },
-        onPreviousSentence = viewModel::previousDailyPassageSentence,
-        onNextSentence = viewModel::nextDailyPassageSentence,
-        onRestartPassage = viewModel::restartDailyPassage,
         onToggleChinese = viewModel::toggleDailyPassageChineseTranslation,
         onToggleBlindPeek = viewModel::toggleDailyPassageBlindPeek,
         onToggleRetellPeek = viewModel::toggleDailyPassageRetellPeek,
@@ -215,14 +197,7 @@ internal fun DailyPassageContent(
     onSelectPassage: (String) -> Unit,
     onSelectStep: (IntensiveListeningStep) -> Unit,
     onAdvanceStep: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSelectSpeed: (DailyPassageSpeed) -> Unit,
-    onToggleSentenceLoop: () -> Unit,
-    onTogglePassageLoop: () -> Unit,
     onSeekSentence: (Int) -> Unit,
-    onPreviousSentence: () -> Unit,
-    onNextSentence: () -> Unit,
-    onRestartPassage: () -> Unit,
     onToggleChinese: () -> Unit,
     onToggleBlindPeek: () -> Unit,
     onToggleRetellPeek: () -> Unit,
@@ -274,96 +249,34 @@ internal fun DailyPassageContent(
         val isRecommended = passage.id == state.recommendedPassageId
         val isCheckedInToday = passage.id in progress.checkedInPassageIdsToday
 
-        // 1. Daily Recommended / Selected Passage Hero Header
-        OpticalFolioCard(
-            shape = MaterialTheme.shapes.large,
-            elevation = 3.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("daily_passage_hero_card")
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("daily_passage_hero_card"),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = passage.titleZh,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.weight(1f).testTag("daily_passage_title_zh")
-                    )
-                    TextButton(
-                        onClick = { showLibrarySheet = true },
-                        modifier = Modifier.testTag("daily_passage_library_button")
-                    ) {
-                        Text("换一篇")
-                    }
-                }
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = (if (isRecommended) "今日推荐" else "自选精听") +
-                        " · ${passage.category.labelZh} · ${passage.level} · ${passage.wordCount} 词",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    passage.titleZh, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("daily_passage_title_zh")
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "连续打卡 ${progress.streakDays} 天",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).testTag("daily_passage_stats_line")
-                    )
-                    if (isCheckedInToday) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "今日已打卡",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.testTag("daily_passage_checked_in_badge")
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(
+                    (if (isRecommended) "今日推荐" else "自选") +
+                        " · ${passage.level} · ${passage.wordCount} 词 · 连续 ${progress.streakDays} 天",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("daily_passage_stats_line")
+                )
+                if (isCheckedInToday) Text(
+                    "今日已打卡", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.testTag("daily_passage_checked_in_badge")
+                )
             }
+            TextButton(
+                onClick = { showLibrarySheet = true },
+                modifier = Modifier.testTag("daily_passage_library_button")
+            ) { Text("换一篇") }
         }
-
-        // 2. 4-Step Guided Stepper (盲听 -> 对照 -> 跟读 -> 复述验收)
-        IntensiveStepGuideBar(
-            currentStep = state.step,
-            onSelectStep = onSelectStep
-        )
-
-        // 3. Unified Daily Passage Player Card (speed 0.6/0.8/1.0/1.2 + sentence/passage loop + progress)
-        DailyPassagePlayerCard(
-            state = state,
-            onTogglePlayPause = onTogglePlayPause,
-            onSelectSpeed = onSelectSpeed,
-            onToggleSentenceLoop = onToggleSentenceLoop,
-            onTogglePassageLoop = onTogglePassageLoop,
-            onPreviousSentence = onPreviousSentence,
-            onNextSentence = onNextSentence,
-            onRestartPassage = onRestartPassage
-        )
+        IntensiveStepGuideBar(state.step, onSelectStep)
 
         // 4. Step-Specific Guided Stage Content
         when (state.step) {
@@ -472,271 +385,26 @@ private fun IntensiveStepGuideBar(
     currentStep: IntensiveListeningStep,
     onSelectStep: (IntensiveListeningStep) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("daily_passage_step_bar"),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IntensiveListeningStep.entries.forEach { step ->
-                val isSelected = step == currentStep
-                val isPassed = step.ordinal < currentStep.ordinal
-                val bg by animateColorAsState(
-                    targetValue = when {
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        isPassed -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                        else -> MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    animationSpec = tween(180),
-                    label = "step_bg_${step.name}"
-                )
-                val fg by animateColorAsState(
-                    targetValue = when {
-                        isSelected -> MaterialTheme.colorScheme.onPrimary
-                        isPassed -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    animationSpec = tween(180),
-                    label = "step_fg_${step.name}"
-                )
-                Surface(
-                    color = bg,
-                    shape = RoundedCornerShape(12.dp),
-                    border = if (isSelected) null else opticalSpecularBorder(width = 0.65.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectStep(step) }
-                        .testTag("daily_step_${step.name.lowercase()}")
-                ) {
-                    Box(
-                        modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = step.labelZh,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-        Text(
-            text = "步骤 ${currentStep.stepNumber}/4 · ${currentStep.subtitleZh}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-    }
-}
-
-@Composable
-private fun DailyPassagePlayerCard(
-    state: DailyPassageUiState,
-    onTogglePlayPause: () -> Unit,
-    onSelectSpeed: (DailyPassageSpeed) -> Unit,
-    onToggleSentenceLoop: () -> Unit,
-    onTogglePassageLoop: () -> Unit,
-    onPreviousSentence: () -> Unit,
-    onNextSentence: () -> Unit,
-    onRestartPassage: () -> Unit
-) {
-    val playInteraction = remember { MutableInteractionSource() }
-    val sentenceNumber = if (state.totalSentences > 0) state.currentSentenceIndex + 1 else 0
-
-    OpticalFolioCard(
-        shape = MaterialTheme.shapes.large,
-        elevation = 4.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("daily_passage_player_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            // Top telemetry: sentence index + loop status + passes count
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    Row(Modifier.fillMaxWidth().selectableGroup().testTag("daily_passage_step_bar")) {
+        IntensiveListeningStep.entries.forEach { step ->
+            val selected = currentStep == step
+            Column(
+                modifier = Modifier.weight(1f)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelectStep(step) })
+                    .testTag("daily_step_${step.name.lowercase()}"),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "第 $sentenceNumber/${state.totalSentences} 句",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("daily_player_sentence_counter")
-                    )
-                    if (state.status == DailyPassagePlaybackStatus.LOADING) {
-                        CircularProgressIndicator(
-                            strokeWidth = 1.8.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "已听 ${state.completedPasses} 遍",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("daily_player_pass_counter")
-                )
-            }
-
-            // Smooth progress bar
-            LinearProgressIndicator(
-                progress = { state.passageProgress },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .testTag("daily_player_progress")
-            )
-
-            // Speed segmented selector: 0.6x / 0.8x / 1.0x / 1.2x
-            OpticalSlidingSegmentedControl(
-                items = DailyPassageSpeed.entries,
-                selectedItem = state.speed,
-                onSelect = onSelectSpeed,
-                labelProvider = { it.label },
-                itemTagProvider = { "daily_speed_${it.label.replace('.', '_')}" },
-                itemWidth = null,
-                height = 36.dp,
-                containerTag = "daily_speed_selector",
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Primary transport controls + Loop mode toggles
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilledTonalIconButton(
-                    onClick = onRestartPassage,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("daily_player_restart")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Replay,
-                        contentDescription = "从头播放",
-                        modifier = Modifier.size(19.dp)
+                        if (step == IntensiveListeningStep.RETELL_CHECKIN) "复述" else step.labelZh,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalIconButton(
-                        onClick = onPreviousSentence,
-                        enabled = state.hasPreviousSentence,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("daily_player_prev")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "上一句",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    FilledIconButton(
-                        onClick = onTogglePlayPause,
-                        interactionSource = playInteraction,
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier
-                            .size(52.dp)
-                            .tactilePressScale(playInteraction, pressedScale = 0.93f)
-                            .testTag("daily_player_play_pause")
-                    ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "暂停" else "播放",
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    FilledTonalIconButton(
-                        onClick = onNextSentence,
-                        enabled = state.hasNextSentence,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("daily_player_next")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "下一句",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                // Compact loop mode indicator button (cycles or toggles)
-                Spacer(modifier = Modifier.width(38.dp))
-            }
-
-            // Explicit Loop Mode Chips: 逐句循环 & 整段循环
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = state.loopMode == DailyPassageLoopMode.SENTENCE_LOOP,
-                    onClick = onToggleSentenceLoop,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.RepeatOne,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("逐句循环", style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("daily_loop_sentence_chip")
-                )
-                FilterChip(
-                    selected = state.loopMode == DailyPassageLoopMode.PASSAGE_LOOP,
-                    onClick = onTogglePassageLoop,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Repeat,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("整段循环", style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("daily_loop_passage_chip")
-                )
+                Box(Modifier.width(32.dp).height(3.dp).background(
+                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape
+                ))
             }
         }
     }
@@ -750,17 +418,11 @@ private fun BlindListenStageCard(
     onSeekSentence: (Int) -> Unit,
     onAdvanceStep: () -> Unit
 ) {
-    OpticalFolioCard(
-        shape = MaterialTheme.shapes.large,
-        elevation = 3.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("daily_blind_stage_card")
-    ) {
+    Box(Modifier.fillMaxWidth().testTag("daily_blind_stage_card")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -773,13 +435,13 @@ private fun BlindListenStageCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
+                        imageVector = if (state.blindPeekText) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "盲听模式（文本已隐藏）",
+                        text = if (state.blindPeekText) "已显示原文" else "原文已隐藏",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -833,13 +495,13 @@ private fun BlindListenStageCard(
                             text = if (state.isPlaying) {
                                 "正在播放第 ${state.currentSentenceIndex + 1}/${passage.sentences.size} 句 · ${state.speed.label}"
                             } else {
-                                "点击上方播放，先盲听 1–2 遍"
+                                "先听 1–2 遍，抓住大意和重音"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "听不清？试试降速或逐句循环。",
+                            text = if (state.isPlaying) "可调速或逐句循环" else "点下方「播放精听」开始",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -876,17 +538,11 @@ private fun TextCompareStageCard(
     onAdvanceStep: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalFolioCard(
-            shape = MaterialTheme.shapes.large,
-            elevation = 3.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("daily_compare_stage_card")
-        ) {
+        Box(Modifier.fillMaxWidth().testTag("daily_compare_stage_card")) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -895,7 +551,7 @@ private fun TextCompareStageCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "逐词卡拉OK对照（点击句子跳转）",
+                        text = "点句子跳转",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

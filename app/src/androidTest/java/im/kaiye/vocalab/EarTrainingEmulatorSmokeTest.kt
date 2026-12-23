@@ -32,9 +32,12 @@ import im.kaiye.vocalab.ui.components.EarTrainingPlaybackCommand
 import im.kaiye.vocalab.ui.components.GlassBottomBar
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
 import im.kaiye.vocalab.ui.components.executeEarTrainingPlaybackCommand
-import im.kaiye.vocalab.ui.screens.EarTrainingPlayerBar
+import im.kaiye.vocalab.ui.screens.ListeningControls
+import im.kaiye.vocalab.ui.screens.ListeningSource
+import im.kaiye.vocalab.ui.screens.ListeningPill
+import im.kaiye.vocalab.ui.screens.ListeningTarget
+import im.kaiye.vocalab.ui.screens.earTrainingPlaylistProgress
 import im.kaiye.vocalab.ui.screens.EarTrainingScreenContent
-import im.kaiye.vocalab.ui.screens.earTrainingShowsMiniPlayer
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
 import im.kaiye.vocalab.ui.theme.glassBackdropSource
 import im.kaiye.vocalab.ui.theme.rememberGlassBackdropState
@@ -109,7 +112,7 @@ class EarTrainingEmulatorSmokeTest {
                     val state by coordinator.state.collectAsStateWithLifecycle()
                     val backdrop = rememberGlassBackdropState()
                     val glassStyle = rememberGlassChromeStyle()
-                    val showMiniPlayer = earTrainingShowsMiniPlayer(state)
+                    val showMiniPlayer = state.isPlaying
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalGlassBottomInset provides 124.dp) {
@@ -136,17 +139,22 @@ class EarTrainingEmulatorSmokeTest {
                             }
                         }
 
+                        if (state.isPaused) {
+                            ListeningPill(ListeningTarget(ListeningSource.PHRASES, false),
+                                Modifier.align(Alignment.BottomStart).padding(bottom = 124.dp)) {
+                                dispatch(EarTrainingPlaybackCommand.RESUME)
+                            }
+                        }
                         GlassBottomBar(
                             backdrop = backdrop,
                             style = glassStyle,
                             showTabs = true,
                             playerVisible = showMiniPlayer,
                             playerContent = {
-                                EarTrainingPlayerBar(
-                                    state = state,
-                                    onPlaybackCommand = ::dispatch,
-                                    onPrevious = coordinator::previous,
-                                    onNext = coordinator::next
+                                ListeningControls(
+                                    ListeningSource.PHRASES, "句集", state.hasPrevious, state.hasNext,
+                                    earTrainingPlaylistProgress(state), coordinator::previous, coordinator::next,
+                                    { coordinator.pause() }, {}, null
                                 )
                             },
                             tabsContent = {
@@ -195,11 +203,7 @@ class EarTrainingEmulatorSmokeTest {
             composeRule.onNodeWithTag("ear_training_play_pause_button").performClick()
             composeRule.waitForIdle()
             assertEquals(EarTrainingPlaybackStatus.PAUSED, coordinator.state.value.status)
-            composeRule.onNodeWithTag("ear_training_player_bar_status")
-                .assertTextContains("已暂停", substring = true)
-
-            // 5. Resume via top primary button -> PLAYING again
-            composeRule.onNodeWithTag("ear_training_primary_resume_button").performClick()
+            composeRule.onNodeWithTag("listening_shortcut").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             assertEquals(EarTrainingPlaybackStatus.PLAYING, coordinator.state.value.status)
 
