@@ -9,6 +9,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performScrollTo
 import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
 import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
@@ -101,6 +103,7 @@ class DailyPassageUiTest {
         }
 
         composeRule.onNodeWithTag("karaoke_passage_view").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_return_to_sentence").assertDoesNotExist()
         // Step 1: Blind listening card visible, speed selector works
         composeRule.onNodeWithTag("daily_blind_stage_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("daily_speed_1_2x").performScrollTo().performClick()
@@ -122,6 +125,15 @@ class DailyPassageUiTest {
         composeRule.runOnIdle { uiState = uiState.copy(currentSentenceIndex = last, currentWordIndex = 0) }
         composeRule.mainClock.advanceTimeBy(600)
         composeRule.onNodeWithTag("karaoke_sentence_$last").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_return_to_sentence").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_viewport").performTouchInput {
+            swipeDown()
+        }
+        composeRule.mainClock.advanceTimeBy(3000)
+        composeRule.onNodeWithTag("daily_return_to_sentence").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithTag("karaoke_sentence_$last").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_return_to_sentence").assertDoesNotExist()
         composeRule.runOnIdle { uiState = uiState.copy(currentSentenceIndex = 0) }
         composeRule.mainClock.advanceTimeBy(600)
         composeRule.onNodeWithTag("karaoke_sentence_0").assertIsDisplayed()

@@ -27,4 +27,24 @@ class SentenceFollowTest {
         assertEquals(0, delta(720, 0))
         assertEquals(0, sentenceScrollDelta(500, 40, 0, 0, 20, false))
     }
+
+    @Test fun shortcutOnlyWhenEntireSentenceLeavesUsableArea() {
+        fun outside(top: Int, height: Int = 100) =
+            sentenceOutsideViewport(top, height, viewport = 640, bottomInset = 100, margin = 20)
+        assertEquals(true, outside(-80))
+        assertEquals(false, outside(-79))
+        assertEquals(true, outside(520))
+        assertEquals(false, outside(519))
+        assertEquals(false, outside(-90, 900))
+        assertEquals(false, outside(700, 0))
+        assertEquals(false, sentenceOutsideViewport(30, 120, 0, 0, 20))
+    }
+
+    @Test fun returningFromEitherDirectionHidesShortcutIncludingLongRows() {
+        for ((top, height) in listOf(-600 to 120, 800 to 120, 900 to 1200)) {
+            val after = top - delta(top, height)
+            assertEquals(false, sentenceOutsideViewport(after, height, 640, 100, 20))
+            assertEquals(0, delta(after, height))
+        }
+    }
 }

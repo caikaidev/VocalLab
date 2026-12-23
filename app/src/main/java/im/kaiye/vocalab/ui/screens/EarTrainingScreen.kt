@@ -1256,6 +1256,7 @@ internal fun DailyPassageViewport(
     val edgeFadeColor = MaterialTheme.colorScheme.background
     val viewport = remember(dailyScroll) { PassageViewport(dailyScroll) }
     Box(modifier = modifier.fillMaxWidth()
+        .testTag("daily_viewport")
         .onGloballyPositioned { viewport.coordinates = it }) {
         Column(
             modifier = Modifier
@@ -1278,5 +1279,17 @@ internal fun DailyPassageViewport(
             fadeBottom = bottomInset == 0.dp,
             modifier = Modifier.fillMaxSize()
         )
+        val returnToSentence = viewport.returnToSentence
+        if (returnToSentence != null && !dailyScroll.isScrollInProgress) {
+            FilledTonalButton(
+                onClick = returnToSentence,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = bottomInset + 12.dp)
+                    .testTag("daily_return_to_sentence")
+            ) {
+                Text("回到当前句")
+            }
+        }
     }
 }

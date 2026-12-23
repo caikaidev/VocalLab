@@ -1,6 +1,10 @@
 package im.kaiye.vocalab.ui.components
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.collect
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -61,11 +65,13 @@ import kotlin.math.roundToInt
 
 internal class PassageViewport(val scroll: ScrollState) {
     var coordinates: LayoutCoordinates? = null
+    var returnToSentence by mutableStateOf<(() -> Unit)?>(null)
 }
 
 internal val LocalPassageViewport = staticCompositionLocalOf<PassageViewport?> { null }
 
 private class SentenceAnchor {
+    var browsing = false
     var coordinates: LayoutCoordinates? = null
 }
 
@@ -91,21 +97,36 @@ fun KaraokePassageView(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val anchor = remember(sentences, activeSentenceIndex) { SentenceAnchor() }
 
-    // Word ticks and repeat passes must not restart scrolling. A newer sentence cancels stale work.
-    LaunchedEffect(viewport, anchor, isPlaying, inset, showChineseTranslation, onlyShowActiveSentence) {
-        if (!isPlaying || viewport == null) return@LaunchedEffect
-        delay(90) // Coalesce quick skips and let the new row (including any loop badge) settle.
-        val parent = viewport.coordinates?.takeIf { it.isAttached } ?: return@LaunchedEffect
-        val row = anchor.coordinates?.takeIf { it.isAttached } ?: return@LaunchedEffect
+    val scope = androidx.compose.runtime.key(anchor, inset) { rememberCoroutineScope() }
+    val bottomPx = with(density) { inset.roundToPx() }
+    val marginPx = with(density) { 20.dp.roundToPx() }
+
+    suspend fun reveal() {
+        if (viewport == null) return
+        val parent = viewport.coordinates?.takeIf { it.isAttached } ?: return
+        val row = anchor.coordinates?.takeIf { it.isAttached } ?: return
         val delta = sentenceScrollDelta(
-            top = parent.localPositionOf(row, Offset.Zero).y.roundToInt(),
-            height = row.size.height,
-            viewport = parent.size.height,
-            bottomInset = with(density) { inset.roundToPx() },
-            margin = with(density) { 20.dp.roundToPx() },
-            scrolling = viewport.scroll.isScrollInProgress
+            parent.localPositionOf(row, Offset.Zero).y.roundToInt(), row.size.height,
+            parent.size.height, bottomPx, marginPx, viewport.scroll.isScrollInProgress
         )
         if (delta != 0) viewport.scroll.animateScrollBy(delta.toFloat(), tween(200))
+    }
+
+    if (viewport != null) {
+        DisposableEffect(viewport, anchor, bottomPx, marginPx) {
+            onDispose { viewport.returnToSentence = null }
+        }
+        // Word ticks and same-sentence repeats do not restart the effect.
+        LaunchedEffect(viewport, anchor, isPlaying, bottomPx, showChineseTranslation, onlyShowActiveSentence) {
+            if (!isPlaying) return@LaunchedEffect
+            delay(90)
+            reveal()
+        }
+        LaunchedEffect(viewport, anchor, bottomPx, marginPx) {
+            viewport.scroll.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) anchor.browsing = true
+            }
+        }
     }
 
     val displayedSentences = remember(sentences, activeSentenceIndex, onlyShowActiveSentence) {
@@ -126,7 +147,20 @@ fun KaraokePassageView(
             val isActiveSentence = sentence.index == activeSentenceIndex
             KaraokeSentenceBlock(
                 modifier = if (isActiveSentence) {
-                    Modifier.onGloballyPositioned { anchor.coordinates = it }
+                    Modifier.onGloballyPositioned { row ->
+                        anchor.coordinates = row
+                        val parent = viewport?.coordinates
+                        if (viewport != null && parent != null && parent.isAttached && anchor.browsing) {
+                            val top = parent.localPositionOf(row, Offset.Zero).y.roundToInt()
+                            val outside = sentenceOutsideViewport(
+                                top, row.size.height, parent.size.height, bottomPx, marginPx
+                            )
+                            if (!outside) viewport.returnToSentence = null
+                            else if (viewport.returnToSentence == null) {
+                                viewport.returnToSentence = { scope.launch { reveal() } }
+                            }
+                        }
+                    }
                 } else Modifier,
                 sentence = sentence,
                 isActiveSentence = isActiveSentence,

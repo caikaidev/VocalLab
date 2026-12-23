@@ -17,3 +17,15 @@ internal fun sentenceScrollDelta(
         else -> 0
     }
 }
+
+/** Partly visible rows (especially very long ones) don't need a floating shortcut. */
+internal fun sentenceOutsideViewport(
+    top: Int,
+    height: Int,
+    viewport: Int,
+    bottomInset: Int,
+    margin: Int
+): Boolean {
+    val end = viewport - bottomInset - margin
+    return height > 0 && end > margin && (top + height <= margin || top >= end)
+}
