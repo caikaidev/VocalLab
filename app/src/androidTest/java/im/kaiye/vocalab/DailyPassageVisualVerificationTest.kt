@@ -113,18 +113,18 @@ class DailyPassageVisualVerificationTest {
         // 4. Advance to Step 2: Text Compare + live 60fps Karaoke capsule playback!
         rule.onNodeWithTag("daily_step_text_compare").performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("daily_speed_0_8x").performScrollTo().performClick()
-        rule.onNodeWithTag("daily_loop_sentence_chip").performScrollTo().performClick()
-        // Scroll karaoke_sentence_1 into view BEFORE starting playback so player + sentence 0 are both visible!
-        rule.onNodeWithTag("karaoke_sentence_1").performScrollTo()
-        rule.waitForIdle()
-
-        // Start playback and capture live 60fps Karaoke capsule gliding across Line 1 -> Line 2 -> Line 3!
-        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        rule.onNodeWithTag("listening_shortcut").performClick()
+        rule.onNodeWithTag("listening_collapse").performClick()
+        rule.onNodeWithTag("listening_shortcut").performClick()
+        rule.onNodeWithTag("daily_speed_selector").performClick()
+        rule.onNodeWithTag("daily_speed_0_8x").performClick()
+        rule.onNodeWithTag("daily_loop_selector").performClick()
+        rule.onNodeWithTag("daily_loop_sentence_loop").performClick()
         saveScreen("04-karaoke-08x-line1", waitIdle = false, delayMs = 900L)
         saveScreen("05-karaoke-08x-line2-wrap", waitIdle = false, delayMs = 1500L)
 
         // Switch speed live to 1.2x while playing (zero waitForIdle so motion stays continuous in video!)
+        rule.onNodeWithTag("daily_speed_selector").performClick()
         rule.onNodeWithTag("daily_speed_1_2x").performClick()
         saveScreen("06-karaoke-12x-sentence-loop", waitIdle = false, delayMs = 1200L)
 
@@ -157,7 +157,7 @@ class DailyPassageVisualVerificationTest {
         rule.runOnUiThread { darkMode = true }
         rule.onNodeWithTag("karaoke_sentence_1").performScrollTo()
         rule.waitForIdle()
-        rule.onNodeWithTag("daily_player_play_pause").performClick()
+        rule.onNodeWithTag("listening_shortcut").performClick()
         saveScreen("11-daily-karaoke-dark", waitIdle = false, delayMs = 1400L)
         rule.onNodeWithTag("daily_player_play_pause").performClick()
         rule.waitForIdle()

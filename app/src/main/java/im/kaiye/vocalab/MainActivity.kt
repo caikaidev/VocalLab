@@ -141,9 +141,13 @@ import im.kaiye.vocalab.ui.screens.AuthScreen
 import im.kaiye.vocalab.ui.screens.DialogueCoachScreen
 import im.kaiye.vocalab.ui.components.GlassBottomBar
 import im.kaiye.vocalab.ui.components.LocalGlassBottomInset
-import im.kaiye.vocalab.ui.screens.EarTrainingMiniPlayer
+import androidx.compose.runtime.saveable.rememberSaveable
+import im.kaiye.vocalab.ui.screens.EarTrainingSubMode
+import im.kaiye.vocalab.ui.screens.ListeningPlayer
+import im.kaiye.vocalab.ui.screens.ListeningShortcut
+import im.kaiye.vocalab.ui.screens.ListeningSource
+import im.kaiye.vocalab.ui.screens.rememberListeningTarget
 import im.kaiye.vocalab.ui.screens.EarTrainingScreen
-import im.kaiye.vocalab.ui.screens.earTrainingShowsMiniPlayer
 import im.kaiye.vocalab.ui.screens.ProfileScreen
 import im.kaiye.vocalab.ui.screens.QuotaLedgerScreen
 import im.kaiye.vocalab.ui.screens.SettingsScreen
@@ -365,9 +369,17 @@ internal fun VocaLabAuthenticatedShell(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val costCapViolation by viewModel.costCapViolation.collectAsStateWithLifecycle()
     val apiKeyRequiredNotice by viewModel.apiKeyRequiredNotice.collectAsStateWithLifecycle()
-    val earMiniPlayerActive by remember(viewModel) {
-        viewModel.earTrainingState.map(::earTrainingShowsMiniPlayer).distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
+    var earMode by rememberSaveable { mutableStateOf(EarTrainingSubMode.PHRASE_LIST) }
+    val route = when {
+        selectedTab != MainTab.EAR_TRAINING -> null
+        earMode == EarTrainingSubMode.DAILY_PASSAGE -> ListeningSource.DAILY
+        else -> ListeningSource.PHRASES
+    }
+    val target = rememberListeningTarget(viewModel, route)
+    var folded by rememberSaveable { mutableStateOf<ListeningSource?>(null) }
+    LaunchedEffect(target) {
+        if (target?.playing != true || target.source != folded) folded = null
+    }
     val todayReviewItems by viewModel.todayReviewItems.collectAsStateWithLifecycle()
     var linkingGoogleAccount by remember { mutableStateOf(false) }
     var linkGoogleAccountError by remember { mutableStateOf<String?>(null) }
@@ -421,6 +433,7 @@ internal fun VocaLabAuthenticatedShell(
 
     LaunchedEffect(openEarTrainingTrigger) {
         if (openEarTrainingTrigger > 0) {
+            earMode = EarTrainingSubMode.PHRASE_LIST
             viewModel.selectTab(MainTab.EAR_TRAINING)
         }
     }
@@ -444,7 +457,7 @@ internal fun VocaLabAuthenticatedShell(
         val glassStyle = rememberGlassChromeStyle()
         val glassBackdrop = rememberGlassBackdropState()
         val showTabLayer = !useNavRail && !hidePrimaryChrome
-        val showPlayerLayer = !hidePrimaryChrome && selectedTab == MainTab.EAR_TRAINING && earMiniPlayerActive
+        val showPlayerLayer = !hidePrimaryChrome && target?.expanded(folded) == true
         // On wide screens the rail owns navigation, so the bar exists only for the player layer.
         val showGlassBar = showTabLayer || showPlayerLayer
         var glassBarHeightPx by remember { mutableIntStateOf(0) }
@@ -646,7 +659,7 @@ internal fun VocaLabAuthenticatedShell(
                                 when (selectedTab) {
                                     MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
                                     MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
-                                    MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel)
+                                    MainTab.EAR_TRAINING -> EarTrainingScreen(viewModel = viewModel, subMode = earMode, onModeChange = { earMode = it })
                                     MainTab.PROFILE -> when {
                                         isVocabularyBookOpen && vocabularyStudySession != null -> {
                                             vocabularyStudySession?.let { activeSession ->
@@ -678,7 +691,13 @@ internal fun VocaLabAuthenticatedShell(
                 style = glassStyle,
                 showTabs = showTabLayer,
                 playerVisible = showPlayerLayer,
-                playerContent = { EarTrainingMiniPlayer(viewModel = viewModel) },
+                playerContent = {
+                    if (showPlayerLayer && target != null) {
+                        key(target.source) {
+                            ListeningPlayer(viewModel, target) { folded = target.source }
+                        }
+                    }
+                },
                 tabsContent = {
                     PrimaryNavigationBar(
                         selectedTab = selectedTab,
@@ -689,6 +708,14 @@ internal fun VocaLabAuthenticatedShell(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { glassBarHeightPx = it.height }
+            )
+        }
+        if (!hidePrimaryChrome && !showPlayerLayer && target != null && imeBottom == 0.dp) {
+            ListeningShortcut(
+                viewModel, target, onExpand = { folded = null },
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = if (useNavRail) 96.dp else 16.dp,
+                        bottom = maxOf(glassBottomInset, navBarsBottom) + 8.dp)
             )
         }
     }
