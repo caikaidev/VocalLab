@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
 
 plugins {
   alias(libs.plugins.android.application)
@@ -36,6 +37,9 @@ android {
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -105,6 +109,31 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+// Fail fast if a release packaging/signing task is invoked without valid signing credentials,
+// so CI or local builds can never silently emit an unsigned release APK/AAB.
+val releaseKeystorePathProvider = providers.environmentVariable("KEYSTORE_PATH")
+  .orElse("${rootDir}/my-upload-key.jks")
+val releaseStorePasswordProvider = providers.environmentVariable("STORE_PASSWORD")
+val releaseKeyPasswordProvider = providers.environmentVariable("KEY_PASSWORD")
+
+tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }.configureEach {
+  val ksPathProvider = releaseKeystorePathProvider
+  val storePwdProvider = releaseStorePasswordProvider
+  val keyPwdProvider = releaseKeyPasswordProvider
+  doFirst {
+    val ksFile = File(ksPathProvider.get())
+    val storePwd = storePwdProvider.orNull
+    val keyPwd = keyPwdProvider.orNull
+    if (!ksFile.isFile || storePwd.isNullOrBlank() || keyPwd.isNullOrBlank()) {
+      throw GradleException(
+        "Release signing configuration is incomplete (keystore=${ksFile.path}, " +
+          "exists=${ksFile.isFile}, hasStorePassword=${!storePwd.isNullOrBlank()}, " +
+          "hasKeyPassword=${!keyPwd.isNullOrBlank()}). Refusing to produce an unsigned release artifact."
+      )
+    }
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

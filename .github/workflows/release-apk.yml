@@ -304,6 +304,12 @@ jobs:
           # 5. Print public SHA-1 / SHA-256 fingerprints (safe public metadata) for Firebase registration
           FINGERPRINTS="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload \
             | grep -E '^[[:space:]]*(SHA-?1|SHA-?256):' | sed 's/^[[:space:]]*//')"
+          EXPECTED_SHA256="$(printf '%s\n' "$FINGERPRINTS" \
+            | grep -m1 -E '^SHA-?256:' | sed -E 's/^SHA-?256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_SHA256" ]; then
+            echo "::error::无法从 keystore 别名 upload 提取 SHA-256 指纹，终止发布构建。"
+            exit 1
+          fi
           echo "================================================================"
           echo "Release Certificate Fingerprints (copy to Firebase / chat):"
           echo "$FINGERPRINTS"
@@ -343,6 +349,78 @@ jobs:
           if [ "$BUILD_AAB" = "true" ]; then
             ./gradlew :app:bundleRelease --no-daemon
           fi
+
+          # 8. Strictly verify APK/AAB signatures (fail build immediately if unsigned, scheme missing, or cert mismatch)
+          if compgen -G "app/build/outputs/apk/release/*unsigned*.apk" > /dev/null; then
+            echo "::error::检测到未签名产物 (*unsigned*.apk)，签名步骤未生效，终止构建。"
+            ls -la app/build/outputs/apk/release/
+            exit 1
+          fi
+
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' ! -name '*unsigned*' | sort | head -n 1)"
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::未找到已签名的 Release APK 产物。"
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name zipalign 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::未找到 Android SDK apksigner（SDK_ROOT=$SDK_ROOT），无法校验 APK 签名。"
+            exit 1
+          fi
+
+          echo "Verifying APK signature with $APKSIGNER: $APK_SRC"
+          # Verify with min-sdk 24 (runtime target) AND min-sdk 23 (forces apksigner to also validate V1 JAR signature)
+          "$APKSIGNER" verify --verbose --min-sdk-version 24 "$APK_SRC" >/dev/null
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 23 "$APK_SRC")"
+          echo "$VERIFY_OUT"
+
+          for SCHEME in \
+            "Verified using v1 scheme (JAR signing): true" \
+            "Verified using v2 scheme (APK Signature Scheme v2): true" \
+            "Verified using v3 scheme (APK Signature Scheme v3): true"; do
+            if ! printf '%s\n' "$VERIFY_OUT" | grep -Fq "$SCHEME"; then
+              echo "::error::APK 缺少必需的签名方案：$SCHEME（vivo 等国产 ROM 需要 V1+V2+V3 完整签名）"
+              exit 1
+            fi
+          done
+
+          ACTUAL_SHA256="$(printf '%s\n' "$VERIFY_OUT" \
+            | grep -m1 'Signer #1 certificate SHA-256 digest:' | awk '{print tolower($NF)}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::APK 签名证书 SHA-256 (${ACTUAL_SHA256:-空}) 与 1Password release-signing 证书 (${EXPECTED_SHA256}) 不一致！"
+            exit 1
+          fi
+
+          if ! unzip -l "$APK_SRC" | grep -Eq 'META-INF/[^/]+\.(RSA|DSA|EC)$'; then
+            echo "::error::APK META-INF 中缺少 V1 证书块 (*.RSA/*.DSA/*.EC)。"
+            exit 1
+          fi
+
+          jarsigner -verify "$APK_SRC" >/dev/null
+
+          if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -v 4 "$APK_SRC" >/dev/null
+          fi
+
+          if [ "$BUILD_AAB" = "true" ]; then
+            AAB_SRC="$(find app/build/outputs/bundle/release -maxdepth 1 -type f -name '*.aab' | sort | head -n 1)"
+            if [ -z "$AAB_SRC" ] || [ ! -f "$AAB_SRC" ]; then
+              echo "::error::未找到 Release AAB 产物。"
+              exit 1
+            fi
+            jarsigner -verify "$AAB_SRC" >/dev/null
+          fi
+
+          {
+            echo "### Verified APK Signature (V1 + V2 + V3)"
+            echo '```text'
+            printf '%s\n' "$VERIFY_OUT" | grep -E '^(Verifies|Verified using v[123] |Number of signers|Signer #1 certificate (DN|SHA-256|SHA-1))'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ensure temporary signing files are removed
         if: always()
@@ -388,7 +466,11 @@ jobs:
             RELEASE_TAG="v${APP_VERSION}-${BUILD_TIME}"
           fi
 
-          APK_SRC="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' ! -name '*unsigned*' | sort | head -n 1)"
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::打包产物目录中未找到已签名的 Release APK。"
+            exit 1
+          fi
           APK_FILENAME="${APP_NAME}-v${APP_VERSION}-${BUILD_TIME}.apk"
           cp "$APK_SRC" "${OUT_DIR}/${APK_FILENAME}"
           APK_SIZE="$(du -h "${OUT_DIR}/${APK_FILENAME}" | cut -f1)"
