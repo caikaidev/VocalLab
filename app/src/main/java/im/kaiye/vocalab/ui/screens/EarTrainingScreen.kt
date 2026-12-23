@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,11 +104,17 @@ import im.kaiye.vocalab.ui.components.resolveEarTrainingCommandForPrimaryAction
 import im.kaiye.vocalab.ui.components.resolveEarTrainingPrimaryControlState
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.OpticalFolioCard
+import im.kaiye.vocalab.ui.theme.OpticalSlidingSegmentedControl
 import im.kaiye.vocalab.ui.theme.rememberGlassChromeStyle
 import im.kaiye.vocalab.ui.theme.opticalSpecularBorder
 import im.kaiye.vocalab.ui.theme.tactilePressScale
 import kotlin.math.PI
 import kotlin.math.sin
+
+enum class EarTrainingSubMode(val labelZh: String) {
+    PHRASE_LIST("句集磨耳"),
+    DAILY_PASSAGE("每日精听")
+}
 
 @Composable
 fun EarTrainingScreen(
@@ -121,24 +128,81 @@ fun EarTrainingScreen(
     val preloadState by viewModel.earTrainingPreloadState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val dispatchPlaybackCommand = rememberEarTrainingCommandDispatcher(viewModel)
+    var subMode by rememberSaveable { mutableStateOf(EarTrainingSubMode.PHRASE_LIST) }
 
-    EarTrainingScreenContent(
-        state = state,
-        totalMinutes = totalMinutes,
-        accentShortLabel = settings.accentEnum.shortLabel,
-        checkpoint = checkpoint,
-        allPhrases = allPhrases,
-        preloadState = preloadState,
-        isDeviceTts = settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS,
-        onSelectCategory = viewModel::selectEarTrainingCategory,
-        onSetShuffle = viewModel::setEarTrainingShuffle,
-        onPlaybackCommand = dispatchPlaybackCommand,
-        onPreloadPlaylist = viewModel::preloadCurrentEarTrainingPlaylist,
-        onCancelPreload = viewModel::cancelEarTrainingPreload,
-        onRetryFailedPreload = viewModel::retryFailedEarTrainingPreload,
-        onOpenCostCapSettings = viewModel::openMonthlyCostCapSettings,
-        modifier = modifier
-    )
+    Column(modifier = modifier.fillMaxSize()) {
+        OpticalSlidingSegmentedControl(
+            items = EarTrainingSubMode.entries,
+            selectedItem = subMode,
+            onSelect = { next ->
+                if (next != subMode) {
+                    if (next == EarTrainingSubMode.DAILY_PASSAGE && state.isPlaying) {
+                        viewModel.pauseEarTraining()
+                    } else if (next == EarTrainingSubMode.PHRASE_LIST) {
+                        viewModel.pauseDailyPassagePlayback()
+                    }
+                    subMode = next
+                }
+            },
+            labelProvider = { it.labelZh },
+            itemTagProvider = { "ear_submode_${it.name.lowercase()}" },
+            itemWidth = null,
+            height = 38.dp,
+            containerTag = "ear_submode_switcher",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = EarTrainingPageHorizontalPadding, vertical = 8.dp)
+        )
+
+        when (subMode) {
+            EarTrainingSubMode.PHRASE_LIST -> {
+                EarTrainingScreenContent(
+                    state = state,
+                    totalMinutes = totalMinutes,
+                    accentShortLabel = settings.accentEnum.shortLabel,
+                    checkpoint = checkpoint,
+                    allPhrases = allPhrases,
+                    preloadState = preloadState,
+                    isDeviceTts = settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS,
+                    onSelectCategory = viewModel::selectEarTrainingCategory,
+                    onSetShuffle = viewModel::setEarTrainingShuffle,
+                    onPlaybackCommand = dispatchPlaybackCommand,
+                    onPreloadPlaylist = viewModel::preloadCurrentEarTrainingPlaylist,
+                    onCancelPreload = viewModel::cancelEarTrainingPreload,
+                    onRetryFailedPreload = viewModel::retryFailedEarTrainingPreload,
+                    onOpenCostCapSettings = viewModel::openMonthlyCostCapSettings,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            EarTrainingSubMode.DAILY_PASSAGE -> {
+                val dailyScroll = rememberScrollState()
+                val bottomInset = LocalGlassBottomInset.current
+                val edgeFadeColor = MaterialTheme.colorScheme.background
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(dailyScroll)
+                            .padding(
+                                start = EarTrainingPageHorizontalPadding,
+                                top = 6.dp,
+                                end = EarTrainingPageHorizontalPadding,
+                                bottom = bottomInset + 24.dp
+                            )
+                    ) {
+                        DailyPassageSection(viewModel = viewModel)
+                    }
+                    EarTrainingScrollEdgeFadeOverlay(
+                        scrollState = dailyScroll,
+                        fadeColor = edgeFadeColor,
+                        fadeBottom = bottomInset == 0.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

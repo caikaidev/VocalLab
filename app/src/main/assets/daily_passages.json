@@ -1,0 +1,461 @@
+{
+  "version": 1,
+  "passages": [
+    {
+      "id": "work_standup_sprint",
+      "category": "WORK",
+      "level": "A2-B1",
+      "titleZh": "每日站会与迭代同步",
+      "titleEn": "A Smooth Morning Standup",
+      "summaryZh": "介绍了一个软件团队每天早上九点的十分钟站会流程：成员依次简短同步昨天完成的任务、今天的工作重点以及遇到的阻碍，避免长篇讨论，把细节留到会后专项沟通。",
+      "retellPromptZh": "用 2–3 句英文复述这个团队的站会流程，试着用上 on track、run into a blocker、follow up。",
+      "keyPhrases": [
+        { "phrase": "stay on track", "meaningZh": "保持进度正常" },
+        { "phrase": "wrap up", "meaningZh": "收尾、完成" },
+        { "phrase": "run into a blocker", "meaningZh": "遇到阻碍/卡点" },
+        { "phrase": "follow up after", "meaningZh": "会后跟进" },
+        { "phrase": "keep it brief", "meaningZh": "保持简短" }
+      ],
+      "sentences": [
+        {
+          "english": "Every morning at nine, our engineering team meets for a quick ten-minute standup.",
+          "chinese": "每天早上九点，我们的工程团队都会开一个十分钟的快速站会。"
+        },
+        {
+          "english": "The goal is simple: everyone shares a brief update so the whole sprint stays on track.",
+          "chinese": "目标很简单：每个人简短同步一下进展，确保整个迭代保持正常进度。"
+        },
+        {
+          "english": "I usually start by mentioning what I wrapped up yesterday, like fixing a login bug or reviewing a pull request.",
+          "chinese": "我通常会先说昨天收尾的工作，比如修复了一个登录缺陷，或者评审了一个合并请求。"
+        },
+        {
+          "english": "Next, I explain my main priority for today so my teammates know what I am focusing on.",
+          "chinese": "接着，我会说明今天的首要任务，让同事清楚我的工作重心。"
+        },
+        {
+          "english": "If I run into a blocker, such as a missing test account or a slow API, I bring it up right away.",
+          "chinese": "如果我遇到了阻碍，比如缺少测试账号或接口响应很慢，我会马上提出来。"
+        },
+        {
+          "english": "Instead of solving deep technical problems during the call, we keep it brief and follow up after in a smaller chat.",
+          "chinese": "我们不会在站会上展开解决复杂的技术细节，而是保持简短，会后拉小群单独跟进。"
+        },
+        {
+          "english": "This simple habit saves time and helps everyone start the workday with clear focus.",
+          "chinese": "这个简单的习惯既省时间，又能让每个人带着清晰的目标开启一天的工作。"
+        }
+      ]
+    },
+    {
+      "id": "work_code_review",
+      "category": "WORK",
+      "level": "B1",
+      "titleZh": "代码评审与建设性反馈",
+      "titleEn": "Giving Friendly Code Review Feedback",
+      "summaryZh": "讲述了团队中如何做好代码评审：提交前先自己通读变更、写清改动说明，评审时重点关注逻辑边界与可读性，并用友善、具体的提问方式给出建议。",
+      "retellPromptZh": "用 2–3 句英文说说怎样做好一次友善高效的代码评审，可用 walk through、edge case、clear context。",
+      "keyPhrases": [
+        { "phrase": "walk through", "meaningZh": "通读、梳理一遍" },
+        { "phrase": "clear context", "meaningZh": "清晰的背景说明" },
+        { "phrase": "edge case", "meaningZh": "边界情况" },
+        { "phrase": "make sense", "meaningZh": "说得通、合理" },
+        { "phrase": "point out", "meaningZh": "指出" }
+      ],
+      "sentences": [
+        {
+          "english": "Before I ask a teammate to review my code, I always take five minutes to walk through the diff myself.",
+          "chinese": "在请同事评审我的代码之前，我总会花五分钟自己先通读一遍改动。"
+        },
+        {
+          "english": "This quick check helps me catch small typos and write a short summary with clear context.",
+          "chinese": "这个快速自查能帮我发现拼写小错，也能让我写出带清晰背景的简短说明。"
+        },
+        {
+          "english": "When I review someone else's pull request, I try to focus on logic, readability, and possible edge cases.",
+          "chinese": "当我评审别人的合并请求时，我会尽量关注逻辑、可读性和潜在的边界情况。"
+        },
+        {
+          "english": "Rather than saying a line is wrong, I prefer to ask a polite question or suggest an easier option.",
+          "chinese": "比起直接说某行代码写错了，我更倾向于礼貌地提问，或者给出一个更简洁的方案。"
+        },
+        {
+          "english": "For example, I might point out that a variable name could be clearer, or ask whether we need a test for empty input.",
+          "chinese": "例如，我会指出某个变量名可以更清晰，或者问一句是否需要补一个空输入的测试。"
+        },
+        {
+          "english": "When feedback feels respectful and specific, people understand why a change makes sense and fix issues much faster.",
+          "chinese": "当反馈既尊重人又具体明确时，大家能理解为什么改得合理，修复问题也会快得多。"
+        },
+        {
+          "english": "Good code reviews build trust across the team, not just cleaner software.",
+          "chinese": "好的代码评审不仅能产出更整洁的软件，更能建立团队间的信任。"
+        }
+      ]
+    },
+    {
+      "id": "work_client_demo",
+      "category": "WORK",
+      "level": "B1",
+      "titleZh": "客户演示前的准备清单",
+      "titleEn": "Getting Ready for a Client Demo",
+      "summaryZh": "描述了一位工程师为周五客户演示做准备的过程：提前核对演示环境、准备备用录屏、按用户真实流程彩排，并提前想好可能被问到的上线时间与权限问题。",
+      "retellPromptZh": "用 2–3 句英文复述准备客户演示的关键步骤，试着用上 dry run、backup plan、real workflow。",
+      "keyPhrases": [
+        { "phrase": "do a dry run", "meaningZh": "做一次彩排/预演" },
+        { "phrase": "backup plan", "meaningZh": "备用方案" },
+        { "phrase": "real workflow", "meaningZh": "真实使用流程" },
+        { "phrase": "go smoothly", "meaningZh": "顺利进行" },
+        { "phrase": "open the floor", "meaningZh": "开放提问环节" }
+      ],
+      "sentences": [
+        {
+          "english": "On Friday afternoon, our product manager and I are showing the new dashboard to an important client.",
+          "chinese": "周五下午，我和产品经理要向一位重要客户演示新的数据看板。"
+        },
+        {
+          "english": "To make sure everything goes smoothly, we always do a full dry run on Thursday.",
+          "chinese": "为了确保一切顺利进行，我们总会在周四做一次完整彩排。"
+        },
+        {
+          "english": "First, I test the demo account on a clean browser and check that all sample charts load quickly.",
+          "chinese": "首先，我会在干净的浏览器里测试演示账号，检查所有示例图表能否快速加载。"
+        },
+        {
+          "english": "I also record a short backup video just in case the office Wi-Fi drops right in the middle of the call.",
+          "chinese": "我还会录一段简短的备用视频，以防通话中途办公室网络突然断掉。"
+        },
+        {
+          "english": "Instead of clicking random buttons, we tell a clear story that follows the client's real workflow from start to finish.",
+          "chinese": "我们不会随便乱点按钮，而是顺着客户的真实业务流程，从头到尾讲一个清晰的故事。"
+        },
+        {
+          "english": "At the end, we leave ten minutes to open the floor for questions about release dates and user permissions.",
+          "chinese": "最后我们会留出十分钟开放提问，解答关于上线时间和用户权限的问题。"
+        },
+        {
+          "english": "Having a solid backup plan keeps us calm and confident during the live presentation.",
+          "chinese": "有了稳妥的备用方案，我们在现场演示时就能保持从容和自信。"
+        }
+      ]
+    },
+    {
+      "id": "work_remote_handoff",
+      "category": "WORK",
+      "level": "A2-B1",
+      "titleZh": "跨时区远程异步交接",
+      "titleEn": "Async Handoff Across Time Zones",
+      "summaryZh": "分享了与跨时区远程同事高效协作的方法：每天下班前写一份简洁的交接小结，附上链接、截图和明确待办，让另一端同事早上开机就能直接接手，减少无效等待。",
+      "retellPromptZh": "用 2–3 句英文说明如何做好跨时区异步交接，可用 wrap up the day、pick up、back and forth。",
+      "keyPhrases": [
+        { "phrase": "time difference", "meaningZh": "时差" },
+        { "phrase": "pick up where I left off", "meaningZh": "接着我的进度往下做" },
+        { "phrase": "back and forth", "meaningZh": "反复来回沟通" },
+        { "phrase": "next steps", "meaningZh": "下一步行动" },
+        { "phrase": "sign off", "meaningZh": "下班离线" }
+      ],
+      "sentences": [
+        {
+          "english": "Working with teammates in Europe and North America means we only share two overlapping hours each day.",
+          "chinese": "和欧洲及北美的同事协作，意味着我们每天只有两个小时的重叠工作时间。"
+        },
+        {
+          "english": "Because of the time difference, clear written handoffs matter much more than long live meetings.",
+          "chinese": "由于存在时差，清晰的书面交接比冗长的实时会议重要得多。"
+        },
+        {
+          "english": "About fifteen minutes before I sign off, I post a short update in our project channel.",
+          "chinese": "大约在我下班离线前十五分钟，我会在项目频道里发一条简短同步。"
+        },
+        {
+          "english": "I list what is finished, include direct links to the design doc, and attach one or two screenshots if the UI changed.",
+          "chinese": "我会列出已完成的部分，附上设计文档的直达链接，如果界面有变动还会贴一两张截图。"
+        },
+        {
+          "english": "Then I highlight the exact next steps and tag whoever needs to make a decision tomorrow morning.",
+          "chinese": "然后我会标出明确的下一步事项，并提醒明天早上需要拍板的同事。"
+        },
+        {
+          "english": "This saves a lot of back and forth and lets my colleagues pick up where I left off without waiting for me to wake up.",
+          "chinese": "这省去了大量反复来回沟通，让同事不用等我睡醒就能直接接着我的进度推进。"
+        }
+      ]
+    },
+    {
+      "id": "work_project_retro",
+      "category": "WORK",
+      "level": "B1",
+      "titleZh": "项目复盘与行动项落地",
+      "titleEn": "A Useful Sprint Retrospective",
+      "summaryZh": "介绍了每两周一次的迭代复盘会：团队先肯定做得好的地方，再坦诚讨论延误或混乱的环节，最后只挑选两项具体可执行的小改进并指定负责人，真正落到实处。",
+      "retellPromptZh": "用 2–3 句英文复述怎样把项目复盘开出实效，可用 look back on、slow us down、action item。",
+      "keyPhrases": [
+        { "phrase": "look back on", "meaningZh": "回顾" },
+        { "phrase": "slow us down", "meaningZh": "拖慢我们的进度" },
+        { "phrase": "action item", "meaningZh": "具体行动项" },
+        { "phrase": "take ownership", "meaningZh": "主动负责" },
+        { "phrase": "make a real difference", "meaningZh": "带来真正的改变" }
+      ],
+      "sentences": [
+        {
+          "english": "At the end of every two-week sprint, our team gathers for a thirty-minute retrospective.",
+          "chinese": "每两周迭代结束时，我们团队都会聚在一起开一个三十分钟的复盘会。"
+        },
+        {
+          "english": "We use this time to look back on what went well and what slowed us down.",
+          "chinese": "我们借这段时间回顾哪些地方做得顺利，又有哪些环节拖慢了进度。"
+        },
+        {
+          "english": "Everyone starts by writing quick notes on a shared board before we discuss them together.",
+          "chinese": "在共同讨论之前，每个人都会先在共享白板上写下简短的要点。"
+        },
+        {
+          "english": "Last week, we noticed that unclear requirements caused two days of rework near the deadline.",
+          "chinese": "上周我们发现，需求不够明确导致临近截止日期时返工了两天。"
+        },
+        {
+          "english": "Rather than trying to fix ten things at once, we pick just two small action items for the next sprint.",
+          "chinese": "我们不会试图一口气解决十个问题，而是只挑两个小而具体的行动项放进下个迭代。"
+        },
+        {
+          "english": "One person takes ownership of each item so it does not get forgotten when work gets busy.",
+          "chinese": "每个行动项都由专人认领负责，这样忙起来也不会被忘掉。"
+        },
+        {
+          "english": "Over a few months, these tiny weekly adjustments make a real difference in how smoothly we ship features.",
+          "chinese": "坚持几个月下来，这些微小的每周调整会让我们的功能交付顺畅许多。"
+        }
+      ]
+    },
+    {
+      "id": "daily_morning_routine",
+      "category": "DAILY",
+      "level": "A2",
+      "titleZh": "不慌不忙的晨间节奏",
+      "titleEn": "A Calm Morning Routine",
+      "summaryZh": "讲述了一个简单轻松的早起习惯：七点前起床，不先刷手机，而是喝杯温水、伸展十分钟，边听英文播客边做早餐，让一整天的精神状态更加稳定专注。",
+      "retellPromptZh": "用 2–3 句英文复述这段晨间习惯，可用 reach for my phone、stretch out、set the tone。",
+      "keyPhrases": [
+        { "phrase": "reach for my phone", "meaningZh": "伸手拿手机" },
+        { "phrase": "wake up gently", "meaningZh": "温和地醒来" },
+        { "phrase": "in the background", "meaningZh": "作为背景音" },
+        { "phrase": "feel rushed", "meaningZh": "感到匆忙赶时间" },
+        { "phrase": "set the tone", "meaningZh": "定下基调" }
+      ],
+      "sentences": [
+        {
+          "english": "A few months ago, I decided to change how I spend the first thirty minutes of my day.",
+          "chinese": "几个月前，我决定改变每天醒来后头三十分钟的过法。"
+        },
+        {
+          "english": "Instead of reaching for my phone right away, I open the curtains and drink a tall glass of warm water.",
+          "chinese": "我不再一睁眼就伸手拿手机，而是先拉开窗帘，喝一大杯温水。"
+        },
+        {
+          "english": "Then I do ten minutes of light stretching by the window so my body can wake up gently.",
+          "chinese": "接着我在窗边做十分钟轻松的拉伸，让身体温和地苏醒过来。"
+        },
+        {
+          "english": "While I make coffee and toast in the kitchen, I play a short English podcast in the background.",
+          "chinese": "在厨房煮咖啡、烤面包的时候，我会顺手放一段简短的英文播客当背景音。"
+        },
+        {
+          "english": "I do not worry about catching every single word; I just enjoy the rhythm of natural speech.",
+          "chinese": "我不会纠结是否听懂每一个词，只是享受自然口语的节奏。"
+        },
+        {
+          "english": "When I finally sit down at my desk, I feel calm and ready instead of tired and rushed.",
+          "chinese": "等我终于在书桌前坐下时，我感到平静而有准备，不再疲惫又慌张。"
+        },
+        {
+          "english": "Those quiet thirty minutes really set the tone for the rest of the day.",
+          "chinese": "那安静的三十分钟，真的为接下来一整天定下了好基调。"
+        }
+      ]
+    },
+    {
+      "id": "daily_coffee_chat",
+      "category": "DAILY",
+      "level": "A2",
+      "titleZh": "街角咖啡馆偶遇老友",
+      "titleEn": "Catching Up at a Neighborhood Cafe",
+      "summaryZh": "记录了周六上午在街角咖啡馆偶遇半年未见的老朋友丹尼尔的经历：两人一起喝咖啡聊天，分享新工作与近况，还约好下周末一起骑车。",
+      "retellPromptZh": "用 2–3 句英文讲讲在咖啡馆偶遇老友的故事，可用 run into、catch up、make plans。",
+      "keyPhrases": [
+        { "phrase": "run into", "meaningZh": "偶遇、碰见" },
+        { "phrase": "catch up", "meaningZh": "叙旧、聊近况" },
+        { "phrase": "in a rush", "meaningZh": "赶时间" },
+        { "phrase": "time flew by", "meaningZh": "时间过得飞快" },
+        { "phrase": "make plans", "meaningZh": "约好计划" }
+      ],
+      "sentences": [
+        {
+          "english": "Last Saturday morning, I stopped by my favorite neighborhood cafe to grab an iced latte.",
+          "chinese": "上周六早上，我顺路去常去的街角咖啡馆买一杯冰拿铁。"
+        },
+        {
+          "english": "While I was waiting in line, I ran into my old university friend Daniel.",
+          "chinese": "排队的时候，我偶遇了大学老友丹尼尔。"
+        },
+        {
+          "english": "We had not seen each other for nearly six months because we both had busy schedules.",
+          "chinese": "因为彼此都很忙，我们已经快半年没见面了。"
+        },
+        {
+          "english": "Neither of us was in a rush, so we found a sunny table near the door and sat down to catch up.",
+          "chinese": "我们俩都不赶时间，就在门口找了一张晒得到太阳的桌子坐下来叙旧。"
+        },
+        {
+          "english": "He told me about his new job at a design studio, and I shared stories from my recent trip.",
+          "chinese": "他跟我聊起在设计工作室的新工作，我也分享了自己最近一次旅行的见闻。"
+        },
+        {
+          "english": "We laughed so much that almost an hour flew by without either of us checking the clock.",
+          "chinese": "我们聊得特别开心，将近一个小时一晃而过，谁也没看表。"
+        },
+        {
+          "english": "Before leaving, we made plans to go cycling along the river next weekend.",
+          "chinese": "临走前，我们约好下周末一起沿河骑车。"
+        }
+      ]
+    },
+    {
+      "id": "daily_weekend_hike",
+      "category": "DAILY",
+      "level": "A2-B1",
+      "titleZh": "周末郊外山林徒步",
+      "titleEn": "A Refreshing Weekend Hike",
+      "summaryZh": "描述了周日清晨去郊外徒步的轻松旅程：提前准备好水和轻便外套，沿林间步道慢行到山顶观景台俯瞰城市，远离屏幕半天让身心彻底放松。",
+      "retellPromptZh": "用 2–3 句英文复述这次周末徒步的体验，可用 get away from、take a break、worth the climb。",
+      "keyPhrases": [
+        { "phrase": "get away from", "meaningZh": "暂时远离" },
+        { "phrase": "pack light", "meaningZh": "轻装出行" },
+        { "phrase": "at a comfortable pace", "meaningZh": "按舒适的节奏" },
+        { "phrase": "worth the climb", "meaningZh": "值得爬上来" },
+        { "phrase": "recharge my batteries", "meaningZh": "给自己充充电" }
+      ],
+      "sentences": [
+        {
+          "english": "Whenever I spend the whole week staring at screens, I like to get away from the city on Sunday morning.",
+          "chinese": "每当一整周都在盯着屏幕，周日早上我就喜欢暂时离开市区。"
+        },
+        {
+          "english": "There is a quiet forest trail only forty minutes away by bus, and it is perfect for a half-day hike.",
+          "chinese": "坐公交四十分钟就有一条安静的林间步道，特别适合半日徒步。"
+        },
+        {
+          "english": "I always pack light: a bottle of water, some fruit, a light jacket, and comfortable walking shoes.",
+          "chinese": "我总是轻装出行：一瓶水、一些水果、一件轻便外套和一双舒服的徒步鞋。"
+        },
+        {
+          "english": "The first half of the trail climbs steadily through tall pine trees, so I walk at a comfortable pace.",
+          "chinese": "步道前半段在茂密的松林里稳步爬升，所以我会按自己舒服的节奏慢慢走。"
+        },
+        {
+          "english": "Near the top, the trees open up to a wide wooden deck with a clear view of the valley below.",
+          "chinese": "快到山顶时林木豁然开朗，有一处宽阔的木质观景台，可以清楚望见下方的山谷。"
+        },
+        {
+          "english": "The cool breeze and peaceful view always make the climb completely worth it.",
+          "chinese": "清凉的山风和宁静的风景，总让人觉得这一趟爬得太值了。"
+        },
+        {
+          "english": "By the time I head home for lunch, I feel refreshed and ready to recharge my batteries for Monday.",
+          "chinese": "等我回家吃午饭时，整个人神清气爽，仿佛给周一重新充好了电。"
+        }
+      ]
+    },
+    {
+      "id": "daily_grocery_cooking",
+      "category": "DAILY",
+      "level": "A2",
+      "titleZh": "下班买菜做顿简单晚饭",
+      "titleEn": "Cooking a Simple Weeknight Dinner",
+      "summaryZh": "描写了工作日傍晚去社区菜场挑新鲜食材、二十分钟做好番茄炒蛋和青菜豆腐汤的小日常，既比点外卖省钱健康，也能帮自己从工作切换回生活节奏。",
+      "retellPromptZh": "用 2–3 句英文复述下班做晚饭的好处与过程，可用 pick up、from scratch、switch off。",
+      "keyPhrases": [
+        { "phrase": "on my way home", "meaningZh": "在回家的路上" },
+        { "phrase": "pick up", "meaningZh": "顺手买、拿" },
+        { "phrase": "stick to", "meaningZh": "坚持、选用" },
+        { "phrase": "ready in twenty minutes", "meaningZh": "二十分钟就能做好" },
+        { "phrase": "switch off from work", "meaningZh": "从工作状态切换出来" }
+      ],
+      "sentences": [
+        {
+          "english": "On weeknights, I used to order takeout almost every evening because I felt too tired to cook.",
+          "chinese": "以前工作日晚上，我因为觉得太累懒得做饭，几乎天天点外卖。"
+        },
+        {
+          "english": "Recently, I found that cooking a very simple meal at home is actually faster and much healthier.",
+          "chinese": "最近我发现，在家做一顿很简单的饭其实更快，也健康得多。"
+        },
+        {
+          "english": "On my way home from the subway, I stop by a small corner market to pick up fresh vegetables and eggs.",
+          "chinese": "从地铁站回家的路上，我会顺路去街角小市场买些新鲜蔬菜和鸡蛋。"
+        },
+        {
+          "english": "I stick to easy dishes that are ready in twenty minutes, like stir-fried tomatoes with eggs and garlic greens.",
+          "chinese": "我专挑二十分钟就能出锅的快手菜，比如番茄炒蛋和蒜蓉青菜。"
+        },
+        {
+          "english": "Chopping vegetables and listening to music helps my mind switch off from work smoothly.",
+          "chinese": "一边切菜一边听音乐，能帮大脑顺滑地从工作状态切换出来。"
+        },
+        {
+          "english": "Washing two pans afterward takes only five minutes, and I often have enough leftovers for tomorrow's lunch.",
+          "chinese": "吃完刷两口锅只要五分钟，而且常常还能剩下够明天带去公司的午饭。"
+        },
+        {
+          "english": "It is a small habit, yet it saves money and makes ordinary evenings feel warmer.",
+          "chinese": "这只是个小习惯，却既省了钱，又让普通的夜晚多了几分烟火气。"
+        }
+      ]
+    },
+    {
+      "id": "daily_travel_train",
+      "category": "DAILY",
+      "level": "A2-B1",
+      "titleZh": "周末海边短途火车旅行",
+      "titleEn": "A Short Train Trip by the Coast",
+      "summaryZh": "讲述了一次说走就走的周末海边小旅行：坐九十分钟靠窗高铁看海岸风景，在小镇散步、逛旧书店、吃海鲜面，不用赶景点，轻松享受慢节奏的周末。",
+      "retellPromptZh": "用 2–3 句英文复述这次海边短途旅行的亮点，可用 window seat、no strict schedule、slow down。",
+      "keyPhrases": [
+        { "phrase": "window seat", "meaningZh": "靠窗座位" },
+        { "phrase": "no strict schedule", "meaningZh": "没有紧张的行程表" },
+        { "phrase": "wander around", "meaningZh": "随意逛逛" },
+        { "phrase": "local specialty", "meaningZh": "当地特色美食" },
+        { "phrase": "slow down", "meaningZh": "放慢节奏" }
+      ],
+      "sentences": [
+        {
+          "english": "Last weekend, I took a ninety-minute morning train to a small seaside town just south of the city.",
+          "chinese": "上周末，我坐了九十分钟早班火车，去了城市南边的一座海滨小镇。"
+        },
+        {
+          "english": "I booked a window seat on the right side so I could watch the coastline appear halfway through the ride.",
+          "chinese": "我特意订了右侧靠窗座位，好在半路上看海岸线慢慢映入眼帘。"
+        },
+        {
+          "english": "Unlike longer vacations, I had no strict schedule and did not try to visit every famous spot.",
+          "chinese": "和长途旅行不同，我没排紧张的行程表，也不打算把每个著名景点都打卡一遍。"
+        },
+        {
+          "english": "After arriving, I walked along the harbor, wandered around a quiet second-hand bookstore, and bought a paperback novel.",
+          "chinese": "到站后，我沿着港口散步，在一家安静的二手书店随意逛了逛，还买了本平装小说。"
+        },
+        {
+          "english": "For lunch, I tried a bowl of hot seafood noodles, which is the town's favorite local specialty.",
+          "chinese": "午饭我尝了一碗热腾腾的海鲜面，那是镇上最受欢迎的当地特色。"
+        },
+        {
+          "english": "In the late afternoon, I sat on the pier watching fishing boats return before catching the evening train back.",
+          "chinese": "傍晚时分，我坐在码头边看着渔船归港，然后才赶晚班火车返程。"
+        },
+        {
+          "english": "Even a single day away is enough to help you slow down and see your routine with fresh eyes.",
+          "chinese": "哪怕只是离开一天，也足以让你放慢节奏，用全新的眼光看待日常。"
+        }
+      ]
+    }
+  ]
+}

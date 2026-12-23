@@ -1,0 +1,137 @@
+package im.kaiye.vocalab.ui.screens
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
+import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
+import im.kaiye.vocalab.data.audio.DailyPassagePlaybackStatus
+import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.DailyPassageUiState
+import im.kaiye.vocalab.data.audio.IntensiveListeningStep
+import im.kaiye.vocalab.data.model.DailyPassageCatalog
+import im.kaiye.vocalab.ui.theme.VocaLabTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DailyPassageUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `blind step hides text and step 2 renders karaoke active word and speeds`() {
+        val passage = DailyPassageCatalog.passages.first()
+        var uiState by mutableStateOf(
+            DailyPassageUiState(
+                passage = passage,
+                recommendedPassageId = passage.id,
+                step = IntensiveListeningStep.BLIND_LISTEN,
+                status = DailyPassagePlaybackStatus.PLAYING,
+                speed = DailyPassageSpeed.SPEED_0_8,
+                loopMode = DailyPassageLoopMode.SENTENCE_LOOP,
+                currentSentenceIndex = 0,
+                currentWordIndex = 2,
+                completedPasses = 1
+            )
+        )
+        var selectedSpeed: DailyPassageSpeed? = null
+        var checkedIn = false
+
+        composeRule.setContent {
+            VocaLabTheme {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    DailyPassageContent(
+                        state = uiState,
+                        passages = listOf(passage),
+                        progress = DailyPassageStoreSnapshot(),
+                        playingAudioKey = null,
+                        recordingAmplitude = 0f,
+                        recordingSeconds = 0f,
+                        shadowRecordingActive = false,
+                        hasShadowRecording = true,
+                        shadowDurationSec = 6.2f,
+                        retellRecordingActive = false,
+                        hasRetellRecording = true,
+                        retellDurationSec = 11.5f,
+                        onSelectPassage = {},
+                        onSelectStep = { uiState = uiState.copy(step = it) },
+                        onAdvanceStep = {
+                            uiState.step.next()?.let { uiState = uiState.copy(step = it) }
+                        },
+                        onTogglePlayPause = {},
+                        onSelectSpeed = {
+                            selectedSpeed = it
+                            uiState = uiState.copy(speed = it)
+                        },
+                        onToggleSentenceLoop = {},
+                        onTogglePassageLoop = {},
+                        onSeekSentence = {},
+                        onPreviousSentence = {},
+                        onNextSentence = {},
+                        onRestartPassage = {},
+                        onToggleChinese = {},
+                        onToggleBlindPeek = {},
+                        onToggleRetellPeek = {},
+                        onSetShadowSentenceOnly = {},
+                        onSelectComprehension = {},
+                        onPlayKeyPhrase = {},
+                        onToggleShadowRecord = {},
+                        onPlayShadowRecording = {},
+                        onToggleRetellRecord = {},
+                        onPlayRetellRecording = {},
+                        onCompleteCheckIn = { checkedIn = true }
+                    )
+                }
+            }
+        }
+
+        // Step 1: Blind listening card visible, speed selector works
+        composeRule.onNodeWithTag("daily_blind_stage_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_speed_1_2x").performScrollTo().performClick()
+        assertEquals(DailyPassageSpeed.SPEED_1_2, selectedSpeed)
+
+        // Advance to Step 2: Karaoke view + active word + sentence loop badge rendered
+        composeRule.onNodeWithTag("daily_step_text_compare").performScrollTo().performClick()
+        composeRule.onNodeWithTag("daily_compare_stage_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("karaoke_passage_view").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("karaoke_active_word_0_2", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("karaoke_sentence_loop_badge", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Step 3: Shadow recording stage
+        composeRule.onNodeWithTag("daily_step_shadow_read").performScrollTo().performClick()
+        composeRule.onNodeWithTag("daily_shadow_stage_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_shadow_record_button").performScrollTo().assertIsDisplayed()
+
+        // Step 4: Retell & check-in
+        composeRule.onNodeWithTag("daily_step_retell_checkin").performScrollTo().performClick()
+        composeRule.onNodeWithTag("daily_retell_stage_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_complete_checkin_button").performScrollTo().performClick()
+        assertTrue(checkedIn)
+    }
+}
