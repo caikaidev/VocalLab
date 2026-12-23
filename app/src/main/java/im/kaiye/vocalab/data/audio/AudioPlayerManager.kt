@@ -188,6 +188,7 @@ class AudioPlayerManager(
         audioBytes: ByteArray,
         mimeType: String,
         slowMode: Boolean,
+        normalizeLoudness: Boolean = false,
         onError: (String) -> Unit
     ) {
         if (audioBytes.isEmpty()) {
@@ -214,7 +215,14 @@ class AudioPlayerManager(
                     track = builtTrack
                     activeTrack = track
 
-                    val pcm = parsed.pcmBytes
+                    val pcm = if (normalizeLoudness) {
+                        AudioGainNormalizer.normalizePlaybackLoudness(
+                            pcmBytes = parsed.pcmBytes,
+                            sampleRateHz = parsed.sampleRate
+                        )
+                    } else {
+                        parsed.pcmBytes
+                    }
                     var offset = 0
                     while (offset < pcm.size && currentCoroutineContext().isActive) {
                         val toWrite = minOf(chunkSize, pcm.size - offset)
@@ -493,6 +501,7 @@ class AudioPlayerManager(
         try {
             withContext(Dispatchers.Main.immediate) {
                 activeTrack = track
+                runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
                 track.play()
             }
         } catch (e: Exception) {

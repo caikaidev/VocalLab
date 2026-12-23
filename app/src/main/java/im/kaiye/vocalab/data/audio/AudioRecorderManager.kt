@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,7 @@ import kotlin.math.sqrt
 
 private const val TAG = "AudioRecorderManager"
 private const val SAMPLE_RATE_HZ = 16_000
-private const val MIN_RECORD_SECONDS = 0.35
+private const val MIN_RECORD_SECONDS = 0.25
 
 /** Shadowing / drill recordings keep the original 30 s cap. */
 const val ACCENT_MAX_RECORD_SECONDS = 30.0
@@ -109,6 +110,15 @@ class AudioRecorderManager(
             val byteScratch = ByteArray(readBuffer.size * 2)
             var totalSamples = 0L
             var hitLimit = false
+            val agc = runCatching {
+                if (AutomaticGainControl.isAvailable()) {
+                    AutomaticGainControl.create(recorder.audioSessionId)?.apply {
+                        enabled = true
+                    }
+                } else {
+                    null
+                }
+            }.getOrNull()
             try {
                 recorder.startRecording()
                 while (activeRecording && currentCoroutineContext().isActive) {
@@ -145,6 +155,7 @@ class AudioRecorderManager(
                     onError("录音中断：${e.localizedMessage ?: "音频读取异常"}")
                 }
             } finally {
+                runCatching { agc?.release() }
                 try {
                     if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         recorder.stop()
@@ -182,8 +193,12 @@ class AudioRecorderManager(
         if (durationSec < MIN_RECORD_SECONDS || pcmBytes.isEmpty()) {
             return null
         }
+        val gainedPcm = AudioGainNormalizer.applyRecordingGain(
+            pcmBytes = pcmBytes,
+            sampleRateHz = SAMPLE_RATE_HZ
+        )
         return RecordedAudio(
-            wavBytes = wrapPcmAsWav(pcmBytes, SAMPLE_RATE_HZ, 1, 16),
+            wavBytes = wrapPcmAsWav(gainedPcm, SAMPLE_RATE_HZ, 1, 16),
             durationSeconds = durationSec
         )
     }

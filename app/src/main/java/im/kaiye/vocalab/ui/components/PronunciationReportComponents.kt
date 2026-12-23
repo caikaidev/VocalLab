@@ -3,7 +3,11 @@ package im.kaiye.vocalab.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -987,6 +994,7 @@ fun PronunciationReportBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
@@ -996,23 +1004,27 @@ fun PronunciationReportBottomSheet(
                 .testTag("pronunciation_report_sheet")
         ) {
             val fullContentHeight = if (constraints.hasBoundedHeight) {
-                maxHeight
+                maxHeight.coerceAtLeast(320.dp)
             } else {
-                (screenHeightDp - 48.dp).coerceAtLeast(320.dp)
+                (screenHeightDp - 36.dp).coerceAtLeast(320.dp)
             }
             val initialContentHeight = (fullContentHeight * REPORT_SHEET_INITIAL_HEIGHT_FRACTION)
-                .coerceAtLeast(240.dp)
+                .coerceAtLeast(260.dp)
                 .coerceAtMost(fullContentHeight)
 
             val fullHeightPx = with(density) { fullContentHeight.toPx() }
             val initialHeightPx = with(density) { initialContentHeight.toPx() }
-            var currentHeightPx by remember(initialHeightPx, fullHeightPx) {
-                mutableFloatStateOf(initialHeightPx)
-            }
-            var settledExpanded by remember(initialHeightPx, fullHeightPx) {
-                mutableStateOf(false)
-            }
+            var settledExpanded by remember(report) { mutableStateOf(false) }
+            var currentHeightPx by remember(report) { mutableFloatStateOf(initialHeightPx) }
+            var handleDownDragAccumPx by remember(report) { mutableFloatStateOf(0f) }
             var snapJob by remember { mutableStateOf<Job?>(null) }
+
+            LaunchedEffect(initialHeightPx, fullHeightPx) {
+                val target = if (settledExpanded) fullHeightPx else initialHeightPx
+                if (snapJob?.isActive != true) {
+                    currentHeightPx = target.coerceIn(initialHeightPx, fullHeightPx)
+                }
+            }
 
             fun animateHeightTo(targetPx: Float) {
                 snapJob?.cancel()
@@ -1050,6 +1062,34 @@ fun PronunciationReportBottomSheet(
                 )
                 animateHeightTo(target)
                 return true
+            }
+
+            LaunchedEffect(selectedWord) {
+                if (selectedWord != null && !settledExpanded) {
+                    animateHeightTo(fullHeightPx)
+                }
+            }
+
+            val handleDraggableState = rememberDraggableState { deltaY ->
+                snapJob?.cancel()
+                if (deltaY < 0f) {
+                    handleDownDragAccumPx = 0f
+                    val desired = (currentHeightPx - deltaY).coerceAtMost(fullHeightPx)
+                    currentHeightPx = desired
+                    if (desired >= fullHeightPx - 1f) {
+                        settledExpanded = true
+                    }
+                } else if (deltaY > 0f) {
+                    if (currentHeightPx > initialHeightPx + 1f) {
+                        val desired = (currentHeightPx - deltaY).coerceAtLeast(initialHeightPx)
+                        currentHeightPx = desired
+                        if (desired <= initialHeightPx + 1f) {
+                            settledExpanded = false
+                        }
+                    } else {
+                        handleDownDragAccumPx += deltaY
+                    }
+                }
             }
 
             val resizeNestedScrollConnection = remember(initialHeightPx, fullHeightPx) {
@@ -1103,7 +1143,9 @@ fun PronunciationReportBottomSheet(
                 }
             }
 
-            val currentHeightDp = with(density) { currentHeightPx.toDp() }
+            val currentHeightDp = with(density) {
+                currentHeightPx.coerceIn(initialHeightPx, fullHeightPx).toDp()
+            }
             val scrollState = rememberScrollState()
 
             Column(
@@ -1112,6 +1154,70 @@ fun PronunciationReportBottomSheet(
                     .height(currentHeightDp)
                     .nestedScroll(resizeNestedScrollConnection)
             ) {
+                // Interactive top drag handle: drag up to expand to full height, drag down to collapse/dismiss, or tap toggle
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = handleDraggableState,
+                            onDragStopped = { velocityY ->
+                                val dismissDragPx = with(density) { 72.dp.toPx() }
+                                val shouldDismiss = !settledExpanded &&
+                                    currentHeightPx <= initialHeightPx + 1f &&
+                                    (handleDownDragAccumPx >= dismissDragPx || velocityY > 900f)
+                                handleDownDragAccumPx = 0f
+                                if (shouldDismiss) {
+                                    coroutineScope.launch {
+                                        runCatching { sheetState.hide() }
+                                        onDismiss()
+                                    }
+                                } else {
+                                    settleHeight(velocityY)
+                                }
+                            }
+                        )
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .testTag("pronunciation_report_drag_handle")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .clip(RoundedCornerShape(50))
+                            .clickable(role = Role.Button) {
+                                animateHeightTo(if (settledExpanded) initialHeightPx else fullHeightPx)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("pronunciation_report_expand_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (settledExpanded) "收起" else "展开",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Icon(
+                            imageVector = if (settledExpanded) {
+                                Icons.Rounded.KeyboardArrowDown
+                            } else {
+                                Icons.Rounded.KeyboardArrowUp
+                            },
+                            contentDescription = if (settledExpanded) "收起评分面板" else "展开评分面板",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1121,7 +1227,8 @@ fun PronunciationReportBottomSheet(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(scrollState)
-                            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp)
+                            .testTag("pronunciation_report_scroll_content"),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         if (report.isCfTranscribeMode) {
@@ -1170,15 +1277,30 @@ fun PronunciationReportBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                AnimatedScoreRing(
-                                    score = report.overallScore,
-                                    animateFromZero = animateScoreReveal,
-                                    revealReady = sheetSettled,
-                                    startDelayMillis = if (animateScoreReveal) scoreRevealDelayMillis else 0L,
-                                    useHandwrittenDigits = true,
-                                    skipRevealSignal = skipRevealSignal,
-                                    onRevealAnimationComplete = onScoreRevealComplete
-                                )
+                                Box(
+                                    modifier = if (animateScoreReveal && !reducedMotion) {
+                                        Modifier
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClickLabel = "跳过分数揭晓动画",
+                                                onClick = skipScoreReveal
+                                            )
+                                            .testTag("score_reveal_skip_overlay")
+                                    } else {
+                                        Modifier
+                                    }
+                                ) {
+                                    AnimatedScoreRing(
+                                        score = report.overallScore,
+                                        animateFromZero = animateScoreReveal,
+                                        revealReady = sheetSettled,
+                                        startDelayMillis = if (animateScoreReveal) scoreRevealDelayMillis else 0L,
+                                        useHandwrittenDigits = true,
+                                        skipRevealSignal = skipRevealSignal,
+                                        onRevealAnimationComplete = onScoreRevealComplete
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1250,20 +1372,6 @@ fun PronunciationReportBottomSheet(
                             )
                         }
                     }
-
-                    if (!report.isCfTranscribeMode && animateScoreReveal && !reducedMotion) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClickLabel = "跳过分数揭晓动画",
-                                    onClick = skipScoreReveal
-                                )
-                                .testTag("score_reveal_skip_overlay")
-                        )
-                    }
                 }
 
                 // Sticky bottom CTA bar (always visible regardless of scroll depth)
@@ -1273,7 +1381,9 @@ fun PronunciationReportBottomSheet(
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
                 ) {
                     ReportActionButtons(
                         primaryLabel = primaryAction.label,

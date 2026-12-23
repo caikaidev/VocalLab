@@ -629,6 +629,30 @@ class DirectGeminiRestClient(
             )
         }
 
+        fun wordPronunciationSchemaJson(): JSONObject = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("heardText", JSONObject().put("type", "STRING"))
+                    put("score", JSONObject().put("type", "INTEGER"))
+                    put("expectedIpa", JSONObject().put("type", "STRING"))
+                    put(
+                        "rating",
+                        JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray(listOf("GOOD", "FAIR", "NEEDS_WORK")))
+                        }
+                    )
+                    put("tipZh", JSONObject().put("type", "STRING"))
+                }
+            )
+            put(
+                "required",
+                JSONArray(listOf("heardText", "score", "expectedIpa", "rating", "tipZh"))
+            )
+        }
+
         fun dialogueSchemaJson(): JSONObject = JSONObject().apply {
             put("type", "OBJECT")
             put(

@@ -100,11 +100,14 @@ import im.kaiye.vocalab.data.model.UsageLog
 import im.kaiye.vocalab.data.model.UsageOperation
 import im.kaiye.vocalab.data.model.UserSettings
 import im.kaiye.vocalab.data.model.WordFeedback
+import im.kaiye.vocalab.data.model.WordPronunciationScore
 import im.kaiye.vocalab.data.model.WordRating
 import im.kaiye.vocalab.data.model.recommendDailyPassage
 import im.kaiye.vocalab.ui.components.AccuracyDrillItem
 import im.kaiye.vocalab.ui.components.AccuracyDrillSession
 import im.kaiye.vocalab.ui.components.AccuracyDrillStage
+import im.kaiye.vocalab.ui.components.resolveAccuracyDrillSingleWordTarget
+import im.kaiye.vocalab.ui.components.scoreSingleWordFromCfTranscript
 import im.kaiye.vocalab.ui.components.ArchiveStatsSummary
 import im.kaiye.vocalab.ui.components.CF_TRANSCRIBE_SESSION_MARKER
 import im.kaiye.vocalab.ui.components.DAILY_PASSAGE_SESSION_MARKER
@@ -821,6 +824,26 @@ class VocaLabViewModel(
 
     private val _drillError = MutableStateFlow<String?>(null)
     val drillError: StateFlow<String?> = _drillError.asStateFlow()
+
+    // Single-word pronunciation scoring state for Accuracy Drill word steps
+    private data class PendingDrillWordAttempt(
+        val wavBytes: ByteArray,
+        val durationSeconds: Double,
+        val targetWord: String,
+        val expectedIpa: String
+    )
+    private var drillWordScoringJob: Job? = null
+    private var drillWordScoringToken: Long = 0L
+    private var pendingDrillWordAttempt: PendingDrillWordAttempt? = null
+
+    private val _drillWordScoring = MutableStateFlow(false)
+    val drillWordScoring: StateFlow<Boolean> = _drillWordScoring.asStateFlow()
+
+    private val _drillWordScore = MutableStateFlow<WordPronunciationScore?>(null)
+    val drillWordScore: StateFlow<WordPronunciationScore?> = _drillWordScore.asStateFlow()
+
+    private val _drillWordScoreFailed = MutableStateFlow(false)
+    val drillWordScoreFailed: StateFlow<Boolean> = _drillWordScoreFailed.asStateFlow()
 
     // Accuracy Drill state (reuses unscored temporary drill recording channel)
     val accuracyDrillCount: StateFlow<Int> = accuracyDrillStore.drillCount
@@ -2310,6 +2333,7 @@ class VocaLabViewModel(
             audioBytes = wav,
             mimeType = "audio/wav",
             slowMode = _slowSpeechMode.value,
+            normalizeLoudness = true,
             onError = { msg -> _toastMessage.value = msg }
         )
     }
@@ -2332,6 +2356,7 @@ class VocaLabViewModel(
             audioBytes = wav,
             mimeType = "audio/wav",
             slowMode = false,
+            normalizeLoudness = true,
             onError = { msg -> _toastMessage.value = msg }
         )
     }
@@ -2368,6 +2393,7 @@ class VocaLabViewModel(
                 audioBytes = wavBytes,
                 mimeType = "audio/wav",
                 slowMode = false,
+                normalizeLoudness = true,
                 onError = { msg -> _toastMessage.value = msg }
             )
         }
@@ -2817,6 +2843,7 @@ class VocaLabViewModel(
                 audioBytes = inMemory,
                 mimeType = "audio/wav",
                 slowMode = false,
+                normalizeLoudness = true,
                 onError = { msg -> _toastMessage.value = msg }
             )
             return
@@ -2848,13 +2875,14 @@ class VocaLabViewModel(
                 audioBytes = wavBytes,
                 mimeType = "audio/wav",
                 slowMode = false,
+                normalizeLoudness = true,
                 onError = { msg -> _toastMessage.value = msg }
             )
         }
     }
 
     fun toggleDrillRecording() {
-        if (_accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value || _dialogueProcessing.value) {
+        if (_accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value || _dialogueProcessing.value || _drillWordScoring.value) {
             return
         }
         if (_drillRecordingActive.value) {
@@ -2865,11 +2893,12 @@ class VocaLabViewModel(
     }
 
     fun startDrillRecording() {
-        if (_drillRecordingActive.value || _accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value) {
+        if (_drillRecordingActive.value || _drillWordScoring.value || _accentRecordingActive.value || _accentAnalyzing.value || _dialogueRecordingActive.value) {
             return
         }
         initialPhraseInitialized = true
         player.stop()
+        clearDrillWordScoring()
         _drillError.value = null
         val started = recorder.startRecording(
             scope = viewModelScope,
@@ -2886,7 +2915,8 @@ class VocaLabViewModel(
         if (!_drillRecordingActive.value) return
         _drillRecordingActive.value = false
         val startedInFluencyDrill = _fluencyDrillSession.value != null
-        val startedInAccuracyDrill = _accuracyDrillSession.value != null
+        val startedAccuracySession = _accuracyDrillSession.value
+        val startedInAccuracyDrill = startedAccuracySession != null
         val startedInVocabularyStudy = _vocabularyStudySession.value != null
         val startedPhraseId = _selectedPhrase.value.id
         drillStopJob?.cancel()
@@ -2911,12 +2941,120 @@ class VocaLabViewModel(
             drillTempWavBytes = recorded.wavBytes
             _hasDrillTempRecording.value = true
             _drillTempDurationSec.value = recorded.durationSeconds.toFloat()
+
+            // In Accuracy Drill word-level steps, immediately score the single word
+            val currentAccuracy = _accuracyDrillSession.value
+            if (currentAccuracy != null &&
+                currentAccuracy.stage == AccuracyDrillStage.DRILL &&
+                startedAccuracySession != null &&
+                currentAccuracy.currentItemIndex == startedAccuracySession.currentItemIndex &&
+                currentAccuracy.drillSubStep == startedAccuracySession.drillSubStep
+            ) {
+                val item = currentAccuracy.currentItem
+                val target = item?.let { resolveAccuracyDrillSingleWordTarget(it, currentAccuracy.drillSubStep) }
+                if (target != null) {
+                    pendingDrillWordAttempt = PendingDrillWordAttempt(
+                        wavBytes = recorded.wavBytes,
+                        durationSeconds = recorded.durationSeconds,
+                        targetWord = target.word,
+                        expectedIpa = target.expectedIpa
+                    )
+                    scorePendingDrillWord()
+                }
+            }
         }
+    }
+
+    fun retryDrillWordScoring() {
+        if (_drillWordScoring.value || _drillRecordingActive.value) return
+        if (!_drillWordScoreFailed.value || pendingDrillWordAttempt == null) return
+        drillWordScoringJob?.cancel()
+        drillWordScoringJob = viewModelScope.launch {
+            scorePendingDrillWord()
+        }
+    }
+
+    private suspend fun scorePendingDrillWord() {
+        val attempt = pendingDrillWordAttempt ?: return
+        val token = ++drillWordScoringToken
+        _drillWordScoring.value = true
+        _drillWordScoreFailed.value = false
+        _drillError.value = null
+        val settings = userSettings.value
+        val useCfTranscribe = apiKeyStore.state.value.routeMode == AiRouteMode.CF_TRANSCRIBE
+        try {
+            val result = if (useCfTranscribe) {
+                val transcribed = cfRelayTranscribeClient.transcribe(
+                    audioBytes = attempt.wavBytes,
+                    contentType = DEFAULT_CF_AUDIO_CONTENT_TYPE
+                )
+                scoreSingleWordFromCfTranscript(
+                    targetWord = attempt.targetWord,
+                    expectedIpa = attempt.expectedIpa,
+                    transcript = transcribed.text,
+                    modelName = transcribed.model,
+                    audioSeconds = attempt.durationSeconds
+                )
+            } else {
+                aiService.scoreSingleWord(
+                    audioWavBytes = attempt.wavBytes,
+                    audioSeconds = attempt.durationSeconds,
+                    targetWord = attempt.targetWord,
+                    expectedIpa = attempt.expectedIpa,
+                    accent = settings.accentEnum,
+                    settings = settings
+                )
+            }
+            if (!result.isCfTranscribeMode) {
+                recordUsageAsync(result.usage)
+            }
+            if (drillWordScoringToken != token) return
+            _drillWordScore.value = result
+            _drillWordScoreFailed.value = false
+            pendingDrillWordAttempt = null
+        } catch (e: CfRelayTranscribeException) {
+            if (drillWordScoringToken != token) return
+            Log.e(TAG, "CF single-word scoring failed", e)
+            _drillWordScoreFailed.value = true
+            _drillError.value = e.message
+        } catch (e: TimeoutCancellationException) {
+            if (drillWordScoringToken != token) return
+            Log.e(TAG, "Single-word scoring timed out", e)
+            _drillWordScoreFailed.value = true
+            _drillError.value = "单词评分超时，可点重试或继续下一步。"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: MonthlyCostCapExceededException) {
+            if (drillWordScoringToken != token) return
+            _drillWordScoreFailed.value = true
+            _drillError.value = e.message
+        } catch (e: Exception) {
+            if (drillWordScoringToken != token) return
+            Log.e(TAG, "Single-word scoring failed", e)
+            handleAiFailureSideEffects(e)
+            _drillWordScoreFailed.value = true
+            _drillError.value = e.localizedMessage ?: "单词评分失败，可点重试或继续下一步。"
+        } finally {
+            if (drillWordScoringToken == token) {
+                _drillWordScoring.value = false
+            }
+        }
+    }
+
+    private fun clearDrillWordScoring() {
+        drillWordScoringToken += 1L
+        drillWordScoringJob?.cancel()
+        drillWordScoringJob = null
+        pendingDrillWordAttempt = null
+        _drillWordScoring.value = false
+        _drillWordScore.value = null
+        _drillWordScoreFailed.value = false
     }
 
     fun cancelDrillRecording() {
         drillStopJob?.cancel()
         drillStopJob = null
+        clearDrillWordScoring()
         if (!_drillRecordingActive.value) return
         _drillRecordingActive.value = false
         recorder.cancelRecording()
@@ -2939,6 +3077,7 @@ class VocaLabViewModel(
             audioBytes = wav,
             mimeType = "audio/wav",
             slowMode = false,
+            normalizeLoudness = true,
             onError = { msg -> _toastMessage.value = msg }
         )
     }
@@ -2946,6 +3085,7 @@ class VocaLabViewModel(
     fun clearDrillTempRecording() {
         drillStopJob?.cancel()
         drillStopJob = null
+        clearDrillWordScoring()
         if (player.playingKey.value == FLUENCY_DRILL_TEMP_AUDIO_KEY) {
             player.stop()
         }
@@ -3067,6 +3207,7 @@ class VocaLabViewModel(
                     audioBytes = inMemory,
                     mimeType = "audio/wav",
                     slowMode = false,
+                    normalizeLoudness = true,
                     onError = { msg -> _toastMessage.value = msg }
                 )
                 return
@@ -3098,6 +3239,7 @@ class VocaLabViewModel(
                 audioBytes = wavBytes,
                 mimeType = "audio/wav",
                 slowMode = false,
+                normalizeLoudness = true,
                 onError = { msg -> _toastMessage.value = msg }
             )
         }
