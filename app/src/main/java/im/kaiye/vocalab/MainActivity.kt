@@ -471,6 +471,10 @@ internal fun VocaLabAuthenticatedShell(
 
         val showShortcut = !hidePrimaryChrome && !showPlayerLayer && target != null && imeBottom == 0.dp
         var shortcutHeight by remember { mutableStateOf(0) }
+        // Keep messages and the end of the listening page above the floating shortcut.
+        val listeningBottomInset = if (showShortcut) {
+            maxOf(glassBottomInset, navBarsBottom) + 8.dp + with(density) { shortcutHeight.toDp() }
+        } else glassBottomInset
         CompositionLocalProvider(LocalGlassBottomInset provides glassBottomInset) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -478,7 +482,7 @@ internal fun VocaLabAuthenticatedShell(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = (glassBottomInset - navBarsBottom).coerceAtLeast(0.dp))
+                    modifier = Modifier.padding(bottom = (listeningBottomInset - navBarsBottom).coerceAtLeast(0.dp))
                 )
             },
             modifier = Modifier
@@ -662,12 +666,7 @@ internal fun VocaLabAuthenticatedShell(
                                     MainTab.ACCENT -> AccentStudioScreen(viewModel = viewModel)
                                     MainTab.DIALOGUE -> DialogueCoachScreen(viewModel = viewModel)
                                     MainTab.EAR_TRAINING -> {
-                                        // Scroll clearance only: no permanent layout slot for the floating pill.
-                                        val clearance = if (showShortcut) {
-                                            maxOf(glassBottomInset, navBarsBottom) +
-                                                with(density) { shortcutHeight.toDp() } + 8.dp
-                                        } else glassBottomInset
-                                        CompositionLocalProvider(LocalGlassBottomInset provides clearance) {
+                                        CompositionLocalProvider(LocalGlassBottomInset provides listeningBottomInset) {
                                             EarTrainingScreen(
                                                 viewModel = viewModel,
                                                 subMode = earMode,
