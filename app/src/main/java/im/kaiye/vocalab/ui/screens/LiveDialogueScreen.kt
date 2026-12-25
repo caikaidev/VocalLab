@@ -84,7 +84,7 @@ fun LiveDialogueScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.liveDialogueState.collectAsStateWithLifecycle()
-    LiveScreenAwake(uiState.isBusy)
+    KeepScreenOnWhileResumed(uiState.isBusy)
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val scenarios = remember(CurriculumCatalog.scenarios) { CurriculumCatalog.scenarios }
     val accent = userSettings.accentEnum
@@ -945,16 +945,5 @@ private fun LiveReviewItemCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun LiveScreenAwake(busy: Boolean) {
-    if (!busy) return
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.lifecycle.compose.LifecycleResumeEffect(view) {
-        val previous = view.keepScreenOn
-        view.keepScreenOn = true
-        onPauseOrDispose { view.keepScreenOn = previous }
     }
 }

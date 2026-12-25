@@ -1,6 +1,7 @@
 package im.kaiye.vocalab
 
 import android.graphics.Bitmap
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -8,6 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import im.kaiye.vocalab.core.AppThemeMode
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -47,7 +51,9 @@ class DailyPassageVisualVerificationTest {
     fun verifyDailyPassageFlowAndKaraokeAnimation() {
         var darkMode by mutableStateOf(false)
 
+        lateinit var view: View
         rule.setContent {
+            view = LocalView.current
             val isDark = darkMode
             DisposableEffect(isDark) {
                 rule.activity.enableEdgeToEdge(
@@ -118,6 +124,7 @@ class DailyPassageVisualVerificationTest {
         rule.waitForIdle()
         rule.onNodeWithTag("listening_shortcut").performClick()
         rule.onNodeWithTag("listening_collapse").performClick()
+        rule.runOnIdle { assertTrue(view.keepScreenOn) }
         rule.onNodeWithTag("listening_shortcut").performClick()
         rule.onNodeWithTag("daily_speed_selector").performClick()
         rule.onNodeWithTag("daily_speed_0_8x").performClick()
@@ -134,6 +141,7 @@ class DailyPassageVisualVerificationTest {
         // Pause playback and scroll down to inspect Chinese summary + key phrases
         rule.onNodeWithTag("daily_player_play_pause").performClick()
         rule.waitForIdle()
+        rule.runOnIdle { assertFalse(view.keepScreenOn) }
         rule.onNodeWithTag("daily_summary_keyphrases_card").performScrollTo().assertIsDisplayed()
         saveScreen("07-daily-summary-keyphrases")
 

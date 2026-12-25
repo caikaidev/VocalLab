@@ -39,10 +39,11 @@ class TtsAudioCacheTest {
         val k2 = earTrainingPhraseCacheKey(" p1 ", "us", "  Hello world.  ")
         assertEquals(k1, k2)
         assertTrue(k1.startsWith("engine:GEMINI_TTS|phrase:p1|US|"))
+        assertNotEquals("engine:GEMINI_TTS|phrase:p1|US|aa3ec16e6acc809d", k1)
 
         // Different engine -> different key (Gemini vs CF Relay isolated)
         val cfKey = earTrainingPhraseCacheKey("p1", "US", "Hello world.", TtsEngineMode.CF_RELAY)
-        assertTrue(cfKey.startsWith("engine:CF_RELAY|phrase:p1|US|"))
+        assertEquals("engine:CF_RELAY|phrase:p1|US|aa3ec16e6acc809d", cfKey)
         assertNotEquals(k1, cfKey)
 
         // Different accent -> different key

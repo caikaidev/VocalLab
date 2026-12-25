@@ -31,7 +31,7 @@ class LiveScreenAwakeTest {
         compose.setContent {
             view = LocalView.current
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                if (visible.value) LiveScreenAwake(busy.value)
+                if (visible.value) KeepScreenOnWhileResumed(busy.value)
             }
         }
         compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED; busy.value = true }

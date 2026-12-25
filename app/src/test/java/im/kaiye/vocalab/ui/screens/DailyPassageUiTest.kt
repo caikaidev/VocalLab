@@ -1,10 +1,12 @@
 package im.kaiye.vocalab.ui.screens
 
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -52,8 +54,10 @@ class DailyPassageUiTest {
             )
         )
         var checkedIn = false
+        lateinit var view: View
 
         composeRule.setContent {
+            view = LocalView.current
             VocaLabTheme {
                 DailyPassageViewport(Modifier.fillMaxSize()) {
                     DailyPassageContent(
@@ -124,6 +128,18 @@ class DailyPassageUiTest {
         composeRule.runOnIdle { uiState = uiState.copy(currentSentenceIndex = 0) }
         composeRule.mainClock.advanceTimeBy(600)
         composeRule.onNodeWithTag("karaoke_sentence_0").assertIsDisplayed()
+
+        composeRule.runOnIdle { assertTrue(view.keepScreenOn) }
+        for (status in listOf(
+            DailyPassagePlaybackStatus.PAUSED,
+            DailyPassagePlaybackStatus.PLAYING,
+            DailyPassagePlaybackStatus.COMPLETED
+        )) {
+            composeRule.runOnIdle { uiState = uiState.copy(status = status) }
+            composeRule.runOnIdle {
+                assertEquals(status == DailyPassagePlaybackStatus.PLAYING, view.keepScreenOn)
+            }
+        }
 
         // Step 3: Shadow recording stage
         composeRule.onNodeWithTag("daily_step_shadow_read").performScrollTo().performClick()
