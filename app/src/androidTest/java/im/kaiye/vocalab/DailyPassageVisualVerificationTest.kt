@@ -9,11 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import im.kaiye.vocalab.core.AppThemeMode
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
@@ -146,10 +149,14 @@ class DailyPassageVisualVerificationTest {
         rule.onNodeWithTag("daily_retell_stage_card").performScrollTo().assertIsDisplayed()
         saveScreen("09-daily-retell-stage")
 
-        rule.onNodeWithTag("daily_comprehension_95").performScrollTo().performClick()
-        rule.onNodeWithTag("daily_complete_checkin_button").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("daily_passage_hero_card").performScrollTo()
+        // The viewport extends behind the floating bottom bar. Scroll the check-in
+        // controls clear of it before tapping, even when performScrollTo sees them.
+        rule.onNodeWithTag("daily_viewport").performTouchInput { swipeUp(startY = center.y) }
+        rule.onNodeWithTag("daily_comprehension_95").assertIsDisplayed().performClick().assertIsSelected()
+        saveScreen("09b-daily-checkin-controls")
+        rule.onNodeWithTag("daily_complete_checkin_button").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("daily_passage_hero_card").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("daily_passage_checked_in_badge").assertIsDisplayed()
         saveScreen("10-daily-checked-in")
 
         // 7. Dark Mode Karaoke verification (live mid-sentence capsule!)
