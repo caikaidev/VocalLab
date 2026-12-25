@@ -36,6 +36,7 @@ import im.kaiye.vocalab.ui.screens.ListeningControls
 import im.kaiye.vocalab.ui.screens.ListeningSource
 import im.kaiye.vocalab.ui.screens.ListeningPill
 import im.kaiye.vocalab.ui.screens.ListeningTarget
+import im.kaiye.vocalab.ui.screens.earTrainingPlayerBarStatusText
 import im.kaiye.vocalab.ui.screens.earTrainingPlaylistProgress
 import im.kaiye.vocalab.ui.screens.EarTrainingScreenContent
 import im.kaiye.vocalab.ui.theme.VocaLabTheme
@@ -152,7 +153,9 @@ class EarTrainingEmulatorSmokeTest {
                             playerVisible = showMiniPlayer,
                             playerContent = {
                                 ListeningControls(
-                                    ListeningSource.PHRASES, "句集", state.hasPrevious, state.hasNext,
+                                    ListeningSource.PHRASES,
+                                    "${state.displayIndex}/${state.totalCount} · ${earTrainingPlayerBarStatusText(state)}",
+                                    state.hasPrevious, state.hasNext,
                                     earTrainingPlaylistProgress(state), coordinator::previous, coordinator::next,
                                     { coordinator.pause() }, {}, null
                                 )
@@ -188,8 +191,8 @@ class EarTrainingEmulatorSmokeTest {
             composeRule.waitForIdle()
             assertEquals(EarTrainingPlaybackStatus.PLAYING, coordinator.state.value.status)
             composeRule.onNodeWithTag("ear_training_player_bar").assertIsDisplayed()
-            composeRule.onNodeWithTag("ear_training_progress_text")
-                .assertTextContains("第 1/${phrases.size} 句", substring = true)
+            composeRule.onNodeWithTag("ear_training_player_bar_status")
+                .assertTextContains("1/${phrases.size} · ", substring = true)
 
             // 3. Simulate async permission callback dispatching RESUME while already playing -> must stay PLAYING
             composeRule.runOnIdle {
@@ -211,8 +214,8 @@ class EarTrainingEmulatorSmokeTest {
             composeRule.onNodeWithTag("ear_training_next_button").performClick()
             composeRule.waitForIdle()
             assertEquals(1, coordinator.state.value.currentIndex)
-            composeRule.onNodeWithTag("ear_training_progress_text")
-                .assertTextContains("第 2/${phrases.size} 句", substring = true)
+            composeRule.onNodeWithTag("ear_training_player_bar_status")
+                .assertTextContains("2/${phrases.size} · ", substring = true)
 
             // 7. Scroll while playing (verifying edge fade + glass blur + acoustic pulse)
             composeRule.onNodeWithTag("ear_training_now_playing_card").performTouchInput {

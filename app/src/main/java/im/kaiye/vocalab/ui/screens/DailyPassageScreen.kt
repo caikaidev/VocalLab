@@ -211,6 +211,8 @@ internal fun DailyPassageContent(
     onCompleteCheckIn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    KeepScreenOnWhileResumed(state.isPlaying)
+
     var showLibrarySheet by remember { mutableStateOf(false) }
     val passage = state.passage
 

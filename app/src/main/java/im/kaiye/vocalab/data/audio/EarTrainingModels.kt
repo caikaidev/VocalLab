@@ -139,7 +139,7 @@ fun earTrainingTtsCacheKey(accentCode: String, englishText: String): String =
 
 /**
  * Persistent disk cache key for Ear Training phrase audio:
- * `engine:<ENGINE>|phrase:<phraseId>|<ACCENT>|<sha256_16(trimmedEnglishText)>`
+ * `engine:<ENGINE>|phrase:<phraseId>|<ACCENT>|<sha256_16(trimmedEnglishText)>[|raw-v2]`
  *
  * Includes `engine`, `phraseId`, `accentCode`, and a content hash of `englishText` so
  * different TTS engines never cross-serve cached audio and curriculum copy edits
@@ -158,7 +158,10 @@ fun earTrainingPhraseCacheKey(
     val digest = MessageDigest.getInstance("SHA-256")
         .digest(normalizedText.toByteArray(Charsets.UTF_8))
     val textHash = digest.take(8).joinToString("") { "%02x".format(it) }
-    return "engine:$normalizedEngine|phrase:$normalizedId|$normalizedAccent|$textHash"
+    val key = "engine:$normalizedEngine|phrase:$normalizedId|$normalizedAccent|$textHash"
+    // Pre-#103 Gemini files may contain spoken accent instructions. Both playback
+    // and offline preload must skip them, without invalidating CF Relay downloads.
+    return if (engine == TtsEngineMode.GEMINI_TTS) "$key|raw-v2" else key
 }
 
 /**
