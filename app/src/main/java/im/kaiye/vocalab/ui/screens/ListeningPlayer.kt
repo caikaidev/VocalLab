@@ -122,8 +122,8 @@ internal fun ListeningPlayer(vm: VocaLabViewModel, target: ListeningTarget, coll
 }
 
 internal data class DailyOptions(
-    val speed: DailyPassageSpeed, val loop: DailyPassageLoopMode,
-    val selectSpeed: (DailyPassageSpeed) -> Unit, val selectLoop: (DailyPassageLoopMode) -> Unit,
+    val speed: SpeechSpeed, val loop: DailyPassageLoopMode,
+    val selectSpeed: (SpeechSpeed) -> Unit, val selectLoop: (DailyPassageLoopMode) -> Unit,
     val restart: () -> Unit
 )
 
@@ -180,11 +180,11 @@ private fun SpeedMenu(options: DailyOptions, modifier: Modifier) {
             Text(options.speed.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(open, { open = false }) {
-            DailyPassageSpeed.entries.forEach { speed ->
+            SpeechSpeed.entries.forEach { speed ->
                 DropdownMenuItem(
                     text = { Text(speed.label) },
                     onClick = { open = false; options.selectSpeed(speed) },
-                    modifier = Modifier.testTag("daily_speed_${speed.label.replace('.', '_')}"),
+                    modifier = Modifier.testTag("daily_speed_${speed.name.lowercase()}"),
                     trailingIcon = { if (speed == options.speed) Icon(Icons.Rounded.CheckCircle, "已选") }
                 )
             }

@@ -558,7 +558,7 @@ internal fun EarTrainingScreenContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "每句节奏：0.8x 慢速 1 遍 → 跟读停顿 3 秒 → 1.0x 常速 2 遍 → 下一句（支持锁屏后台播放与通知栏控制）",
+                            text = "每句节奏：慢速 1 遍 → 跟读停顿 3 秒 → 正常速 2 遍 → 下一句（支持锁屏后台播放与通知栏控制）",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)

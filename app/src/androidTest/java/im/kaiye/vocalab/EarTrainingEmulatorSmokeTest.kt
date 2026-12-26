@@ -25,6 +25,7 @@ import im.kaiye.vocalab.data.audio.EarTrainingPlaybackStatus
 import im.kaiye.vocalab.data.audio.EarTrainingRhythmConfig
 import im.kaiye.vocalab.data.audio.EarTrainingSpeechBackend
 import im.kaiye.vocalab.data.audio.ResolvedPhraseAudio
+import im.kaiye.vocalab.data.audio.SpeechSpeed
 import im.kaiye.vocalab.data.model.AccentType
 import im.kaiye.vocalab.data.model.CurriculumCatalog
 import im.kaiye.vocalab.data.model.PracticePhrase
@@ -68,9 +69,9 @@ class EarTrainingEmulatorSmokeTest {
 
     private class SmokeSpeechBackend : EarTrainingSpeechBackend {
         override suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio =
-            ResolvedPhraseAudio.DeviceSpeech(phrase.englishText, AccentType.US)
+            ResolvedPhraseAudio.DeviceSpeech(phrase.englishText, AccentType.US, phrase.effectiveChunks)
 
-        override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
+        override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: SpeechSpeed) {
             // Keep playback active across UI assertions without touching hardware audio/TTS.
             delay(1_500L)
         }

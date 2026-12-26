@@ -17,8 +17,8 @@ enum class FluencyDrillSubStep(val labelZh: String) {
 }
 
 enum class SpeedLadderStep(val speedLabel: String, val titleZh: String, val slowMode: Boolean) {
-    SLOW_08X("0.8x", "0.8x 慢速跟读", true),
-    NORMAL_10X("1.0x", "1.0x 原速跟读", false)
+    SLOW("慢速", "慢速跟读", true),
+    NORMAL("正常速", "正常速跟读", false)
 }
 
 data class FluencyDrillSession(
@@ -29,7 +29,7 @@ data class FluencyDrillSession(
     val drillSubStep: FluencyDrillSubStep = FluencyDrillSubStep.CHUNK_SHADOWING,
     val chunkIndex: Int = 0,
     val isChunkFullSentencePass: Boolean = false,
-    val speedLadderStep: SpeedLadderStep = SpeedLadderStep.SLOW_08X,
+    val speedLadderStep: SpeedLadderStep = SpeedLadderStep.SLOW,
     val retestReport: PronunciationReport? = null
 ) {
     val chunks: List<String>

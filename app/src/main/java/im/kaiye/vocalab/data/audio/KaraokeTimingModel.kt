@@ -83,7 +83,7 @@ fun estimateSentenceDurationMs(
     speed: Float = 1.0f
 ): Long {
     if (tokens.isEmpty()) return 0L
-    val safeSpeed = speed.coerceIn(0.4f, 2.0f)
+    val safeSpeed = speed.coerceIn(SpeechSpeed.SLOW.rate, SpeechSpeed.NORMAL.rate)
     val totalWeight = tokens.sumOf(::wordPhoneticWeight)
     // Average English word weight is ~1.35 -> ~380ms per average word at 1.0x (~158 WPM).
     val baseMs = (totalWeight * 285.0).roundToLong().coerceAtLeast(650L)

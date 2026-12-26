@@ -45,13 +45,14 @@ class EarTrainingCoordinatorTest {
             }
             return ResolvedPhraseAudio.Pcm(
                 bytes = phrase.id.toByteArray(),
+                text = phrase.englishText, chunks = phrase.effectiveChunks,
                 mimeType = "audio/L16;codec=pcm;rate=24000"
             )
         }
 
-        override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
+        override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: SpeechSpeed) {
             val id = String((audio as ResolvedPhraseAudio.Pcm).bytes)
-            playEvents.add(id to speed)
+            playEvents.add(id to speed.rate)
         }
 
         override fun stopActiveAudio() {}
@@ -62,7 +63,7 @@ class EarTrainingCoordinatorTest {
     }
 
     @Test
-    fun `plays each phrase with 0_8x once, pause, 1_0x twice and resolves TTS once per phrase`() = runTest {
+    fun `plays each phrase with slow once, pause, normal twice and resolves TTS once per phrase`() = runTest {
         val phrases = listOf(
             testPhrase("p1", "First sentence."),
             testPhrase("p2", "Second sentence.")
@@ -79,8 +80,6 @@ class EarTrainingCoordinatorTest {
             phraseProvider = { phrases },
             onListeningSecondsElapsed = { recordedSeconds += it },
             rhythm = EarTrainingRhythmConfig(
-                slowSpeed = 0.8f,
-                normalSpeed = 1.0f,
                 followAlongPauseMs = 3_000L,
                 repeatGapMs = 600L,
                 nextPhraseGapMs = 800L
@@ -100,10 +99,10 @@ class EarTrainingCoordinatorTest {
         assertEquals(listOf("p1", "p2"), backend.resolveCalls)
         assertEquals(
             listOf(
-                "p1" to 0.8f,
+                "p1" to 0.9f,
                 "p1" to 1.0f,
                 "p1" to 1.0f,
-                "p2" to 0.8f,
+                "p2" to 0.9f,
                 "p2" to 1.0f,
                 "p2" to 1.0f
             ),
@@ -137,7 +136,7 @@ class EarTrainingCoordinatorTest {
 
         assertEquals(listOf("p1", "p2"), backend.resolveCalls)
         assertEquals(
-            listOf("p2" to 0.8f, "p2" to 1.0f, "p2" to 1.0f),
+            listOf("p2" to 0.9f, "p2" to 1.0f, "p2" to 1.0f),
             backend.playEvents
         )
         assertEquals(1, coordinator.state.value.skippedCount)

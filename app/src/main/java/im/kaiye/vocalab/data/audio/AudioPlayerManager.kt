@@ -7,7 +7,6 @@ import kotlinx.coroutines.withContext
 import android.media.AudioTrack
 import android.media.MediaDataSource
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -25,8 +24,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 
 private const val TAG = "AudioPlayerManager"
@@ -116,7 +113,9 @@ class AudioPlayerManager(
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var lease: Any? = null
     private var prepared: Any? = null
+    private val pcmPlayer = PcmSpeechPlayer()
     private var utterance: String? = null
+    private var speechDone: CompletableDeferred<Boolean>? = null
 
     private fun begin(key: String, onError: (String) -> Unit): Any? {
         val reserved = prepared
@@ -149,8 +148,8 @@ class AudioPlayerManager(
         _playingKey.value = null
     }
 
-    private fun utteranceDone(id: String?) {
-        main.post { if (id != null && utterance == id) lease?.let(::finish) }
+    private fun utteranceDone(id: String?, success: Boolean) {
+        main.post { if (id != null && utterance == id) speechDone?.complete(success) }
     }
 
     private var preparationJob: Job? = null
@@ -172,11 +171,11 @@ class AudioPlayerManager(
             deviceTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
-                    utteranceDone(utteranceId)
+                    utteranceDone(utteranceId, true)
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    utteranceDone(utteranceId)
+                    utteranceDone(utteranceId, false)
                 }
             })
         }
@@ -188,6 +187,8 @@ class AudioPlayerManager(
         audioBytes: ByteArray,
         mimeType: String,
         slowMode: Boolean,
+        text: String = "",
+        chunks: List<String> = emptyList(),
         normalizeLoudness: Boolean = false,
         onError: (String) -> Unit
     ) {
@@ -198,50 +199,14 @@ class AudioPlayerManager(
         val token = begin(key, onError) ?: return
 
         playJob = scope.launch(Dispatchers.IO) {
-            var track: AudioTrack? = null
             try {
-                if (isCompressedAudio(audioBytes, mimeType)) {
-                    playCompressedBlocking(
-                        audioBytes = audioBytes,
-                        speed = if (slowMode) 0.82f else 1.0f
-                    )
-                } else {
-                    val parsed = extractPcmPayload(audioBytes, mimeType)
-                    val (builtTrack, chunkSize) = buildStartedTrack(
-                        sampleRate = parsed.sampleRate,
-                        channels = parsed.channels,
-                        slowMode = slowMode
-                    )
-                    track = builtTrack
-                    activeTrack = track
-
-                    val pcm = if (normalizeLoudness) {
-                        AudioGainNormalizer.normalizePlaybackLoudness(
-                            pcmBytes = parsed.pcmBytes,
-                            sampleRateHz = parsed.sampleRate
-                        )
-                    } else {
-                        parsed.pcmBytes
-                    }
-                    var offset = 0
-                    while (offset < pcm.size && currentCoroutineContext().isActive) {
-                        val toWrite = minOf(chunkSize, pcm.size - offset)
-                        val written = track.write(pcm, offset, toWrite)
-                        if (written <= 0) break
-                        offset += written
-                    }
-
-                    if (currentCoroutineContext().isActive) {
-                        delay(180L)
-                    }
-                }
+                playClip(audioBytes, mimeType, slowMode, text, chunks, normalizeLoudness)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Audio playback error", e)
                 onError("语音播放失败：${e.localizedMessage ?: "音频解码异常"}")
             } finally {
-                releaseTrackQuietly(track)
                 main.post { finish(token) }
             }
         }
@@ -254,7 +219,9 @@ class AudioPlayerManager(
     fun playFetchedAudio(
         scope: CoroutineScope,
         key: String,
-        slowMode: Boolean,
+        slowMode: () -> Boolean,
+        text: String = "",
+        chunks: List<String> = emptyList(),
         onAudioReady: () -> Unit,
         onError: (String) -> Unit,
         onFinally: () -> Unit = {},
@@ -263,7 +230,6 @@ class AudioPlayerManager(
         val token = begin(key, onError) ?: return
 
         playJob = scope.launch(Dispatchers.IO) {
-            var track: AudioTrack? = null
             try {
                 val (audioBytes, mimeType) = audioProducer()
                 if (!currentCoroutineContext().isActive) return@launch
@@ -272,51 +238,31 @@ class AudioPlayerManager(
                 }
                 onAudioReady()
 
-                if (isCompressedAudio(audioBytes, mimeType)) {
-                    playCompressedBlocking(
-                        audioBytes = audioBytes,
-                        speed = if (slowMode) 0.82f else 1.0f
-                    )
-                } else {
-                    val parsed = extractPcmPayload(audioBytes, mimeType)
-                    val (builtTrack, chunkSize) = buildStartedTrack(
-                        sampleRate = parsed.sampleRate,
-                        channels = parsed.channels,
-                        slowMode = slowMode
-                    )
-                    track = builtTrack
-                    activeTrack = track
-
-                    val pcm = parsed.pcmBytes
-                    var offset = 0
-                    while (offset < pcm.size && currentCoroutineContext().isActive) {
-                        val toWrite = minOf(chunkSize, pcm.size - offset)
-                        val written = track.write(pcm, offset, toWrite)
-                        if (written <= 0) break
-                        offset += written
-                    }
-
-                    if (currentCoroutineContext().isActive) {
-                        delay(180L)
-                    }
-                }
+                playClip(audioBytes, mimeType, slowMode(), text, chunks, false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Fetched TTS playback error", e)
                 onError(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "语音合成失败")
             } finally {
-                releaseTrackQuietly(track)
                 main.post { finish(token) }
                 onFinally()
             }
         }
     }
 
-    private suspend fun playCompressedBlocking(
-        audioBytes: ByteArray,
-        speed: Float
+    private suspend fun playClip(
+        bytes: ByteArray, mimeType: String, slow: Boolean, text: String, chunks: List<String>, normalize: Boolean
     ) {
+        if (!slow && isCompressedAudio(bytes, mimeType)) {
+            playCompressedBlocking(bytes)
+        } else {
+            val speed = if (slow) SpeechSpeed.SLOW else SpeechSpeed.NORMAL
+            pcmPlayer.play(bytes, mimeType, tokenizeSentenceWords(text), speed, chunks, normalize)
+        }
+    }
+
+    private suspend fun playCompressedBlocking(audioBytes: ByteArray) {
         val completion = CompletableDeferred<Boolean>()
         var mediaPlayer: MediaPlayer? = null
         var tempFile: java.io.File? = null
@@ -348,15 +294,6 @@ class AudioPlayerManager(
                 activeMediaPlayer = mp
                 activeMediaPlayerCompletion = completion
 
-                if (speed != 1.0f) {
-                    runCatching {
-                        mp.playbackParams = PlaybackParams()
-                            .setSpeed(speed)
-                            .setPitch(1.0f)
-                    }.onFailure { err ->
-                        Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
-                    }
-                }
                 if (!mp.isPlaying) {
                     mp.start()
                 }
@@ -391,7 +328,6 @@ class AudioPlayerManager(
     fun playPcmStream(
         scope: CoroutineScope,
         key: String,
-        slowMode: Boolean,
         onFirstChunkPlaying: () -> Unit,
         onError: (String) -> Unit,
         onFinally: () -> Unit = {},
@@ -409,8 +345,7 @@ class AudioPlayerManager(
                         val parsed = extractPcmPayload(rawChunk, mimeType)
                         val (builtTrack, _) = buildStartedTrack(
                             sampleRate = parsed.sampleRate,
-                            channels = parsed.channels,
-                            slowMode = slowMode
+                            channels = parsed.channels
                         )
                         track = builtTrack
 
@@ -423,7 +358,7 @@ class AudioPlayerManager(
                         stripRiffHeaderIfPresent(rawChunk)
                     }
 
-                    val active = track ?: return@streamProducer
+                    val active = checkNotNull(track)
                     var offset = 0
                     while (offset < pcmBytes.size && currentCoroutineContext().isActive) {
                         val toWrite = minOf(4096, pcmBytes.size - offset)
@@ -453,8 +388,7 @@ class AudioPlayerManager(
 
     private suspend fun buildStartedTrack(
         sampleRate: Int,
-        channels: Int,
-        slowMode: Boolean
+        channels: Int
     ): Pair<AudioTrack, Int> {
         val channelMask = if (channels >= 2) {
             AudioFormat.CHANNEL_OUT_STEREO
@@ -485,19 +419,6 @@ class AudioPlayerManager(
             .setBufferSizeInBytes(minBuf * 2)
             .build()
 
-        if (slowMode) {
-            // Preserve natural vocal pitch while slowing playback locally (zero extra API call)
-            runCatching {
-                track.playbackParams = PlaybackParams()
-                    .setSpeed(0.82f)
-                    .setPitch(1.0f)
-            }.onFailure { err ->
-                Log.w(TAG, "PlaybackParams slow speed unavailable; falling back to sample rate", err)
-                runCatching {
-                    track.playbackRate = (sampleRate * 0.84f).toInt().coerceAtLeast(8000)
-                }
-            }
-        }
         try {
             withContext(Dispatchers.Main.immediate) {
                 activeTrack = track
@@ -526,10 +447,12 @@ class AudioPlayerManager(
     }
 
     fun speakWithDeviceTts(
+        scope: CoroutineScope,
         key: String,
         text: String,
         accent: AccentType,
         slowMode: Boolean,
+        chunks: List<String> = emptyList(),
         onError: (String) -> Unit
     ) {
         val engine = deviceTts
@@ -537,21 +460,39 @@ class AudioPlayerManager(
             onError("系统本地语音引擎尚未就绪，请稍后再试。")
             return
         }
-        val locale = if (accent == AccentType.UK) Locale.UK else Locale.US
-        engine.language = locale
-        engine.setSpeechRate(if (slowMode) 0.78f else 0.96f)
         val token = begin(key, onError) ?: return
-        val id = java.util.UUID.randomUUID().toString()
-        utterance = id
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
-        if (result == TextToSpeech.ERROR) {
-            finish(token)
-            onError("系统本地朗读启动失败。")
+        val speed = if (slowMode) SpeechSpeed.SLOW else SpeechSpeed.NORMAL
+        engine.language = if (accent == AccentType.UK) Locale.UK else Locale.US
+        engine.setSpeechRate(speed.rate)
+        playJob = scope.launch(Dispatchers.Main.immediate) {
+            try {
+                playSpeechGroups(text, speed, chunks) { part, _, _ ->
+                    val id = java.util.UUID.randomUUID().toString()
+                    val done = CompletableDeferred<Boolean>()
+                    utterance = id
+                    speechDone = done
+                    if (engine.speak(part, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR ||
+                        kotlinx.coroutines.withTimeoutOrNull(60_000L) { done.await() } != true
+                    ) {
+                        engine.stop()
+                        onError("系统本地朗读失败。")
+                        throw CancellationException("Device speech failed")
+                    }
+                }
+            } finally {
+                if (lease === token) {
+                    utterance = null
+                    speechDone = null
+                    finish(token)
+                }
+            }
         }
     }
 
     fun stop() {
+        pcmPlayer.stop()
         utterance = null
+        speechDone = null
         lease?.let(::finish)
         preparationJob?.cancel()
         preparationJob = null
@@ -590,12 +531,6 @@ class AudioPlayerManager(
         deviceTts = null
     }
 
-    private data class ParsedPcm(
-        val pcmBytes: ByteArray,
-        val sampleRate: Int,
-        val channels: Int
-    )
-
     private fun stripRiffHeaderIfPresent(bytes: ByteArray): ByteArray {
         if (bytes.size > 44 &&
             bytes[0] == 'R'.code.toByte() &&
@@ -606,36 +541,5 @@ class AudioPlayerManager(
             return extractPcmPayload(bytes, "audio/wav").pcmBytes
         }
         return bytes
-    }
-
-    private fun extractPcmPayload(bytes: ByteArray, mimeType: String): ParsedPcm {
-        if (bytes.size > 44 &&
-            bytes[0] == 'R'.code.toByte() &&
-            bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte() &&
-            bytes[3] == 'F'.code.toByte()
-        ) {
-            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val channels = buf.getShort(22).toInt().coerceIn(1, 2)
-            val sampleRate = buf.getInt(24).coerceIn(8000, 48000)
-            var pos = 12
-            while (pos + 8 <= bytes.size) {
-                val id = String(bytes, pos, 4, Charsets.US_ASCII)
-                val size = buf.getInt(pos + 4)
-                pos += 8
-                if (id == "data") {
-                    val end = (pos + size).coerceAtMost(bytes.size)
-                    return ParsedPcm(bytes.copyOfRange(pos, end), sampleRate, channels)
-                }
-                if (size < 0) break
-                pos += size
-            }
-            return ParsedPcm(bytes.copyOfRange(44, bytes.size), sampleRate, channels)
-        }
-
-        val rateRegex = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
-        val rate = rateRegex.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?.coerceIn(8000, 48000) ?: 24_000
-        return ParsedPcm(bytes, rate, 1)
     }
 }

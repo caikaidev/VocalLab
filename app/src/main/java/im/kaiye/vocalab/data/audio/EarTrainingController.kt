@@ -2,10 +2,7 @@ package im.kaiye.vocalab.data.audio
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -47,8 +44,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -58,13 +53,13 @@ private const val TAG = "EarTrainingController"
 internal const val DEFAULT_CHECKPOINT_THROTTLE_MS = 1_500L
 
 sealed interface ResolvedPhraseAudio {
-    data class Pcm(val bytes: ByteArray, val mimeType: String) : ResolvedPhraseAudio
-    data class DeviceSpeech(val text: String, val accent: AccentType) : ResolvedPhraseAudio
+    data class Pcm(val bytes: ByteArray, val mimeType: String, val text: String, val chunks: List<String>) : ResolvedPhraseAudio
+    data class DeviceSpeech(val text: String, val accent: AccentType, val chunks: List<String>) : ResolvedPhraseAudio
 }
 
 interface EarTrainingSpeechBackend {
     suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio
-    suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float)
+    suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: SpeechSpeed)
     fun stopActiveAudio()
     fun clearSessionCache()
 }
@@ -543,10 +538,10 @@ class EarTrainingPlaybackCoordinator(
                         }
                     }
 
-                    // 1) Slow 0.8x pass (1 time)
+                    // 1) Slow pass (1 time)
                     _state.update { it.copy(phase = EarTrainingPhase.SLOW_PASS) }
                     val slowOk = runCatching {
-                        backend.playResolvedAudio(resolvedAudio, rhythm.slowSpeed)
+                        backend.playResolvedAudio(resolvedAudio, SpeechSpeed.SLOW)
                     }.onFailure { err ->
                         if (err is CancellationException) throw err
                     }.isSuccess
@@ -563,10 +558,10 @@ class EarTrainingPlaybackCoordinator(
                     }
                     if (!isActive) break
 
-                    // 3) Normal 1.0x pass #1
+                    // 3) Normal pass #1
                     _state.update { it.copy(phase = EarTrainingPhase.NORMAL_PASS_1) }
                     val normal1Ok = runCatching {
-                        backend.playResolvedAudio(resolvedAudio, rhythm.normalSpeed)
+                        backend.playResolvedAudio(resolvedAudio, SpeechSpeed.NORMAL)
                     }.onFailure { err ->
                         if (err is CancellationException) throw err
                     }.isSuccess
@@ -581,10 +576,10 @@ class EarTrainingPlaybackCoordinator(
                     }
                     if (!isActive) break
 
-                    // 4) Normal 1.0x pass #2
+                    // 4) Normal pass #2
                     _state.update { it.copy(phase = EarTrainingPhase.NORMAL_PASS_2) }
                     val normal2Ok = runCatching {
-                        backend.playResolvedAudio(resolvedAudio, rhythm.normalSpeed)
+                        backend.playResolvedAudio(resolvedAudio, SpeechSpeed.NORMAL)
                     }.onFailure { err ->
                         if (err is CancellationException) throw err
                     }.isSuccess
@@ -794,8 +789,7 @@ class AndroidEarTrainingSpeechBackend(
     @Volatile
     private var currentSettings: UserSettings = UserSettings()
 
-    @Volatile
-    private var activeTrack: AudioTrack? = null
+    private val pcmPlayer = PcmSpeechPlayer()
     @Volatile
     private var activeMediaPlayer: MediaPlayer? = null
     @Volatile
@@ -820,13 +814,14 @@ class AndroidEarTrainingSpeechBackend(
             ensureDeviceTtsInitialized()
             return ResolvedPhraseAudio.DeviceSpeech(
                 text = phrase.englishText,
-                accent = accent
+                accent = accent,
+                chunks = phrase.effectiveChunks
             )
         }
 
         val cacheKey = earTrainingPhraseCacheKey(phrase.id, accent.code, phrase.englishText, engine)
         ttsCache.get(cacheKey)?.let { cached ->
-            return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType)
+            return ResolvedPhraseAudio.Pcm(cached.bytes, cached.mimeType, phrase.englishText, phrase.effectiveChunks)
         }
 
         if (engine == TtsEngineMode.CF_RELAY) {
@@ -835,7 +830,7 @@ class AndroidEarTrainingSpeechBackend(
                 throw CfRelayTtsException("CF 中转 TTS 返回空音频")
             }
             ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
-            return ResolvedPhraseAudio.Pcm(audio.audioBytes, audio.mimeType)
+            return ResolvedPhraseAudio.Pcm(audio.audioBytes, audio.mimeType, phrase.englishText, phrase.effectiveChunks)
         }
 
         val synthesized = try {
@@ -858,7 +853,7 @@ class AndroidEarTrainingSpeechBackend(
         // Record API token usage only; never writes PracticeSession
         recordUsage(synthesized.usage)
 
-        return ResolvedPhraseAudio.Pcm(synthesized.audioBytes, synthesized.mimeType)
+        return ResolvedPhraseAudio.Pcm(synthesized.audioBytes, synthesized.mimeType, phrase.englishText, phrase.effectiveChunks)
     }
 
     private fun recordUsage(usage: TokenUsageResult) {
@@ -870,20 +865,22 @@ class AndroidEarTrainingSpeechBackend(
         }
     }
 
-    override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) {
+    override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: SpeechSpeed) {
         when (audio) {
-            is ResolvedPhraseAudio.Pcm -> playPcmBlocking(audio.bytes, audio.mimeType, speed)
-            is ResolvedPhraseAudio.DeviceSpeech -> speakDeviceTtsBlocking(audio.text, audio.accent, speed)
+            is ResolvedPhraseAudio.Pcm -> if (speed == SpeechSpeed.NORMAL && isCompressedAudio(audio.bytes, audio.mimeType)) {
+                withContext(Dispatchers.IO) { playCompressedBlocking(audio.bytes) }
+            } else {
+                pcmPlayer.play(audio.bytes, audio.mimeType, tokenizeSentenceWords(audio.text), speed, audio.chunks)
+            }
+            is ResolvedPhraseAudio.DeviceSpeech ->
+                playSpeechGroups(audio.text, speed, audio.chunks) { part, _, _ ->
+                    speakDeviceTtsBlocking(part, audio.accent, speed.rate)
+                }
         }
     }
 
     override fun stopActiveAudio() {
-        try {
-            activeTrack?.pause()
-            activeTrack?.flush()
-            activeTrack?.stop()
-        } catch (_: Exception) {
-        }
+        pcmPlayer.stop()
         try {
             activeMediaPlayerCompletion?.complete(false)
             activeMediaPlayerCompletion = null
@@ -909,96 +906,7 @@ class AndroidEarTrainingSpeechBackend(
         // Upgraded to single-layer persistent disk cache (TtsAudioCache); do not wipe offline audio on stop.
     }
 
-    private suspend fun playPcmBlocking(
-        audioBytes: ByteArray,
-        mimeType: String,
-        speed: Float
-    ) = withContext(Dispatchers.IO) {
-        if (isCompressedAudio(audioBytes, mimeType)) {
-            playCompressedBlocking(audioBytes, speed)
-            return@withContext
-        }
-        var track: AudioTrack? = null
-        try {
-            val parsed = extractPcmPayload(audioBytes, mimeType)
-            val channelMask = if (parsed.channels >= 2) {
-                AudioFormat.CHANNEL_OUT_STEREO
-            } else {
-                AudioFormat.CHANNEL_OUT_MONO
-            }
-            val minBuf = AudioTrack.getMinBufferSize(
-                parsed.sampleRate,
-                channelMask,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(4096)
-
-            val built = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(parsed.sampleRate)
-                        .setChannelMask(channelMask)
-                        .build()
-                )
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(minBuf * 2)
-                .build()
-
-            if (speed != 1.0f) {
-                runCatching {
-                    built.playbackParams = PlaybackParams()
-                        .setSpeed(speed)
-                        .setPitch(1.0f)
-                }.onFailure { err ->
-                    Log.w(TAG, "PlaybackParams speed=$speed unavailable; falling back to playbackRate", err)
-                    runCatching {
-                        built.playbackRate = (parsed.sampleRate * speed).toInt().coerceAtLeast(8000)
-                    }
-                }
-            }
-
-            track = built
-            withContext(Dispatchers.Main.immediate) {
-                activeTrack = built
-                built.play()
-            }
-
-            val pcm = parsed.pcmBytes
-            var offset = 0
-            while (offset < pcm.size && currentCoroutineContext().isActive) {
-                val toWrite = minOf(minBuf, pcm.size - offset)
-                val written = built.write(pcm, offset, toWrite)
-                if (written <= 0) break
-                offset += written
-            }
-            if (currentCoroutineContext().isActive) {
-                delay(200L)
-            }
-        } finally {
-            try {
-                track?.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                track?.release()
-            } catch (_: Exception) {
-            }
-            if (activeTrack === track) {
-                activeTrack = null
-            }
-        }
-    }
-
-    private suspend fun playCompressedBlocking(
-        audioBytes: ByteArray,
-        speed: Float
-    ) {
+    private suspend fun playCompressedBlocking(audioBytes: ByteArray) {
         val completion = CompletableDeferred<Boolean>()
         var mediaPlayer: MediaPlayer? = null
         var tempFile: java.io.File? = null
@@ -1028,15 +936,6 @@ class AndroidEarTrainingSpeechBackend(
                 activeMediaPlayer = mp
                 activeMediaPlayerCompletion = completion
 
-                if (speed != 1.0f) {
-                    runCatching {
-                        mp.playbackParams = PlaybackParams()
-                            .setSpeed(speed)
-                            .setPitch(1.0f)
-                    }.onFailure { err ->
-                        Log.w(TAG, "MediaPlayer PlaybackParams speed=$speed unavailable", err)
-                    }
-                }
                 if (!mp.isPlaying) {
                     mp.start()
                 }
@@ -1132,42 +1031,7 @@ class AndroidEarTrainingSpeechBackend(
         }
     }
 
-    private data class ParsedPcm(
-        val pcmBytes: ByteArray,
-        val sampleRate: Int,
-        val channels: Int
-    )
 
-    private fun extractPcmPayload(bytes: ByteArray, mimeType: String): ParsedPcm {
-        if (bytes.size > 44 &&
-            bytes[0] == 'R'.code.toByte() &&
-            bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte() &&
-            bytes[3] == 'F'.code.toByte()
-        ) {
-            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val channels = buf.getShort(22).toInt().coerceIn(1, 2)
-            val sampleRate = buf.getInt(24).coerceIn(8000, 48000)
-            var pos = 12
-            while (pos + 8 <= bytes.size) {
-                val id = String(bytes, pos, 4, Charsets.US_ASCII)
-                val size = buf.getInt(pos + 4)
-                pos += 8
-                if (id == "data") {
-                    val end = (pos + size).coerceAtMost(bytes.size)
-                    return ParsedPcm(bytes.copyOfRange(pos, end), sampleRate, channels)
-                }
-                if (size < 0) break
-                pos += size
-            }
-            return ParsedPcm(bytes.copyOfRange(44, bytes.size), sampleRate, channels)
-        }
-
-        val rateRegex = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
-        val rate = rateRegex.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?.coerceIn(8000, 48000) ?: 24_000
-        return ParsedPcm(bytes, rate, 1)
-    }
 }
 
 /**
