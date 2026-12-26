@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,9 +34,11 @@ class DailyPassageVisualVerificationTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun saveScreen(name: String, waitIdle: Boolean = true, delayMs: Long = 350L) {
-        if (waitIdle) rule.waitForIdle()
+    private fun saveScreen(name: String, delayMs: Long = 350L) {
+        rule.waitForIdle()
         if (delayMs > 0L) Thread.sleep(delayMs)
+        // Apply playback state updates to the Compose test clock before taking the shot.
+        rule.waitForIdle()
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         val outDir = File(
             InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null),
@@ -127,16 +130,21 @@ class DailyPassageVisualVerificationTest {
         rule.runOnIdle { assertTrue(view.keepScreenOn) }
         rule.onNodeWithTag("listening_shortcut").performClick()
         rule.onNodeWithTag("daily_speed_selector").performClick()
-        rule.onNodeWithTag("daily_speed_0_8x").performClick()
+        rule.onNodeWithTag("daily_speed_normal").assertIsDisplayed()
+        rule.onNodeWithTag("daily_speed_slow").assertIsDisplayed()
+        saveScreen("03b-speed-menu")
+        rule.onNodeWithTag("daily_speed_slow").performClick()
+        rule.onNodeWithTag("daily_speed_selector").assertContentDescriptionEquals("语速 慢速")
         rule.onNodeWithTag("daily_loop_selector").performClick()
         rule.onNodeWithTag("daily_loop_sentence_loop").performClick()
-        saveScreen("04-karaoke-08x-line1", waitIdle = false, delayMs = 900L)
-        saveScreen("05-karaoke-08x-line2-wrap", waitIdle = false, delayMs = 1500L)
+        saveScreen("04-karaoke-slow-line1", delayMs = 1300L)
+        saveScreen("05-karaoke-slow-line2-wrap", delayMs = 1900L)
 
-        // Switch speed live to 1.2x while playing (zero waitForIdle so motion stays continuous in video!)
+        // Switch back to normal while playing
         rule.onNodeWithTag("daily_speed_selector").performClick()
-        rule.onNodeWithTag("daily_speed_1_2x").performClick()
-        saveScreen("06-karaoke-12x-sentence-loop", waitIdle = false, delayMs = 1200L)
+        rule.onNodeWithTag("daily_speed_normal").performClick()
+        rule.onNodeWithTag("daily_speed_selector").assertContentDescriptionEquals("语速 正常速")
+        saveScreen("06-karaoke-normal-sentence-loop", delayMs = 1200L)
 
         // Pause playback and scroll down to inspect Chinese summary + key phrases
         rule.onNodeWithTag("daily_player_play_pause").performClick()
@@ -173,7 +181,7 @@ class DailyPassageVisualVerificationTest {
         rule.onNodeWithTag("karaoke_sentence_1").performScrollTo()
         rule.waitForIdle()
         rule.onNodeWithTag("listening_shortcut").performClick()
-        saveScreen("11-daily-karaoke-dark", waitIdle = false, delayMs = 1400L)
+        saveScreen("11-daily-karaoke-dark", delayMs = 1400L)
         rule.onNodeWithTag("daily_player_play_pause").performClick()
         rule.waitForIdle()
     }

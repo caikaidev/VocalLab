@@ -292,7 +292,7 @@ class EarTrainingPlaybackService : Service() {
         }
         val speed = when {
             !state.isPlaying -> 0f
-            state.phase == EarTrainingPhase.SLOW_PASS -> 0.8f
+            state.phase == EarTrainingPhase.SLOW_PASS -> SpeechSpeed.SLOW.rate
             else -> 1.0f
         }
         var actions = PlaybackState.ACTION_PLAY or
