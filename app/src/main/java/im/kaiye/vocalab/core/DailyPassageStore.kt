@@ -2,7 +2,7 @@ package im.kaiye.vocalab.core
 
 import android.content.Context
 import android.content.SharedPreferences
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.SpeechSpeed
 import im.kaiye.vocalab.data.model.localDayKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +22,7 @@ data class DailyPassageRecord(
     val passageId: String,
     val listenPasses: Int = 0,
     val lastSentenceIndex: Int = 0,
-    val speedsUsed: Set<DailyPassageSpeed> = emptySet(),
+    val speedsUsed: Set<SpeechSpeed> = emptySet(),
     val lastCheckedInDayKey: String? = null
 )
 
@@ -106,7 +106,7 @@ class DailyPassageStore internal constructor(
     val snapshot: StateFlow<DailyPassageStoreSnapshot> = _snapshot.asStateFlow()
 
     @Synchronized
-    fun recordPassCompleted(passageId: String, speed: DailyPassageSpeed): DailyPassageRecord {
+    fun recordPassCompleted(passageId: String, speed: SpeechSpeed): DailyPassageRecord {
         if (passageId.isBlank()) return DailyPassageRecord(passageId)
         val records = _snapshot.value.recordsByPassageId.toMutableMap()
         val existing = records[passageId] ?: DailyPassageRecord(passageId = passageId)
@@ -137,7 +137,7 @@ class DailyPassageStore internal constructor(
         passageId: String,
         passageTitleZh: String,
         listenPasses: Int,
-        speedsUsed: Set<DailyPassageSpeed>,
+        speedsUsed: Set<SpeechSpeed>,
         hasShadowRecording: Boolean,
         hasRetellRecording: Boolean,
         comprehensionPercent: Int
@@ -265,12 +265,12 @@ class DailyPassageStore internal constructor(
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("passageId").trim()
                 if (id.isEmpty()) continue
-                val speeds = mutableSetOf<DailyPassageSpeed>()
+                val speeds = mutableSetOf<SpeechSpeed>()
                 val speedsArr = obj.optJSONArray("speedsUsed")
                 if (speedsArr != null) {
                     for (j in 0 until speedsArr.length()) {
                         val name = speedsArr.optString(j)
-                        DailyPassageSpeed.entries.firstOrNull { it.name == name }?.let(speeds::add)
+                        SpeechSpeed.fromStored(name)?.let(speeds::add)
                     }
                 }
                 map[id] = DailyPassageRecord(
@@ -300,7 +300,7 @@ class DailyPassageStore internal constructor(
                         if (sArr != null) {
                             for (j in 0 until sArr.length()) {
                                 val s = sArr.optString(j).trim()
-                                if (s.isNotEmpty()) add(s)
+                                SpeechSpeed.fromStored(s)?.label?.let { if (it !in this) add(it) }
                             }
                         }
                     }

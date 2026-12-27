@@ -364,7 +364,7 @@ internal fun KaraokeWordFlowLine(
                 animationSpec = tween(durationMillis = 140)
             )
         } else {
-            val speedScale = playbackSpeed.coerceIn(0.6f, 1.4f)
+            val speedScale = playbackSpeed.coerceIn(0.9f, 1f)
             val posSpec = spring<Float>(
                 dampingRatio = 1f,
                 stiffness = 440f * speedScale

@@ -36,7 +36,7 @@ class DailyPassageCoordinatorTest {
         private val gatePerPlay: Boolean = false
     ) : DailyPassageSpeechBackend {
         val playedSentenceIndices = mutableListOf<Int>()
-        val liveSpeedUpdates = mutableListOf<Float>()
+        val speeds = mutableListOf<SpeechSpeed>()
         var nextGate: CompletableDeferred<Unit>? = null
 
         override suspend fun resolveSentenceAudio(
@@ -49,11 +49,12 @@ class DailyPassageCoordinatorTest {
         override suspend fun playSentenceAudio(
             audio: ResolvedSentenceAudio,
             tokens: List<KaraokeWordToken>,
-            speedProvider: () -> Float,
+            speed: SpeechSpeed,
             onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
         ) {
             val idx = if (audio is ResolvedSentenceAudio.TimedVisual && audio.text.startsWith("Every")) 0 else 1
             playedSentenceIndices.add(idx)
+            speeds.add(speed)
             onWordProgress(0, 0.25f)
             if (gatePerPlay) {
                 val gate = CompletableDeferred<Unit>()
@@ -61,10 +62,6 @@ class DailyPassageCoordinatorTest {
                 gate.await()
             }
             onWordProgress(tokens.lastIndex, 1.0f)
-        }
-
-        override fun updateLiveSpeed(speed: Float) {
-            liveSpeedUpdates.add(speed)
         }
 
         override fun stopActiveAudio() {
@@ -79,7 +76,7 @@ class DailyPassageCoordinatorTest {
             val backend = FakeDailyBackend()
             var nowMs = 10_000L
             var elapsedSeconds = 0L
-            val completedPasses = mutableListOf<Pair<String, DailyPassageSpeed>>()
+            val completedPasses = mutableListOf<Pair<String, SpeechSpeed>>()
 
             val coordinator = DailyPassagePlaybackCoordinator(
                 scope = this,
@@ -88,13 +85,13 @@ class DailyPassageCoordinatorTest {
                 onPassagePassCompleted = { id, spd -> completedPasses.add(id to spd) },
                 sentenceGapMs = 0L,
                 loopGapMs = 0L,
-                delayFn = { nowMs += 1_000L },
+                delayFn = { assertEquals(500L, it); nowMs += it },
                 elapsedRealtimeMs = { nowMs }
             )
 
             coordinator.selectPassage(samplePassage)
             coordinator.setLoopMode(DailyPassageLoopMode.PASSAGE_ONCE)
-            coordinator.setSpeed(DailyPassageSpeed.SPEED_0_8)
+            coordinator.setSpeed(SpeechSpeed.SLOW)
             coordinator.play()
             nowMs += 4_000L
             advanceUntilIdle()
@@ -103,12 +100,12 @@ class DailyPassageCoordinatorTest {
             assertEquals(DailyPassagePlaybackStatus.COMPLETED, coordinator.state.value.status)
             assertEquals(1, coordinator.state.value.completedPasses)
             assertEquals(1, completedPasses.size)
-            assertEquals(DailyPassageSpeed.SPEED_0_8, completedPasses.first().second)
+            assertEquals(SpeechSpeed.SLOW, completedPasses.first().second)
             assertTrue(elapsedSeconds >= 4L)
         }
 
     @Test
-    fun `sentence loop mode repeats current sentence and live speed switch notifies backend`() =
+    fun `sentence loop mode repeats current sentence and speed switch rebuilds the active sentence`() =
         runTest(StandardTestDispatcher()) {
             val backend = FakeDailyBackend(gatePerPlay = true)
             val coordinator = DailyPassagePlaybackCoordinator(
@@ -128,14 +125,15 @@ class DailyPassageCoordinatorTest {
             assertEquals(listOf(0), backend.playedSentenceIndices)
             assertTrue(coordinator.state.value.isPlaying)
 
-            coordinator.setSpeed(DailyPassageSpeed.SPEED_1_2)
-            assertEquals(DailyPassageSpeed.SPEED_1_2, coordinator.state.value.speed)
-            assertEquals(listOf(1.2f), backend.liveSpeedUpdates)
+            coordinator.setSpeed(SpeechSpeed.SLOW)
+            assertEquals(SpeechSpeed.SLOW, coordinator.state.value.speed)
+            advanceUntilIdle()
+            assertEquals(listOf(SpeechSpeed.NORMAL, SpeechSpeed.SLOW), backend.speeds)
 
             // Finish first loop iteration -> stays on sentence 0
             backend.nextGate?.complete(Unit)
             advanceUntilIdle()
-            assertEquals(listOf(0, 0), backend.playedSentenceIndices)
+            assertEquals(listOf(0, 0, 0), backend.playedSentenceIndices)
             assertEquals(0, coordinator.state.value.currentSentenceIndex)
 
             coordinator.pause()

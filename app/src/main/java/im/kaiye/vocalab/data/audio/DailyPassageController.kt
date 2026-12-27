@@ -2,10 +2,7 @@ package im.kaiye.vocalab.data.audio
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.os.Build
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -40,8 +37,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -50,18 +45,6 @@ import kotlin.math.roundToLong
 
 private const val TAG = "DailyPassageController"
 private const val KARAOKE_POLL_INTERVAL_MS = 16L
-
-enum class DailyPassageSpeed(val rate: Float, val label: String) {
-    SPEED_0_6(0.6f, "0.6x"),
-    SPEED_0_8(0.8f, "0.8x"),
-    SPEED_1_0(1.0f, "1.0x"),
-    SPEED_1_2(1.2f, "1.2x");
-
-    companion object {
-        fun fromRate(rate: Float): DailyPassageSpeed =
-            entries.minByOrNull { kotlin.math.abs(it.rate - rate) } ?: SPEED_1_0
-    }
-}
 
 enum class DailyPassageLoopMode(val labelZh: String) {
     PASSAGE_ONCE("单次"),
@@ -96,7 +79,7 @@ data class DailyPassageUiState(
     val recommendedPassageId: String? = null,
     val step: IntensiveListeningStep = IntensiveListeningStep.BLIND_LISTEN,
     val status: DailyPassagePlaybackStatus = DailyPassagePlaybackStatus.IDLE,
-    val speed: DailyPassageSpeed = DailyPassageSpeed.SPEED_1_0,
+    val speed: SpeechSpeed = SpeechSpeed.NORMAL,
     val loopMode: DailyPassageLoopMode = DailyPassageLoopMode.PASSAGE_LOOP,
     val currentSentenceIndex: Int = 0,
     val currentWordIndex: Int = -1,
@@ -104,7 +87,7 @@ data class DailyPassageUiState(
     val passageProgress: Float = 0f,
     val completedPasses: Int = 0,
     val sessionPasses: Int = 0,
-    val speedsUsed: Set<DailyPassageSpeed> = emptySet(),
+    val speedsUsed: Set<SpeechSpeed> = emptySet(),
     val showChineseTranslation: Boolean = true,
     val blindPeekText: Boolean = false,
     val retellPeekText: Boolean = false,
@@ -159,12 +142,10 @@ interface DailyPassageSpeechBackend {
     suspend fun playSentenceAudio(
         audio: ResolvedSentenceAudio,
         tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
+        speed: SpeechSpeed,
         onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
     )
 
-    fun updateLiveSpeed(speed: Float)
-    fun supportsInPlaceSpeedChange(): Boolean = true
     fun stopActiveAudio()
 }
 
@@ -187,7 +168,7 @@ class DailyPassagePlaybackCoordinator(
     private val scope: CoroutineScope,
     private val backend: DailyPassageSpeechBackend,
     private val onListeningSecondsElapsed: (Long) -> Unit = {},
-    private val onPassagePassCompleted: (passageId: String, speed: DailyPassageSpeed) -> Unit = { _, _ -> },
+    private val onPassagePassCompleted: (passageId: String, speed: SpeechSpeed) -> Unit = { _, _ -> },
     private val onSentenceChanged: (passageId: String, sentenceIndex: Int) -> Unit = { _, _ -> },
     private val sentenceGapMs: Long = 320L,
     private val loopGapMs: Long = 600L,
@@ -208,7 +189,7 @@ class DailyPassagePlaybackCoordinator(
         recommendedPassageId: String? = _state.value.recommendedPassageId,
         persistedPasses: Int = 0,
         persistedSentenceIndex: Int = 0,
-        persistedSpeeds: Set<DailyPassageSpeed> = emptySet(),
+        persistedSpeeds: Set<SpeechSpeed> = emptySet(),
         resetStep: Boolean = true
     ) {
         val current = _state.value
@@ -282,7 +263,7 @@ class DailyPassagePlaybackCoordinator(
         _state.update { it.copy(comprehensionPercent = percent.coerceIn(0, 100)) }
     }
 
-    fun setSpeed(speed: DailyPassageSpeed) {
+    fun setSpeed(speed: SpeechSpeed) {
         val prev = _state.value
         if (prev.speed == speed) return
         _state.update {
@@ -291,13 +272,9 @@ class DailyPassagePlaybackCoordinator(
                 speedsUsed = it.speedsUsed + speed
             )
         }
-        if (prev.isPlaying) {
-            if (backend.supportsInPlaceSpeedChange()) {
-                backend.updateLiveSpeed(speed.rate)
-            } else {
-                // Device TTS requires re-speaking the active sentence for the new speech rate to take effect.
-                seekToSentence(prev.currentSentenceIndex, autoPlay = true)
-            }
+        // A new pause plan needs a new timeline. Loading already reads the latest speed.
+        if (prev.status == DailyPassagePlaybackStatus.PLAYING) {
+            seekToSentence(prev.currentSentenceIndex, autoPlay = true)
         }
     }
 
@@ -438,7 +415,7 @@ class DailyPassagePlaybackCoordinator(
                     if (!snapshot.isPlaying) break
                     val sentenceIndex = snapshot.currentSentenceIndex.coerceIn(0, passage.sentences.lastIndex)
                     val sentence = passage.sentences[sentenceIndex]
-                    val tokens = tokenizeSentenceWords(sentence.english)
+                    val tokens = tokenizeSentenceWords(sentence.english.trim())
 
                     _state.update {
                         it.copy(
@@ -481,15 +458,16 @@ class DailyPassagePlaybackCoordinator(
                         )
                     }
 
+                    val playback = currentCoroutineContext()
                     try {
                         backend.playSentenceAudio(
                             audio = resolved,
                             tokens = tokens,
-                            speedProvider = { _state.value.speed.rate },
+                            speed = _state.value.speed,
                             onWordProgress = { wordIndex, sentProg ->
                                 val clampedProg = sentProg.coerceIn(0f, 1f)
                                 _state.update { cur ->
-                                    if (cur.passage?.id != passage.id || cur.currentSentenceIndex != sentenceIndex) {
+                                    if (!playback.isActive || cur.passage?.id != passage.id || cur.currentSentenceIndex != sentenceIndex) {
                                         cur
                                     } else {
                                         cur.copy(
@@ -508,6 +486,7 @@ class DailyPassagePlaybackCoordinator(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (!isActive) break
                         Log.w(TAG, "Sentence playback error", e)
                         pauseWithMessage("播放失败：${e.localizedMessage ?: "请稍后重试"}")
                         return@launch
@@ -526,7 +505,8 @@ class DailyPassagePlaybackCoordinator(
                         DailyPassageLoopMode.PASSAGE_LOOP,
                         DailyPassageLoopMode.PASSAGE_ONCE -> {
                             if (sentenceIndex < passage.sentences.lastIndex) {
-                                if (sentenceGapMs > 0L) delayFn(sentenceGapMs)
+                                val gap = if (latestState.speed == SpeechSpeed.SLOW) SPEECH_GAP_MS else sentenceGapMs
+                                if (gap > 0L) delayFn(gap)
                                 if (!isActive) break
                                 _state.update {
                                     it.copy(
@@ -552,14 +532,18 @@ class DailyPassagePlaybackCoordinator(
                                             completedPasses = newPasses,
                                             sessionPasses = newSessionPasses,
                                             speedsUsed = it.speedsUsed + completedSpeed,
-                                            currentSentenceIndex = 0,
-                                            currentWordIndex = 0,
-                                            sentenceProgress = 0f,
-                                            passageProgress = 0f,
                                             statusMessage = "已完成第 $newPasses 遍精听（${completedSpeed.label}），继续循环"
                                         )
                                     }
                                     if (loopGapMs > 0L) delayFn(loopGapMs)
+                                    _state.update {
+                                        it.copy(
+                                            currentSentenceIndex = 0,
+                                            currentWordIndex = 0,
+                                            sentenceProgress = 0f,
+                                            passageProgress = 0f
+                                        )
+                                    }
                                 } else {
                                     flushListeningClock()
                                     releaseFocus()
@@ -667,8 +651,7 @@ class AndroidDailyPassageSpeechBackend(
     @Volatile
     private var currentSettings: UserSettings = UserSettings()
 
-    @Volatile
-    private var activeTrack: AudioTrack? = null
+    private val pcmPlayer = PcmSpeechPlayer()
 
     @Volatile
     private var activeMediaPlayer: MediaPlayer? = null
@@ -801,61 +784,30 @@ class AndroidDailyPassageSpeechBackend(
     override suspend fun playSentenceAudio(
         audio: ResolvedSentenceAudio,
         tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
+        speed: SpeechSpeed,
         onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
     ) {
         when (audio) {
             is ResolvedSentenceAudio.Pcm -> {
-                if (isCompressedAudio(audio.bytes, audio.mimeType)) {
-                    playCompressedWithKaraoke(audio.bytes, tokens, speedProvider, onWordProgress)
+                if (speed == SpeechSpeed.NORMAL && isCompressedAudio(audio.bytes, audio.mimeType)) {
+                    playCompressedWithKaraoke(audio.bytes, tokens, onWordProgress)
                 } else {
-                    playPcmWithKaraoke(audio.bytes, audio.mimeType, tokens, speedProvider, onWordProgress)
+                    pcmPlayer.play(audio.bytes, audio.mimeType, tokens, speed, onWordProgress = onWordProgress)
                 }
             }
-
-            is ResolvedSentenceAudio.DeviceSpeech -> {
-                playDeviceTtsWithKaraoke(audio.text, audio.accent, tokens, speedProvider, onWordProgress)
-            }
-
-            is ResolvedSentenceAudio.TimedVisual -> {
-                playTimedVisualKaraoke(tokens, speedProvider, onWordProgress)
-            }
-        }
-    }
-
-    override fun supportsInPlaceSpeedChange(): Boolean = pendingUtterances.isEmpty()
-
-    override fun updateLiveSpeed(speed: Float) {
-        val safeSpeed = speed.coerceIn(0.5f, 2.0f)
-        activeTrack?.let { track ->
-            runCatching {
-                track.playbackParams = PlaybackParams()
-                    .setSpeed(safeSpeed)
-                    .setPitch(1.0f)
-            }.onFailure { err ->
-                Log.w(TAG, "Live AudioTrack speed=$safeSpeed unavailable", err)
-            }
-        }
-        activeMediaPlayer?.let { mp ->
-            runCatching {
-                if (mp.isPlaying) {
-                    mp.playbackParams = PlaybackParams()
-                        .setSpeed(safeSpeed)
-                        .setPitch(1.0f)
+            is ResolvedSentenceAudio.DeviceSpeech ->
+                playSpeechGroups(audio.text, speed, onProgress = onWordProgress) { part, words, report ->
+                    playDeviceTtsWithKaraoke(part, audio.accent, words, speed, report)
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Live MediaPlayer speed=$safeSpeed unavailable", err)
-            }
+            is ResolvedSentenceAudio.TimedVisual ->
+                playSpeechGroups(audio.text, speed, onProgress = onWordProgress) { _, words, report ->
+                    playTimedVisualKaraoke(words, speed, report)
+                }
         }
     }
 
     override fun stopActiveAudio() {
-        try {
-            activeTrack?.pause()
-            activeTrack?.flush()
-            activeTrack?.stop()
-        } catch (_: Exception) {
-        }
+        pcmPlayer.stop()
         try {
             activeMediaPlayerCompletion?.complete(false)
             activeMediaPlayerCompletion = null
@@ -882,135 +834,9 @@ class AndroidDailyPassageSpeechBackend(
         rangeListeners.clear()
     }
 
-    private suspend fun playPcmWithKaraoke(
-        audioBytes: ByteArray,
-        mimeType: String,
-        tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
-        onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
-    ) = withContext(Dispatchers.IO) {
-        val parsed = extractPcmPayload(audioBytes, mimeType)
-        val totalFrames = (parsed.pcmBytes.size / (parsed.channels * 2)).coerceAtLeast(1)
-        val baseDurationMs = ((totalFrames * 1000L) / parsed.sampleRate).coerceAtLeast(350L)
-        val timings = buildWordTimings(tokens, baseDurationMs)
-
-        val channelMask = if (parsed.channels >= 2) {
-            AudioFormat.CHANNEL_OUT_STEREO
-        } else {
-            AudioFormat.CHANNEL_OUT_MONO
-        }
-        val minBuf = AudioTrack.getMinBufferSize(
-            parsed.sampleRate,
-            channelMask,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
-
-        var track: AudioTrack? = null
-        var progressJob: Job? = null
-        try {
-            val built = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(parsed.sampleRate)
-                        .setChannelMask(channelMask)
-                        .build()
-                )
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(minBuf * 2)
-                .build()
-
-            val initialSpeed = speedProvider().coerceIn(0.5f, 2.0f)
-            if (initialSpeed != 1.0f) {
-                runCatching {
-                    built.playbackParams = PlaybackParams()
-                        .setSpeed(initialSpeed)
-                        .setPitch(1.0f)
-                }.onFailure { err ->
-                    Log.w(TAG, "AudioTrack PlaybackParams speed=$initialSpeed unavailable", err)
-                    runCatching {
-                        built.playbackRate = (parsed.sampleRate * initialSpeed).toInt().coerceAtLeast(8000)
-                    }
-                }
-            }
-
-            track = built
-            withContext(Dispatchers.Main.immediate) {
-                activeTrack = built
-                built.play()
-            }
-
-            // 60Hz Karaoke monitor synced to AudioTrack playbackHeadPosition (with monotonic fallback).
-            progressJob = launch {
-                var lastWallMs = SystemClock.elapsedRealtime()
-                var fallbackMediaMs = 0.0
-                while (isActive) {
-                    val nowWall = SystemClock.elapsedRealtime()
-                    val dt = (nowWall - lastWallMs).coerceIn(0L, 120L)
-                    lastWallMs = nowWall
-                    fallbackMediaMs += dt * speedProvider().coerceIn(0.5f, 2.0f)
-
-                    val headFrames = runCatching { built.playbackHeadPosition.toLong() and 0xFFFFFFFFL }
-                        .getOrDefault(0L)
-                    val mediaPosMs = if (headFrames > 0L) {
-                        ((headFrames * 1000L) / parsed.sampleRate).coerceIn(0L, baseDurationMs)
-                    } else {
-                        fallbackMediaMs.roundToLong().coerceIn(0L, baseDurationMs)
-                    }
-                    val wordIdx = resolveActiveWordIndex(timings, mediaPosMs)
-                    val progress = (mediaPosMs.toFloat() / baseDurationMs.toFloat()).coerceIn(0f, 1f)
-                    onWordProgress(wordIdx, progress)
-                    delay(KARAOKE_POLL_INTERVAL_MS)
-                }
-            }
-
-            val pcm = parsed.pcmBytes
-            var offset = 0
-            while (offset < pcm.size && currentCoroutineContext().isActive) {
-                val toWrite = minOf(minBuf, pcm.size - offset)
-                val written = built.write(pcm, offset, toWrite)
-                if (written <= 0) break
-                offset += written
-            }
-
-            // Wait until AudioTrack drains remaining buffered frames so last words finish highlighting.
-            var drainWaitMs = 0L
-            while (currentCoroutineContext().isActive && drainWaitMs < 4000L) {
-                val headFrames = runCatching { built.playbackHeadPosition.toLong() and 0xFFFFFFFFL }
-                    .getOrDefault(totalFrames.toLong())
-                if (headFrames >= totalFrames - parsed.sampleRate / 25) break
-                delay(24L)
-                drainWaitMs += 24L
-            }
-            if (currentCoroutineContext().isActive) {
-                onWordProgress(tokens.lastIndex, 1f)
-            }
-        } finally {
-            progressJob?.cancel()
-            try {
-                track?.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                track?.release()
-            } catch (_: Exception) {
-            }
-            if (activeTrack === track) {
-                activeTrack = null
-            }
-        }
-    }
-
     private suspend fun playCompressedWithKaraoke(
         audioBytes: ByteArray,
         tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
         onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
     ) = withContext(Dispatchers.IO) {
         val completion = CompletableDeferred<Boolean>()
@@ -1049,16 +875,6 @@ class AndroidDailyPassageSpeechBackend(
                 activeMediaPlayer = mp
                 activeMediaPlayerCompletion = completion
 
-                val initialSpeed = speedProvider().coerceIn(0.5f, 2.0f)
-                if (initialSpeed != 1.0f) {
-                    runCatching {
-                        mp.playbackParams = PlaybackParams()
-                            .setSpeed(initialSpeed)
-                            .setPitch(1.0f)
-                    }.onFailure { err ->
-                        Log.w(TAG, "DailyPassage MediaPlayer speed=$initialSpeed unavailable", err)
-                    }
-                }
                 if (!mp.isPlaying) {
                     mp.start()
                 }
@@ -1106,7 +922,7 @@ class AndroidDailyPassageSpeechBackend(
         text: String,
         accent: AccentType,
         tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
+        speed: SpeechSpeed,
         onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
     ) {
         val engine = deviceTts
@@ -1118,7 +934,7 @@ class AndroidDailyPassageSpeechBackend(
             false
         }
         if (engine == null || !deviceTtsReady || !langAvailable) {
-            playTimedVisualKaraoke(tokens, speedProvider, onWordProgress)
+            playTimedVisualKaraoke(tokens, speed, onWordProgress)
             return
         }
 
@@ -1130,18 +946,18 @@ class AndroidDailyPassageSpeechBackend(
 
         val baseDurationMs = estimateSentenceDurationMs(tokens, 1.0f).coerceAtLeast(500L)
         val timings = buildWordTimings(tokens, baseDurationMs)
-        var receivedEngineRange = false
+        val receivedEngineRange = java.util.concurrent.atomic.AtomicBoolean()
 
         rangeListeners[utteranceId] = { startChar, endChar ->
             val mappedIdx = resolveWordIndexForCharRange(tokens, startChar, endChar)
             if (mappedIdx != null) {
-                receivedEngineRange = true
-                val prog = if (tokens.size <= 1) 1f else mappedIdx.toFloat() / (tokens.size - 1).toFloat()
+                receivedEngineRange.set(true)
+                val prog = mappedIdx.toFloat() / tokens.size
                 onWordProgress(mappedIdx, prog)
             }
         }
 
-        val initialSpeed = speedProvider().coerceIn(0.5f, 2.0f)
+        val initialSpeed = speed.rate
         engine.language = locale
         engine.setSpeechRate(initialSpeed)
         val speakResult = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -1149,7 +965,7 @@ class AndroidDailyPassageSpeechBackend(
             pendingUtterances.remove(utteranceId)
             startedUtterances.remove(utteranceId)
             rangeListeners.remove(utteranceId)
-            playTimedVisualKaraoke(tokens, speedProvider, onWordProgress)
+            playTimedVisualKaraoke(tokens, speed, onWordProgress)
             return
         }
 
@@ -1161,7 +977,7 @@ class AndroidDailyPassageSpeechBackend(
                 pendingUtterances.remove(utteranceId)
                 startedUtterances.remove(utteranceId)
                 rangeListeners.remove(utteranceId)
-                playTimedVisualKaraoke(tokens, speedProvider, onWordProgress)
+                playTimedVisualKaraoke(tokens, speed, onWordProgress)
                 return
             }
 
@@ -1175,8 +991,8 @@ class AndroidDailyPassageSpeechBackend(
                         val now = SystemClock.elapsedRealtime()
                         val dt = (now - lastWallMs).coerceIn(0L, 120L)
                         lastWallMs = now
-                        mediaMs += dt * speedProvider().coerceIn(0.5f, 2.0f)
-                        if (!receivedEngineRange) {
+                        mediaMs += dt * speed.rate
+                        if (!receivedEngineRange.get()) {
                             val clamped = mediaMs.roundToLong().coerceIn(0L, baseDurationMs)
                             val wordIdx = resolveActiveWordIndex(timings, clamped)
                             val prog = (clamped.toFloat() / baseDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -1191,11 +1007,8 @@ class AndroidDailyPassageSpeechBackend(
                     fallbackJob.cancel()
                 }
             }
-            if (!completed && currentCoroutineContext().isActive) {
-                onWordProgress(tokens.lastIndex, 1f)
-            } else if (currentCoroutineContext().isActive) {
-                onWordProgress(tokens.lastIndex, 1f)
-            }
+            if (!completed && currentCoroutineContext().isActive) runCatching { engine.stop() }
+            if (currentCoroutineContext().isActive) onWordProgress(tokens.lastIndex, 1f)
         } finally {
             pendingUtterances.remove(utteranceId)
             startedUtterances.remove(utteranceId)
@@ -1205,7 +1018,7 @@ class AndroidDailyPassageSpeechBackend(
 
     private suspend fun playTimedVisualKaraoke(
         tokens: List<KaraokeWordToken>,
-        speedProvider: () -> Float,
+        speed: SpeechSpeed,
         onWordProgress: (wordIndex: Int, sentenceProgress: Float) -> Unit
     ) {
         if (tokens.isEmpty()) return
@@ -1217,7 +1030,7 @@ class AndroidDailyPassageSpeechBackend(
             val now = SystemClock.elapsedRealtime()
             val dt = (now - lastWallMs).coerceIn(0L, 120L)
             lastWallMs = now
-            mediaMs += dt * speedProvider().coerceIn(0.5f, 2.0f)
+            mediaMs += dt * speed.rate
             val clamped = mediaMs.roundToLong().coerceIn(0L, baseDurationMs)
             val wordIdx = resolveActiveWordIndex(timings, clamped)
             val prog = (clamped.toFloat() / baseDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -1302,40 +1115,5 @@ class AndroidDailyPassageSpeechBackend(
         }
     }
 
-    private data class ParsedPcm(
-        val pcmBytes: ByteArray,
-        val sampleRate: Int,
-        val channels: Int
-    )
 
-    private fun extractPcmPayload(bytes: ByteArray, mimeType: String): ParsedPcm {
-        if (bytes.size > 44 &&
-            bytes[0] == 'R'.code.toByte() &&
-            bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte() &&
-            bytes[3] == 'F'.code.toByte()
-        ) {
-            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val channels = buf.getShort(22).toInt().coerceIn(1, 2)
-            val sampleRate = buf.getInt(24).coerceIn(8000, 48000)
-            var pos = 12
-            while (pos + 8 <= bytes.size) {
-                val id = String(bytes, pos, 4, Charsets.US_ASCII)
-                val size = buf.getInt(pos + 4)
-                pos += 8
-                if (id == "data") {
-                    val end = (pos + size).coerceAtMost(bytes.size)
-                    return ParsedPcm(bytes.copyOfRange(pos, end), sampleRate, channels)
-                }
-                if (size < 0) break
-                pos += size
-            }
-            return ParsedPcm(bytes.copyOfRange(44, bytes.size), sampleRate, channels)
-        }
-
-        val rateRegex = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
-        val rate = rateRegex.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?.coerceIn(8000, 48000) ?: 24_000
-        return ParsedPcm(bytes, rate, 1)
-    }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -134,7 +135,7 @@ class HomeButtonsVisualVerificationTest {
         rule.runOnUiThread { darkMode = true }
         saveScreen("home-dark")
 
-        // 3. Back to light: navigate to a longer phrase + expand details + toggle 0.8x active state
+        // 3. Back to light: navigate to a longer phrase + expand details + toggle slow active state
         rule.runOnUiThread { darkMode = false }
         repeat(5) {
             rule.onNodeWithTag("next_phrase_button").performClick()
@@ -142,7 +143,8 @@ class HomeButtonsVisualVerificationTest {
         rule.waitForIdle()
         saveScreen("home-long-sentence")
         rule.onNodeWithTag("toggle_phrase_details_button").performClick()
-        rule.onNodeWithTag("slow_speed_chip").performClick()
+        rule.onNodeWithTag("slow_speed_chip").assertTextEquals("正常速").performClick()
+        rule.onNodeWithTag("slow_speed_chip").assertTextEquals("慢速")
         rule.waitForIdle()
         val detailsContent = rule.onNodeWithTag("phrase_details_content").assertIsDisplayed().getBoundsInRoot()
         val recordAfterExpand = rule.onNodeWithTag("accent_record_button").getBoundsInRoot()

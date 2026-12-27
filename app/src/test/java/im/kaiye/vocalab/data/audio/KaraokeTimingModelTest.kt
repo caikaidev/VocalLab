@@ -28,14 +28,8 @@ class KaraokeTimingModelTest {
     @Test
     fun `estimateSentenceDurationMs scales smoothly with playback speed`() {
         val tokens = tokenizeSentenceWords("We usually share a quick update so the sprint stays on track.")
-        val dur06 = estimateSentenceDurationMs(tokens, 0.6f)
-        val dur08 = estimateSentenceDurationMs(tokens, 0.8f)
-        val dur10 = estimateSentenceDurationMs(tokens, 1.0f)
-        val dur12 = estimateSentenceDurationMs(tokens, 1.2f)
-
-        assertTrue("0.6x ($dur06) should be slower than 0.8x ($dur08)", dur06 > dur08)
-        assertTrue("0.8x ($dur08) should be slower than 1.0x ($dur10)", dur08 > dur10)
-        assertTrue("1.0x ($dur10) should be slower than 1.2x ($dur12)", dur10 > dur12)
+        val slow = estimateSentenceDurationMs(tokens, SpeechSpeed.SLOW.rate)
+        assertTrue(slow > estimateSentenceDurationMs(tokens))
     }
 
     @Test

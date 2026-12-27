@@ -24,9 +24,9 @@ class SpeechPlaybackFocusTest {
         val backend = object : EarTrainingSpeechBackend {
             override suspend fun resolvePhraseAudio(phrase: PracticePhrase): ResolvedPhraseAudio {
                 withContext(NonCancellable) { gate.await() }
-                return ResolvedPhraseAudio.Pcm(byteArrayOf(1), "audio/wav")
+                return ResolvedPhraseAudio.Pcm(byteArrayOf(1), "audio/wav", phrase.englishText, phrase.effectiveChunks)
             }
-            override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: Float) { plays++; awaitCancellation() }
+            override suspend fun playResolvedAudio(audio: ResolvedPhraseAudio, speed: SpeechSpeed) { plays++; awaitCancellation() }
             override fun stopActiveAudio() {}
             override fun clearSessionCache() {}
         }

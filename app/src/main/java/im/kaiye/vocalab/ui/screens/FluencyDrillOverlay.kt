@@ -83,11 +83,11 @@ import im.kaiye.vocalab.ui.components.scoreBand
 import im.kaiye.vocalab.ui.theme.JetBrainsMonoFontFamily
 import im.kaiye.vocalab.ui.theme.LocalSemanticScoreColors
 
-private const val WARMUP_DEMO_KEY = "fluency_warmup_demo_10x"
-private const val WARMUP_SLOW_DEMO_KEY = "fluency_warmup_demo_08x"
+private const val WARMUP_DEMO_KEY = "fluency_warmup_demo_normal"
+private const val WARMUP_SLOW_DEMO_KEY = "fluency_warmup_demo_slow"
 private const val CHUNK_FULL_DEMO_KEY = "fluency_chunk_full_demo"
-private const val SPEED_LADDER_08X_KEY = "fluency_ladder_demo_08x"
-private const val SPEED_LADDER_10X_KEY = "fluency_ladder_demo_10x"
+private const val SPEED_LADDER_SLOW_KEY = "fluency_ladder_demo_slow"
+private const val SPEED_LADDER_NORMAL_KEY = "fluency_ladder_demo_normal"
 
 @Composable
 fun FluencyDrillOverlay(
@@ -286,10 +286,10 @@ fun FluencyDrillOverlay(
                                     },
                                     onPlayStepDemo = {
                                         val step = session.speedLadderStep
-                                        val key = if (step == SpeedLadderStep.SLOW_08X) {
-                                            SPEED_LADDER_08X_KEY
+                                        val key = if (step == SpeedLadderStep.SLOW) {
+                                            SPEED_LADDER_SLOW_KEY
                                         } else {
-                                            SPEED_LADDER_10X_KEY
+                                            SPEED_LADDER_NORMAL_KEY
                                         }
                                         viewModel.playSpeech(
                                             audioKey = key,
@@ -567,7 +567,7 @@ private fun FluencyWarmupStage(
                 label = when {
                     isLoadingSlow -> "合成中…"
                     isPlayingSlow -> "停止慢速示范"
-                    else -> "慢速示范 · 0.8x"
+                    else -> "慢速示范"
                 },
                 isActive = isPlayingSlow,
                 isLoading = isLoadingSlow,
@@ -837,7 +837,7 @@ private fun FluencySpeedLadderStage(
     onSkip: () -> Unit
 ) {
     val step = session.speedLadderStep
-    val demoKey = if (step == SpeedLadderStep.SLOW_08X) SPEED_LADDER_08X_KEY else SPEED_LADDER_10X_KEY
+    val demoKey = if (step == SpeedLadderStep.SLOW) SPEED_LADDER_SLOW_KEY else SPEED_LADDER_NORMAL_KEY
     val isPlayingDemo = playingKey == demoKey
     val isLoadingDemo = ttsLoadingKey == demoKey
     val isReplayingTemp = playingKey == FLUENCY_DRILL_TEMP_AUDIO_KEY
@@ -867,7 +867,7 @@ private fun FluencySpeedLadderStage(
     ) {
         SpeedLadderStep.entries.forEach { rung ->
             val active = rung == step
-            val completed = rung == SpeedLadderStep.SLOW_08X && step == SpeedLadderStep.NORMAL_10X
+            val completed = rung == SpeedLadderStep.SLOW && step == SpeedLadderStep.NORMAL
             Surface(
                 color = when {
                     active -> MaterialTheme.colorScheme.primaryContainer
@@ -924,10 +924,10 @@ private fun FluencySpeedLadderStage(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (step == SpeedLadderStep.SLOW_08X) {
-                    "先按 0.8x 慢速稳住连读与气口，再录一遍自听。"
+                text = if (step == SpeedLadderStep.SLOW) {
+                    "先按慢速稳住连读与气口，再录一遍自听。"
                 } else {
-                    "切回 1.0x 原速，保持刚才的流畅节奏跟读一遍。"
+                    "切回正常速，保持刚才的流畅节奏跟读一遍。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -974,12 +974,12 @@ private fun FluencySpeedLadderStage(
         onReplayTemp = onReplayTemp
     )
 
-    val advanceLabel = if (step == SpeedLadderStep.SLOW_08X) {
-        "下一步：1.0x 原速"
+    val advanceLabel = if (step == SpeedLadderStep.SLOW) {
+        "下一步：正常速"
     } else {
         "进入复测"
     }
-    val advanceTag = if (step == SpeedLadderStep.SLOW_08X) {
+    val advanceTag = if (step == SpeedLadderStep.SLOW) {
         "fluency_speed_next_rung_button"
     } else {
         "fluency_speed_to_retest_button"

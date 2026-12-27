@@ -65,7 +65,7 @@ import im.kaiye.vocalab.data.audio.CachedAudioEntry
 import im.kaiye.vocalab.data.audio.DIALOGUE_MAX_RECORD_SECONDS
 import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
 import im.kaiye.vocalab.data.audio.DailyPassagePlaybackCoordinator
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.SpeechSpeed
 import im.kaiye.vocalab.data.audio.DailyPassageUiState
 import im.kaiye.vocalab.data.audio.EarTrainingCategory
 import im.kaiye.vocalab.data.audio.EarTrainingCheckpoint
@@ -1285,6 +1285,7 @@ class VocaLabViewModel(
         if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
             _vocabularyStudyTtsNotice.value = null
             player.speakWithDeviceTts(
+                scope = viewModelScope,
                 key = audioKey,
                 text = text,
                 accent = settings.accentEnum,
@@ -1322,7 +1323,7 @@ class VocaLabViewModel(
                 player.playFetchedAudio(
                     scope = viewModelScope,
                     key = audioKey,
-                    slowMode = false,
+                    slowMode = { false },
                     onAudioReady = {
                         if (_ttsLoadingKey.value == audioKey) {
                             _ttsLoadingKey.value = null
@@ -1354,7 +1355,6 @@ class VocaLabViewModel(
             player.playPcmStream(
                 scope = viewModelScope,
                 key = audioKey,
-                slowMode = false,
                 onFirstChunkPlaying = {
                     if (_ttsLoadingKey.value == audioKey) {
                         _ttsLoadingKey.value = null
@@ -1557,7 +1557,7 @@ class VocaLabViewModel(
         dailyPassageCoordinator.pause()
     }
 
-    fun setDailyPassageSpeed(speed: DailyPassageSpeed) {
+    fun setDailyPassageSpeed(speed: SpeechSpeed) {
         dailyPassageCoordinator.setSpeed(speed)
     }
 
@@ -1848,6 +1848,31 @@ class VocaLabViewModel(
 
     fun toggleSlowSpeech() {
         _slowSpeechMode.value = !_slowSpeechMode.value
+        // Rebuild the current demo or replay with the new group boundaries.
+        val key = player.playingKey.value ?: return
+        if (key == USER_ACCENT_AUDIO_KEY) {
+            player.stop()
+            playUserAccentRecording()
+        } else if (key.startsWith("accent_demo_")) {
+            val text = currentTargetSentence()
+            val settings = userSettings.value
+            if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
+                player.stop()
+                playSpeech(key, text, currentTargetTitle())
+                return
+            }
+            // A Gemini stream can start before its cache write. Never re-bill a live switch.
+            viewModelScope.launch {
+                val cacheKey = ttsSpeechCacheKey(settings.ttsEngineEnum, settings.accentEnum.code, text)
+                val clip = player.ttsCache.get(cacheKey) ?: return@launch
+                if (player.playingKey.value != key || currentTargetSentence() != text) return@launch
+                player.playPcmOrWav(
+                    scope = viewModelScope, key = key, audioBytes = clip.bytes, mimeType = clip.mimeType,
+                    slowMode = _slowSpeechMode.value, text = text, chunks = _selectedPhrase.value.effectiveChunks,
+                    onError = { _toastMessage.value = it }
+                )
+            }
+        }
     }
 
     fun selectLevel(level: PhraseLevel) {
@@ -2333,6 +2358,8 @@ class VocaLabViewModel(
             audioBytes = wav,
             mimeType = "audio/wav",
             slowMode = _slowSpeechMode.value,
+            text = currentTargetSentence(),
+            chunks = _selectedPhrase.value.effectiveChunks,
             normalizeLoudness = true,
             onError = { msg -> _toastMessage.value = msg }
         )
@@ -2794,7 +2821,7 @@ class VocaLabViewModel(
         } else {
             session.copy(
                 drillSubStep = FluencyDrillSubStep.SPEED_LADDER,
-                speedLadderStep = SpeedLadderStep.SLOW_08X
+                speedLadderStep = SpeedLadderStep.SLOW
             )
         }
     }
@@ -2805,7 +2832,7 @@ class VocaLabViewModel(
         _fluencyDrillSession.value = session.copy(
             stage = FluencyDrillStage.DRILL,
             drillSubStep = FluencyDrillSubStep.SPEED_LADDER,
-            speedLadderStep = SpeedLadderStep.SLOW_08X
+            speedLadderStep = SpeedLadderStep.SLOW
         )
     }
 
@@ -2813,8 +2840,8 @@ class VocaLabViewModel(
         val session = _fluencyDrillSession.value ?: return
         if (session.stage != FluencyDrillStage.DRILL || session.drillSubStep != FluencyDrillSubStep.SPEED_LADDER) return
         stopDrillPlaybackAndClearTemp()
-        if (session.speedLadderStep == SpeedLadderStep.SLOW_08X) {
-            _fluencyDrillSession.value = session.copy(speedLadderStep = SpeedLadderStep.NORMAL_10X)
+        if (session.speedLadderStep == SpeedLadderStep.SLOW) {
+            _fluencyDrillSession.value = session.copy(speedLadderStep = SpeedLadderStep.NORMAL)
         } else {
             _accentError.value = null
             _accentScoreFailed.value = false
@@ -3691,19 +3718,22 @@ class VocaLabViewModel(
         }
         val settings = userSettings.value
         val slow = slowOverride ?: _slowSpeechMode.value
+        val chunks = _selectedPhrase.value.effectiveChunks
 
         if (settings.ttsEngineEnum == TtsEngineMode.DEVICE_TTS) {
             player.speakWithDeviceTts(
+                scope = viewModelScope,
                 key = audioKey,
                 text = text,
                 accent = settings.accentEnum,
                 slowMode = slow,
+                chunks = chunks,
                 onError = { msg -> _toastMessage.value = msg }
             )
             return
         }
 
-        // Key by engine + accent + text so 1.0x and 0.8x reuse cached audio while isolating engines
+        // Key by engine + accent + text so both speeds reuse cached audio while isolating engines
         val engine = settings.ttsEngineEnum
         val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
         player.prepare(viewModelScope, audioKey, { _toastMessage.value = it }) prepare@{ current ->
@@ -3716,17 +3746,21 @@ class VocaLabViewModel(
                     audioBytes = cached.bytes,
                     mimeType = cached.mimeType,
                     slowMode = slow,
+                    text = text,
+                    chunks = chunks,
                     onError = { msg -> _toastMessage.value = msg }
                 )
                 return@prepare
             }
 
-            if (engine == TtsEngineMode.CF_RELAY) {
+            if (engine == TtsEngineMode.CF_RELAY || slow) {
                 _ttsLoadingKey.value = audioKey
                 player.playFetchedAudio(
                     scope = viewModelScope,
                     key = audioKey,
-                    slowMode = slow,
+                    slowMode = { slowOverride ?: _slowSpeechMode.value },
+                    text = text,
+                    chunks = chunks,
                     onAudioReady = {
                         if (_ttsLoadingKey.value == audioKey) {
                             _ttsLoadingKey.value = null
@@ -3739,9 +3773,17 @@ class VocaLabViewModel(
                         }
                     }
                 ) {
-                    val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
-                    player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
-                    audio.audioBytes to audio.mimeType
+                    // Slow playback needs the full waveform to locate quiet boundaries.
+                    val clip = if (engine == TtsEngineMode.CF_RELAY) {
+                        val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
+                        audio.audioBytes to audio.mimeType
+                    } else {
+                        val audio = synthesizeSpeechWithBilling(text, settings.accentEnum, label, settings, null)
+                        recordUsageAsync(audio.usage)
+                        audio.audioBytes to audio.mimeType
+                    }
+                    player.ttsCache.put(cacheKey, clip.first, clip.second)
+                    clip
                 }
                 return@prepare
             }
@@ -3750,7 +3792,6 @@ class VocaLabViewModel(
             player.playPcmStream(
                 scope = viewModelScope,
                 key = audioKey,
-                slowMode = slow,
                 onFirstChunkPlaying = {
                     if (_ttsLoadingKey.value == audioKey) {
                         _ttsLoadingKey.value = null

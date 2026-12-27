@@ -228,7 +228,7 @@ class EarTrainingResumeModelTest {
         assertEquals("暂停播放 · 日常用话 · 第 2/3 句", pauseControl.title)
         assertEquals("暂停播放", pauseControl.headline)
         assertEquals("日常用话 · 第 2/3 句", pauseControl.detail)
-        assertEquals("慢速 0.8x · 第 1 遍 · 点击暂停", pauseControl.subtitle)
+        assertEquals("慢速 · 第 1 遍 · 点击暂停", pauseControl.subtitle)
         assertEquals("播放中", pauseControl.badgeText)
         assertTrue(pauseControl.isPlaying)
         assertTrue(pauseControl.enabled)

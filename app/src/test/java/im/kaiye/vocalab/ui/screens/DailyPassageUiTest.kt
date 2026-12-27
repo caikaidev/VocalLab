@@ -17,7 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import im.kaiye.vocalab.core.DailyPassageStoreSnapshot
 import im.kaiye.vocalab.data.audio.DailyPassageLoopMode
 import im.kaiye.vocalab.data.audio.DailyPassagePlaybackStatus
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.SpeechSpeed
 import im.kaiye.vocalab.data.audio.DailyPassageUiState
 import im.kaiye.vocalab.data.audio.IntensiveListeningStep
 import im.kaiye.vocalab.data.model.DailyPassageCatalog
@@ -46,7 +46,7 @@ class DailyPassageUiTest {
                 recommendedPassageId = passage.id,
                 step = IntensiveListeningStep.BLIND_LISTEN,
                 status = DailyPassagePlaybackStatus.PLAYING,
-                speed = DailyPassageSpeed.SPEED_0_8,
+                speed = SpeechSpeed.SLOW,
                 loopMode = DailyPassageLoopMode.SENTENCE_LOOP,
                 currentSentenceIndex = 0,
                 currentWordIndex = 2,
@@ -185,7 +185,7 @@ class DailyPassageUiTest {
     }
 
     @Test fun dailyTransportOnlyOffersSupportedActions() {
-        var speed: DailyPassageSpeed? = null
+        var speed: SpeechSpeed? = null
         var loop: DailyPassageLoopMode? = null
         var folded = false
         var paused = false
@@ -194,14 +194,14 @@ class DailyPassageUiTest {
                 ListeningControls(
                     ListeningSource.DAILY, "第 1/8 句", false, true, 0.1f,
                     {}, {}, { paused = true }, { folded = true },
-                    DailyOptions(DailyPassageSpeed.SPEED_0_8, DailyPassageLoopMode.PASSAGE_LOOP,
+                    DailyOptions(SpeechSpeed.SLOW, DailyPassageLoopMode.PASSAGE_LOOP,
                         { speed = it }, { loop = it }, {})
                 )
             }
         }
         composeRule.onNodeWithTag("daily_speed_selector").performClick()
-        composeRule.onNodeWithTag("daily_speed_1_2x").performClick()
-        assertEquals(DailyPassageSpeed.SPEED_1_2, speed)
+        composeRule.onNodeWithTag("daily_speed_normal").performClick()
+        assertEquals(SpeechSpeed.NORMAL, speed)
         composeRule.onNodeWithTag("daily_loop_selector").performClick()
         composeRule.onNodeWithTag("daily_loop_sentence_loop").performClick()
         assertEquals(DailyPassageLoopMode.SENTENCE_LOOP, loop)

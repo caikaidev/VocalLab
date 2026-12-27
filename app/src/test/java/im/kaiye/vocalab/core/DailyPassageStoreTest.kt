@@ -2,7 +2,7 @@ package im.kaiye.vocalab.core
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import im.kaiye.vocalab.data.audio.DailyPassageSpeed
+import im.kaiye.vocalab.data.audio.SpeechSpeed
 import im.kaiye.vocalab.data.model.PracticeSession
 import im.kaiye.vocalab.ui.components.DAILY_PASSAGE_SESSION_MARKER
 import im.kaiye.vocalab.ui.components.computeArchiveStats
@@ -34,14 +34,14 @@ class DailyPassageStoreTest {
         }.timeInMillis
 
         val store = DailyPassageStore(prefs, clockMs = { day1 }, timeZoneProvider = { tz })
-        store.recordPassCompleted("work_standup_sprint", DailyPassageSpeed.SPEED_0_8)
-        store.recordPassCompleted("work_standup_sprint", DailyPassageSpeed.SPEED_1_0)
+        store.recordPassCompleted("work_standup_sprint", SpeechSpeed.SLOW)
+        store.recordPassCompleted("work_standup_sprint", SpeechSpeed.NORMAL)
         store.updateSentencePosition("work_standup_sprint", 4)
         store.recordCheckIn(
             passageId = "work_standup_sprint",
             passageTitleZh = "每日站会与迭代同步",
             listenPasses = 2,
-            speedsUsed = setOf(DailyPassageSpeed.SPEED_0_8, DailyPassageSpeed.SPEED_1_0),
+            speedsUsed = setOf(SpeechSpeed.SLOW, SpeechSpeed.NORMAL),
             hasShadowRecording = true,
             hasRetellRecording = true,
             comprehensionPercent = 95
@@ -55,7 +55,7 @@ class DailyPassageStoreTest {
         assertEquals(2, snap.recordFor("work_standup_sprint").listenPasses)
         assertEquals(4, snap.recordFor("work_standup_sprint").lastSentenceIndex)
         assertEquals(
-            setOf(DailyPassageSpeed.SPEED_0_8, DailyPassageSpeed.SPEED_1_0),
+            setOf(SpeechSpeed.SLOW, SpeechSpeed.NORMAL),
             snap.recordFor("work_standup_sprint").speedsUsed
         )
         assertEquals(1, snap.checkIns.size)

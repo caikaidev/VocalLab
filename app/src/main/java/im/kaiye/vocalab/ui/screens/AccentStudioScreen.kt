@@ -2018,7 +2018,7 @@ private fun DockSpeedButton(
             modifier = Modifier.fillMaxSize()
         ) {
             Text(
-                text = if (slowMode) "0.8x" else "1.0x",
+                text = if (slowMode) "慢速" else "正常速",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.5.sp,
