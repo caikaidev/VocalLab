@@ -1146,6 +1146,7 @@ class VocaLabViewModel(
         }
         stopDrillPlaybackAndClearTemp()
         _vocabularyStudyTtsNotice.value = null
+        openVocabularyBook()
         _vocabularyStudySession.value = session
     }
 
@@ -1273,9 +1274,10 @@ class VocaLabViewModel(
     fun playVocabularyStudySpeech(
         audioKey: String,
         text: String,
-        label: String
+        label: String,
+        accent: AccentType = userSettings.value.accentEnum
     ) {
-        if (text.isBlank()) return
+        if (text.isBlank() || isRecordingSpeech()) return
         if (playingAudioKey.value == audioKey) {
             player.stop()
             return
@@ -1288,7 +1290,7 @@ class VocaLabViewModel(
                 scope = viewModelScope,
                 key = audioKey,
                 text = text,
-                accent = settings.accentEnum,
+                accent = accent,
                 slowMode = false,
                 onError = {
                     _vocabularyStudyTtsNotice.value = "当前语音播放不可用，已降级为只看不听模式，可继续学习"
@@ -1298,7 +1300,7 @@ class VocaLabViewModel(
         }
 
         val engine = settings.ttsEngineEnum
-        val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
+        val cacheKey = ttsSpeechCacheKey(engine, accent.code, text)
         player.prepare(viewModelScope, audioKey, { _vocabularyStudyTtsNotice.value = it }) prepare@{ current ->
             val cached = player.ttsCache.get(cacheKey)
             if (!current()) return@prepare
@@ -1338,7 +1340,7 @@ class VocaLabViewModel(
                         }
                     }
                 ) {
-                    val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
+                    val audio = cfRelayTtsClient.synthesizeSpeech(text, accent)
                     player.ttsCache.put(cacheKey, audio.audioBytes, audio.mimeType)
                     audio.audioBytes to audio.mimeType
                 }
@@ -1372,7 +1374,7 @@ class VocaLabViewModel(
                 try {
                     val synthesized = synthesizeSpeechWithBilling(
                         text = text,
-                        accent = settings.accentEnum,
+                        accent = accent,
                         label = label,
                         settings = settings,
                         onAudioChunk = emitChunk
@@ -2317,7 +2319,11 @@ class VocaLabViewModel(
                 handleAiFailureSideEffects(e)
                 _wordLookupState.value = WordLookupState.Error(
                     word = cleanedWord,
-                    message = "释义获取失败"
+                    message = if (e is ApiKeyRequiredException || e.message == "未配置文本模型 API Key") {
+                        "尚未配置查词服务，请在设置中绑定文本模型 API Key。"
+                    } else {
+                        "释义获取失败"
+                    }
                 )
             }
         }
@@ -3702,13 +3708,18 @@ class VocaLabViewModel(
         }
     }
 
+    private fun isRecordingSpeech(): Boolean =
+        _accentRecordingActive.value || _drillRecordingActive.value || _dialogueRecordingActive.value ||
+            _dailyShadowRecordingActive.value || _dailyRetellRecordingActive.value
+
     fun playSpeech(
         audioKey: String,
         text: String,
         label: String,
-        slowOverride: Boolean? = null
+        slowOverride: Boolean? = null,
+        accent: AccentType = userSettings.value.accentEnum
     ) {
-        if (text.isBlank()) return
+        if (text.isBlank() || isRecordingSpeech()) return
         if (audioKey.startsWith("accent_demo_")) {
             initialPhraseInitialized = true
         }
@@ -3725,7 +3736,7 @@ class VocaLabViewModel(
                 scope = viewModelScope,
                 key = audioKey,
                 text = text,
-                accent = settings.accentEnum,
+                accent = accent,
                 slowMode = slow,
                 chunks = chunks,
                 onError = { msg -> _toastMessage.value = msg }
@@ -3735,7 +3746,7 @@ class VocaLabViewModel(
 
         // Key by engine + accent + text so both speeds reuse cached audio while isolating engines
         val engine = settings.ttsEngineEnum
-        val cacheKey = ttsSpeechCacheKey(engine, settings.accentEnum.code, text)
+        val cacheKey = ttsSpeechCacheKey(engine, accent.code, text)
         player.prepare(viewModelScope, audioKey, { _toastMessage.value = it }) prepare@{ current ->
             val cached = player.ttsCache.get(cacheKey)
             if (!current()) return@prepare
@@ -3775,10 +3786,10 @@ class VocaLabViewModel(
                 ) {
                     // Slow playback needs the full waveform to locate quiet boundaries.
                     val clip = if (engine == TtsEngineMode.CF_RELAY) {
-                        val audio = cfRelayTtsClient.synthesizeSpeech(text, settings.accentEnum)
+                        val audio = cfRelayTtsClient.synthesizeSpeech(text, accent)
                         audio.audioBytes to audio.mimeType
                     } else {
-                        val audio = synthesizeSpeechWithBilling(text, settings.accentEnum, label, settings, null)
+                        val audio = synthesizeSpeechWithBilling(text, accent, label, settings, null)
                         recordUsageAsync(audio.usage)
                         audio.audioBytes to audio.mimeType
                     }
@@ -3807,7 +3818,7 @@ class VocaLabViewModel(
                 try {
                     val synthesized = synthesizeSpeechWithBilling(
                         text = text,
-                        accent = settings.accentEnum,
+                        accent = accent,
                         label = label,
                         settings = settings,
                         onAudioChunk = emitChunk

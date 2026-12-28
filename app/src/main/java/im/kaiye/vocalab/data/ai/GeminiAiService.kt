@@ -450,6 +450,7 @@ class GeminiAiService(
         "You are VocaLab, an English-Chinese dictionary and General American (GA) phonetics assistant. " +
             "Given an English word and the sentence where it appears, return JSON with keys: ipa, meaningZh, tipZh. " +
             "For ipa: strictly follow General American (GA / US) IPA enclosed in slashes (e.g. /dɪˈvɛləpɚ/, /ˈfɔrwɚd/, /wɝk/). " +
+            "For multisyllabic words, mark primary stress with ˈ and any secondary stress with ˌ before the relevant syllable. " +
             "NEVER include the length mark ː. Always use ɚ (unstressed) and ɝ (stressed) for r-colored vowels. " +
             "For meaningZh: give a concise Simplified Chinese meaning tailored to how the word is used in this exact sentence (brief part of speech allowed, e.g. 'v. 实现；落实'). " +
             "For tipZh: optionally provide one short practical usage or pronunciation note in Simplified Chinese (under 24 Chinese characters), or return \"\" if unnecessary."
