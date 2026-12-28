@@ -96,7 +96,7 @@ data class ProfileVoiceStats(
     val recentTrendScores: List<Int> = emptyList()
 )
 
-private val WORD_TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+(?:['\u2019\\-][\\p{L}\\p{N}]+)*")
+internal val WORD_TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+(?:['\u2019\\-][\\p{L}\\p{N}]+)*")
 
 private val TYPING_STOP_WORDS: Set<String> = setOf(
     "a", "an", "the", "and", "or", "but", "if", "so", "as", "at", "by", "for", "from",

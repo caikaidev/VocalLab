@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Card
@@ -72,6 +72,8 @@ import im.kaiye.vocalab.ui.components.BandTier
 import im.kaiye.vocalab.ui.components.DimensionScoreBar
 import im.kaiye.vocalab.ui.components.TYPING_MODE
 import im.kaiye.vocalab.ui.components.TodayReviewSection
+import im.kaiye.vocalab.ui.components.VOCABULARY_STUDY_BATCH_SIZE
+import im.kaiye.vocalab.ui.components.hasLearnableVocabulary
 import im.kaiye.vocalab.ui.components.colorFor
 import im.kaiye.vocalab.ui.components.computeIntelligibility
 import im.kaiye.vocalab.ui.components.containerColorFor
@@ -190,6 +192,19 @@ fun ProfileScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (hasLearnableVocabulary(vocabularyEntries)) {
+            item(key = "review_start_vocabulary_study") {
+                FilledTonalButton(
+                    onClick = viewModel::startVocabularyStudy,
+                    modifier = Modifier.fillMaxWidth().testTag("review_start_vocabulary_study")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("学本组生词（最多 ${VOCABULARY_STUDY_BATCH_SIZE} 个）")
                 }
             }
         }
@@ -950,7 +965,7 @@ private fun VocabularyBookSectionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MenuBook,
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = "生词本",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
@@ -982,7 +997,7 @@ private fun VocabularyBookSectionCard(
 
             if (previewEntries.isEmpty()) {
                 Text(
-                    text = "在口音工坊点击句子中的任意单词查词时，可一键加入生词本。",
+                    text = WORD_LOOKUP_GUIDE,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

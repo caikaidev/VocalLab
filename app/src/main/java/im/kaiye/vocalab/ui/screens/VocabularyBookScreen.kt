@@ -190,7 +190,7 @@ fun VocabularyBookScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "在口音工坊点击句子中的任意单词查词时，可一键加入生词本。",
+                            text = WORD_LOOKUP_GUIDE,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

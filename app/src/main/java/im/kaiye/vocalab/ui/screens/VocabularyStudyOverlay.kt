@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
@@ -33,7 +32,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.kaiye.vocalab.core.VocabularyMasteryState
+import im.kaiye.vocalab.data.model.AccentType
 import im.kaiye.vocalab.core.masteryStateOf
 import im.kaiye.vocalab.core.normalizeVocabularyWordKey
 import im.kaiye.vocalab.ui.FLUENCY_DRILL_TEMP_AUDIO_KEY
@@ -175,7 +174,8 @@ fun VocabularyStudyOverlay(
                                 viewModel.playVocabularyStudySpeech(
                                     audioKey = vocabStudyWordAudioKey(item.entry.word),
                                     text = item.entry.word,
-                                    label = "生词学习 · ${item.entry.word}"
+                                    label = "生词学习 · ${item.entry.word}",
+                                    accent = AccentType.US
                                 )
                             },
                             onPlaySentence = {
@@ -183,7 +183,8 @@ fun VocabularyStudyOverlay(
                                     viewModel.playVocabularyStudySpeech(
                                         audioKey = vocabStudySentenceAudioKey(item.entry.word),
                                         text = item.entry.sourceSentence,
-                                        label = "生词原句 · ${item.entry.word}"
+                                        label = "生词原句 · ${item.entry.word}",
+                                        accent = AccentType.US
                                     )
                                 }
                             },
@@ -398,38 +399,19 @@ private fun RecognizeStageContent(
                 MasteryStateBadge(state = masteryState)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = entry.word,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (entry.ipa.isNotBlank()) {
-                        Text(
-                            text = entry.ipa,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                TtsPlayCircleButton(
-                    isPlaying = playingKey == wordAudioKey,
-                    isLoading = ttsLoadingKey == wordAudioKey,
-                    contentDescription = "听 ${entry.word} 发音",
-                    onClick = onPlayWord,
-                    modifier = Modifier.testTag("vocabulary_study_play_word")
-                )
-            }
+            Text(
+                text = entry.word,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            WordCardPronunciation(
+                word = entry.word,
+                ipa = entry.ipa,
+                isPlaying = playingKey == wordAudioKey,
+                isLoading = ttsLoadingKey == wordAudioKey,
+                onPlay = onPlayWord,
+                playTag = "vocabulary_study_play_word"
+            )
 
             if (ttsNotice != null) {
                 TtsDegradedNoticeBanner(message = ttsNotice)
@@ -450,44 +432,14 @@ private fun RecognizeStageContent(
                 )
             }
 
-            if (entry.sourceSentence.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "来源原句",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = entry.sourceSentence,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        TtsPlayCircleButton(
-                            isPlaying = playingKey == sentenceAudioKey,
-                            isLoading = ttsLoadingKey == sentenceAudioKey,
-                            contentDescription = "听来源原句发音",
-                            onClick = onPlaySentence,
-                            modifier = Modifier.testTag("vocabulary_study_play_sentence")
-                        )
-                    }
-                }
-            }
+            WordCardSentence(
+                word = entry.word,
+                sentence = entry.sourceSentence,
+                isPlaying = playingKey == sentenceAudioKey,
+                isLoading = ttsLoadingKey == sentenceAudioKey,
+                onPlay = onPlaySentence,
+                playTag = "vocabulary_study_play_sentence"
+            )
         }
     }
 
@@ -1136,53 +1088,6 @@ private fun QuizOptionCard(
                     contentDescription = "正确选项",
                     tint = semantic.good,
                     modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TtsPlayCircleButton(
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = if (isPlaying) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        shape = CircleShape,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isPlaying) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        modifier = modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(enabled = !isLoading, onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
                 )
             }
         }

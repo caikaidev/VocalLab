@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +86,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ripple
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -113,6 +115,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -741,7 +744,7 @@ fun AccentStudioScreen(
             }
 
             // 2. Hero Editorial Folio Practice Card (with 1-tap prev/next cycling & inline TTS)
-            item {
+            item(key = "practice_phrase_card") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1051,6 +1054,8 @@ fun AccentStudioScreen(
                                 .testTag("practice_sentence_text")
                         )
 
+                        WordLookupHint(targetSentence)
+
                         if (customSentence.isBlank()) {
                             val ipaText = if (settings.accentEnum == AccentType.UK) selectedPhrase.ipaUk else selectedPhrase.ipaUs
                             if (ipaText.isNotBlank()) {
@@ -1344,7 +1349,8 @@ fun AccentStudioScreen(
                                 studioBottomInWindowPx = studioBottomInWindowPx
                             )
                         }
-                        val wordAudioKey = "word_${activeLookupWord.lowercase()}"
+                        val wordAudioKey = "lookup_us_word_${activeLookupWord.lowercase()}"
+                        val sentenceAudioKey = "lookup_us_sentence_${targetSentence.hashCode()}"
                         val isInVocabularyBook = remember(vocabularyEntries, activeLookupWord) {
                             val key = normalizeVocabularyWordKey(activeLookupWord)
                             vocabularyEntries.any { normalizeVocabularyWordKey(it.word) == key }
@@ -1365,6 +1371,9 @@ fun AccentStudioScreen(
                             WordLookupPopupCard(
                                 word = activeLookupWord,
                                 state = wordLookupState,
+                                sentence = targetSentence,
+                                isPlayingSentence = playingKey == sentenceAudioKey,
+                                isLoadingSentence = ttsLoadingKey == sentenceAudioKey,
                                 isPlayingAudio = playingKey == wordAudioKey,
                                 isLoadingAudio = ttsLoadingKey == wordAudioKey,
                                 isInVocabularyBook = isInVocabularyBook,
@@ -1372,7 +1381,16 @@ fun AccentStudioScreen(
                                     viewModel.playSpeech(
                                         audioKey = wordAudioKey,
                                         text = activeLookupWord,
-                                        label = "单词 · $activeLookupWord"
+                                        label = "单词 · $activeLookupWord",
+                                        accent = AccentType.US
+                                    )
+                                },
+                                onPlaySentence = {
+                                    viewModel.playSpeech(
+                                        audioKey = sentenceAudioKey,
+                                        text = targetSentence,
+                                        label = "查词原句 · $activeLookupWord",
+                                        accent = AccentType.US
                                     )
                                 },
                                 onAddToVocabularyBook = {
@@ -3184,9 +3202,13 @@ private class BelowCardPopupPositionProvider(
 }
 
 @Composable
-private fun WordLookupPopupCard(
+internal fun WordLookupPopupCard(
     word: String,
     state: WordLookupState,
+    sentence: String,
+    isPlayingSentence: Boolean,
+    isLoadingSentence: Boolean,
+    onPlaySentence: () -> Unit,
     isPlayingAudio: Boolean,
     isLoadingAudio: Boolean,
     isInVocabularyBook: Boolean,
@@ -3203,10 +3225,14 @@ private fun WordLookupPopupCard(
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 8.dp,
-        modifier = modifier.testTag("word_lookup_popup")
+        modifier = modifier
+            .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.72f)
+            .testTag("word_lookup_popup")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -3214,32 +3240,12 @@ private fun WordLookupPopupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = word,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("word_lookup_title")
-                    )
-                    if (ipaText.isNotBlank()) {
-                        Text(
-                            text = ipaText,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("word_lookup_ipa")
-                        )
-                    }
-                }
-
+                Text(
+                    text = word,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).testTag("word_lookup_title")
+                )
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
@@ -3254,6 +3260,15 @@ private fun WordLookupPopupCard(
                     )
                 }
             }
+
+            WordCardPronunciation(
+                word = word,
+                ipa = ipaText,
+                isPlaying = isPlayingAudio,
+                isLoading = isLoadingAudio,
+                onPlay = onPlayAudio,
+                playTag = "word_lookup_play_button"
+            )
 
             when (state) {
                 WordLookupState.Idle -> Unit
@@ -3318,139 +3333,33 @@ private fun WordLookupPopupCard(
                 }
             }
 
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
+            WordCardSentence(
+                word = word,
+                sentence = sentence,
+                isPlaying = isPlayingSentence,
+                isLoading = isLoadingSentence,
+                onPlay = onPlaySentence,
+                playTag = "word_lookup_play_sentence"
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = if (isPlayingAudio) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isPlayingAudio) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(50))
-                        .clickable(enabled = !isLoadingAudio, onClick = onPlayAudio)
-                        .testTag("word_lookup_play_button")
+            if (state is WordLookupState.Error) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.align(Alignment.End).testTag("word_lookup_retry_button")
+                ) { Text("重试查词") }
+            } else if (isInVocabularyBook || state is WordLookupState.Success) {
+                FilledTonalButton(
+                    onClick = onAddToVocabularyBook,
+                    enabled = !isInVocabularyBook && state is WordLookupState.Success,
+                    modifier = Modifier.fillMaxWidth().testTag("word_lookup_vocab_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (isLoadingAudio) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "合成中…",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isPlayingAudio) {
-                                    Icons.Rounded.Stop
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                },
-                                contentDescription = if (isPlayingAudio) "停止发音" else "听发音",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isPlayingAudio) "停止发音" else "听发音",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                if (state is WordLookupState.Error) {
-                    TextButton(
-                        onClick = onRetry,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("word_lookup_retry_button")
-                    ) {
-                        Text(
-                            text = "重试",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                } else if (isInVocabularyBook || state is WordLookupState.Success) {
-                    val canAdd = !isInVocabularyBook && state is WordLookupState.Success
-                    Surface(
-                        color = if (isInVocabularyBook) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                        },
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isInVocabularyBook) {
-                                MaterialTheme.colorScheme.outlineVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(50))
-                            .clickable(enabled = canAdd, onClick = onAddToVocabularyBook)
-                            .testTag("word_lookup_vocab_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isInVocabularyBook) {
-                                    Icons.Rounded.Check
-                                } else {
-                                    Icons.Rounded.BookmarkAdd
-                                },
-                                contentDescription = if (isInVocabularyBook) "已在生词本" else "加入生词本",
-                                tint = if (isInVocabularyBook) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isInVocabularyBook) "已在生词本" else "加入生词本",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isInVocabularyBook) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                }
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = if (isInVocabularyBook) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isInVocabularyBook) "已在生词本" else "加入生词本")
                 }
             }
         }
